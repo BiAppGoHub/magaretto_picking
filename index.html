@@ -26,7 +26,7 @@
     (function() {
       try {
         const isSecureOrLocal = window.location.protocol === 'https:' || window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
-        const TARGET_VERSION = 'v3.4.9';
+        const TARGET_VERSION = 'v3.8.0';
         if (localStorage.getItem('magaretto_ui_version') !== TARGET_VERSION) {
           localStorage.setItem('magaretto_ui_version', TARGET_VERSION);
           localStorage.setItem('magaretto_theme', 'dark');
@@ -35,7 +35,7 @@
           if ('caches' in window) {
             caches.keys().then(function(keys) {
               keys.forEach(function(key) {
-                if (key !== 'vete-' + TARGET_VERSION) caches.delete(key);
+                if (key !== 'magaretto-' + TARGET_VERSION) caches.delete(key);
               });
             }).catch(function() {});
           }
@@ -88,8 +88,104 @@
     }
   </script>
 
+  <!-- Gráficos Estadísticos Interactivos y Offline (Chart.js) -->
+  <script src="chart.umd.min.js"></script>
+  <script>
+    if (typeof Chart === 'undefined') {
+      document.write('<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"><\/script>');
+    }
+  </script>
+
   <!-- Custom Styles -->
-  <link rel="stylesheet" href="styles.css?v=3.4.8">
+  <link rel="stylesheet" href="styles.css?v=3.8.0">
+
+  <!-- Estilos embebidos de máxima prioridad: Filtros de Dashboard Finca en una sola línea horizontal -->
+  <style id="dash-finca-filters-inline-style">
+    .finca-dash-filter-grid,
+    .finca-dash-single-line-filters,
+    #tab-finca-dashboard .finca-dash-filter-grid {
+      display: flex !important;
+      flex-direction: row !important;
+      flex-wrap: nowrap !important;
+      align-items: flex-end !important;
+      justify-content: flex-start !important;
+      gap: 0.45rem !important;
+      width: 100% !important;
+      box-sizing: border-box !important;
+      overflow-x: auto !important;
+      white-space: nowrap !important;
+      padding: 0.25rem 0 !important;
+    }
+    .finca-dash-filter-grid .filter-group,
+    #tab-finca-dashboard .finca-dash-filter-grid .filter-group {
+      display: flex !important;
+      flex-direction: column !important;
+      flex: 0 0 auto !important;
+      width: auto !important;
+      max-width: none !important;
+      min-width: 0 !important;
+      margin: 0 !important;
+      padding: 0 !important;
+      gap: 0.2rem !important;
+    }
+    .finca-dash-filter-grid .filter-label,
+    #tab-finca-dashboard .finca-dash-filter-grid .filter-label {
+      font-size: 0.68rem !important;
+      font-weight: 700 !important;
+      text-transform: uppercase !important;
+      letter-spacing: 0.35px !important;
+      color: var(--text-muted, #545F73) !important;
+      white-space: nowrap !important;
+      margin-bottom: 0.15rem !important;
+    }
+    .finca-dash-filter-grid .filter-select,
+    .finca-dash-filter-grid .filter-date,
+    #tab-finca-dashboard .finca-dash-filter-grid .filter-select,
+    #tab-finca-dashboard .finca-dash-filter-grid .filter-date {
+      height: 32px !important;
+      min-height: 32px !important;
+      max-height: 32px !important;
+      line-height: 30px !important;
+      flex: none !important;
+      padding: 0 0.4rem !important;
+      font-size: 0.8rem !important;
+      background: var(--bg-primary, #ffffff) !important;
+      border: 1px solid var(--border-color, #D5E0F8) !important;
+      border-radius: var(--radius-sm, 6px) !important;
+      color: var(--text-primary, #0B1C30) !important;
+      box-sizing: border-box !important;
+    }
+    #dashFincaFilterTemporada { width: 75px !important; }
+    #dashFincaFechaDesde { width: 115px !important; }
+    #dashFincaFechaHasta { width: 115px !important; }
+    #dashFincaFilterProductor { width: 155px !important; max-width: 165px !important; }
+    #dashFincaFilterVariedad { width: 115px !important; }
+    #dashFincaFilterOperacion { width: 135px !important; }
+    .finca-dash-filter-grid .filter-actions-inline,
+    #tab-finca-dashboard .finca-dash-filter-grid .filter-actions-inline {
+      display: flex !important;
+      align-items: flex-end !important;
+      flex: 0 0 auto !important;
+      margin-left: auto !important;
+      width: auto !important;
+    }
+    #btnResetFincaDashFilters,
+    #tab-finca-dashboard #btnResetFincaDashFilters {
+      height: 32px !important;
+      min-height: 32px !important;
+      max-height: 32px !important;
+      line-height: 30px !important;
+      width: auto !important;
+      flex: 0 0 auto !important;
+      white-space: nowrap !important;
+      padding: 0 0.75rem !important;
+      font-size: 0.8rem !important;
+      display: inline-flex !important;
+      align-items: center !important;
+      gap: 0.35rem !important;
+      box-sizing: border-box !important;
+    }
+  </style>
 </head>
 <body>
 
@@ -232,6 +328,48 @@
             </span>
             <span class="nav-tab-side">
               <kbd class="ui-kbd">⌘6</kbd>
+            </span>
+          </button>
+        </div>
+
+        <div class="sidebar-group" data-sidebar-group="finca">
+          <span class="sidebar-group-label">Módulo Finca</span>
+          <button class="nav-tab" data-tab="tab-finca-dashboard" data-roles="Administrador,Encargado Finca,Ejecutivo,Finca,Operador Finca" role="tab" title="Dashboard Estadístico de Finca">
+            <span class="nav-tab-main">
+              <i class="fa-solid fa-chart-pie"></i>
+              <span class="nav-tab-label">Dashboard Finca</span>
+            </span>
+            <span class="nav-tab-side">
+              <span class="badge-status-dot info" style="margin-right:2px;"></span>
+              <kbd class="ui-kbd">⌘7</kbd>
+            </span>
+          </button>
+          <button class="nav-tab" data-tab="tab-finca-movimientos" data-roles="Administrador,Encargado Finca,Finca,Operador Finca" role="tab" title="Cosecha y Envíos Finca">
+            <span class="nav-tab-main">
+              <i class="fa-solid fa-wheat-awn"></i>
+              <span class="nav-tab-label">Cosecha y Envíos</span>
+            </span>
+            <span class="nav-tab-side">
+              <span class="nav-tab-badge" id="navFincaBadge">0</span>
+              <kbd class="ui-kbd">⌘8</kbd>
+            </span>
+          </button>
+          <button class="nav-tab" data-tab="tab-finca-liquidaciones" data-roles="Administrador,Encargado Finca,RRHH" role="tab" title="Liquidaciones Finca">
+            <span class="nav-tab-main">
+              <i class="fa-solid fa-file-invoice-dollar"></i>
+              <span class="nav-tab-label">Liquidaciones</span>
+            </span>
+            <span class="nav-tab-side">
+              <kbd class="ui-kbd">⌘9</kbd>
+            </span>
+          </button>
+          <button class="nav-tab" data-tab="tab-finca-maestros" data-roles="Administrador,Encargado Finca" role="tab" title="Productores y Fleteros">
+            <span class="nav-tab-main">
+              <i class="fa-solid fa-truck-ramp-box"></i>
+              <span class="nav-tab-label">Productores / Fleteros</span>
+            </span>
+            <span class="nav-tab-side">
+              <kbd class="ui-kbd">⌘0</kbd>
             </span>
           </button>
         </div>
@@ -1794,6 +1932,788 @@
           </div>
         </div>
 
+        <!-- ====================================================================
+             MÓDULO FINCA - TAB 0: DASHBOARD ESTADÍSTICO DE COSECHA
+             ==================================================================== -->
+        <div class="tab-content" id="tab-finca-dashboard" style="display:none;">
+
+          <!-- Barra de Navegación Rápida entre Secciones de Finca -->
+          <div class="finca-subtabs-bar">
+            <button type="button" class="finca-subtab-btn active" onclick="switchTab('tab-finca-dashboard')">
+              <i class="fa-solid fa-chart-pie"></i> Dashboard Estadístico
+            </button>
+            <button type="button" class="finca-subtab-btn" onclick="switchTab('tab-finca-movimientos')">
+              <i class="fa-solid fa-wheat-awn"></i> Cosecha y Envíos
+            </button>
+            <button type="button" class="finca-subtab-btn" onclick="switchTab('tab-finca-liquidaciones')">
+              <i class="fa-solid fa-file-invoice-dollar"></i> Liquidaciones
+            </button>
+            <button type="button" class="finca-subtab-btn" onclick="switchTab('tab-finca-maestros')">
+              <i class="fa-solid fa-truck-ramp-box"></i> Productores / Fleteros
+            </button>
+          </div>
+
+          <!-- Barra Superior de Filtros y Exportación del Dashboard -->
+          <div class="card finca-dashboard-header-card" style="margin-bottom: 1.25rem;">
+            <div class="finca-dash-toolbar">
+              <div class="finca-dash-title-wrap">
+                <h3 class="finca-dash-title">
+                  <i class="fa-solid fa-chart-line text-accent"></i> Tablero de Monitoreo & Estadísticas de Finca
+                </h3>
+                <p class="finca-dash-subtitle">Indicadores clave de rendimiento (KPIs), evolución de cosecha, calidad y logística</p>
+              </div>
+              <div class="finca-dash-actions">
+                <button type="button" class="btn-success" id="btnExportFincaDashExcel" onclick="FincaManager.exportDashboardExcel()">
+                  <i class="fa-solid fa-file-excel"></i> <span>Exportar a Excel</span>
+                </button>
+                <button type="button" class="btn-primary" id="btnExportFincaDashPDF" onclick="FincaManager.exportDashboardPDF()">
+                  <i class="fa-solid fa-file-pdf"></i> <span>Exportar a PDF / Imprimir</span>
+                </button>
+              </div>
+            </div>
+
+            <!-- Filtros interactivos del Dashboard (Una sola fila horizontal que entra en una pantalla) -->
+            <div class="finca-dash-filter-grid finca-dash-single-line-filters" style="display: flex !important; flex-direction: row !important; flex-wrap: nowrap !important; align-items: flex-end !important; justify-content: flex-start !important; gap: 0.45rem !important; width: 100% !important; overflow-x: auto !important; box-sizing: border-box !important; padding: 0.25rem 0 !important;">
+              <div class="filter-group" style="display: flex !important; flex-direction: column !important; flex: 0 0 auto !important; width: auto !important; margin: 0 !important; gap: 0.2rem !important;">
+                <label class="filter-label" for="dashFincaFilterTemporada" style="font-size: 0.68rem !important; font-weight: 700 !important; text-transform: uppercase !important; letter-spacing: 0.35px !important; color: var(--text-muted, #545F73) !important; white-space: nowrap !important; margin-bottom: 0.15rem !important;">Temporada</label>
+                <select id="dashFincaFilterTemporada" class="filter-select" style="height: 32px !important; min-height: 32px !important; max-height: 32px !important; line-height: 30px !important; width: 75px !important; flex: none !important; font-size: 0.8rem !important; padding: 0 0.4rem !important; box-sizing: border-box !important;">
+                  <option value="2026" selected>2026</option>
+                  <option value="2027">2027</option>
+                  <option value="2025">2025</option>
+                  <option value="todas">Todas</option>
+                </select>
+              </div>
+
+              <div class="filter-group" style="display: flex !important; flex-direction: column !important; flex: 0 0 auto !important; width: auto !important; margin: 0 !important; gap: 0.2rem !important;">
+                <label class="filter-label" for="dashFincaFechaDesde" style="font-size: 0.68rem !important; font-weight: 700 !important; text-transform: uppercase !important; letter-spacing: 0.35px !important; color: var(--text-muted, #545F73) !important; white-space: nowrap !important; margin-bottom: 0.15rem !important;">Desde</label>
+                <input type="date" id="dashFincaFechaDesde" class="filter-date" style="height: 32px !important; min-height: 32px !important; max-height: 32px !important; line-height: 30px !important; width: 115px !important; flex: none !important; font-size: 0.8rem !important; padding: 0 0.35rem !important; box-sizing: border-box !important;">
+              </div>
+
+              <div class="filter-group" style="display: flex !important; flex-direction: column !important; flex: 0 0 auto !important; width: auto !important; margin: 0 !important; gap: 0.2rem !important;">
+                <label class="filter-label" for="dashFincaFechaHasta" style="font-size: 0.68rem !important; font-weight: 700 !important; text-transform: uppercase !important; letter-spacing: 0.35px !important; color: var(--text-muted, #545F73) !important; white-space: nowrap !important; margin-bottom: 0.15rem !important;">Hasta</label>
+                <input type="date" id="dashFincaFechaHasta" class="filter-date" style="height: 32px !important; min-height: 32px !important; max-height: 32px !important; line-height: 30px !important; width: 115px !important; flex: none !important; font-size: 0.8rem !important; padding: 0 0.35rem !important; box-sizing: border-box !important;">
+              </div>
+
+              <div class="filter-group" style="display: flex !important; flex-direction: column !important; flex: 0 0 auto !important; width: auto !important; margin: 0 !important; gap: 0.2rem !important;">
+                <label class="filter-label" for="dashFincaFilterProductor" style="font-size: 0.68rem !important; font-weight: 700 !important; text-transform: uppercase !important; letter-spacing: 0.35px !important; color: var(--text-muted, #545F73) !important; white-space: nowrap !important; margin-bottom: 0.15rem !important;">Productor</label>
+                <select id="dashFincaFilterProductor" class="filter-select" style="height: 32px !important; min-height: 32px !important; max-height: 32px !important; line-height: 30px !important; width: 155px !important; max-width: 165px !important; flex: none !important; font-size: 0.8rem !important; padding: 0 0.4rem !important; box-sizing: border-box !important;">
+                  <option value="">Todos los Productores</option>
+                </select>
+              </div>
+
+              <div class="filter-group" style="display: flex !important; flex-direction: column !important; flex: 0 0 auto !important; width: auto !important; margin: 0 !important; gap: 0.2rem !important;">
+                <label class="filter-label" for="dashFincaFilterVariedad" style="font-size: 0.68rem !important; font-weight: 700 !important; text-transform: uppercase !important; letter-spacing: 0.35px !important; color: var(--text-muted, #545F73) !important; white-space: nowrap !important; margin-bottom: 0.15rem !important;">Variedad</label>
+                <select id="dashFincaFilterVariedad" class="filter-select" style="height: 32px !important; min-height: 32px !important; max-height: 32px !important; line-height: 30px !important; width: 115px !important; flex: none !important; font-size: 0.8rem !important; padding: 0 0.4rem !important; box-sizing: border-box !important;">
+                  <option value="">Todas las Variedades</option>
+                  <option value="Morado">Morado</option>
+                  <option value="Colorado">Colorado</option>
+                  <option value="Blanco">Blanco</option>
+                </select>
+              </div>
+
+              <div class="filter-group" style="display: flex !important; flex-direction: column !important; flex: 0 0 auto !important; width: auto !important; margin: 0 !important; gap: 0.2rem !important;">
+                <label class="filter-label" for="dashFincaFilterOperacion" style="font-size: 0.68rem !important; font-weight: 700 !important; text-transform: uppercase !important; letter-spacing: 0.35px !important; color: var(--text-muted, #545F73) !important; white-space: nowrap !important; margin-bottom: 0.15rem !important;">Operación</label>
+                <select id="dashFincaFilterOperacion" class="filter-select" style="height: 32px !important; min-height: 32px !important; max-height: 32px !important; line-height: 30px !important; width: 135px !important; flex: none !important; font-size: 0.8rem !important; padding: 0 0.4rem !important; box-sizing: border-box !important;">
+                  <option value="">Todas las Operaciones</option>
+                  <option value="Productor a Finca">Productor a Finca</option>
+                  <option value="Finca a Galpón">Finca a Galpón</option>
+                </select>
+              </div>
+
+              <div class="filter-group filter-actions-inline" style="display: flex !important; align-items: flex-end !important; flex: 0 0 auto !important; margin-left: auto !important; width: auto !important;">
+                <button type="button" class="btn-secondary btn-sm" id="btnResetFincaDashFilters" onclick="FincaManager.resetDashboardFilters()" title="Restablecer filtros" style="height: 32px !important; min-height: 32px !important; max-height: 32px !important; line-height: 30px !important; width: auto !important; flex: 0 0 auto !important; white-space: nowrap !important; padding: 0 0.75rem !important; font-size: 0.8rem !important; display: inline-flex !important; align-items: center !important; gap: 0.35rem !important; box-sizing: border-box !important;">
+                  <i class="fa-solid fa-arrow-rotate-left"></i> <span>Restablecer</span>
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Cuadrícula de KPIs Principales (8 Indicadores Clave) -->
+          <div class="finca-kpi-grid finca-kpi-grid-8" id="dashFincaKPIs">
+            <div class="finca-kpi-card">
+              <div class="finca-kpi-icon"><i class="fa-solid fa-wheat-awn"></i></div>
+              <div class="finca-kpi-body">
+                <div class="finca-kpi-label">Kilos Netos Cosechados</div>
+                <div class="finca-kpi-val" id="dashKpiKilosNetos">0 kg</div>
+                <div class="finca-kpi-sub" id="dashKpiKilosNetosSub">Total pesado en finca</div>
+              </div>
+            </div>
+
+            <div class="finca-kpi-card">
+              <div class="finca-kpi-icon success"><i class="fa-solid fa-scale-balanced"></i></div>
+              <div class="finca-kpi-body">
+                <div class="finca-kpi-label">Kilos Liquidados</div>
+                <div class="finca-kpi-val" id="dashKpiKilosLiquidados">0 kg</div>
+                <div class="finca-kpi-sub" id="dashKpiKilosLiqSub">Post deducción de descarte</div>
+              </div>
+            </div>
+
+            <div class="finca-kpi-card">
+              <div class="finca-kpi-icon danger"><i class="fa-solid fa-percent"></i></div>
+              <div class="finca-kpi-body">
+                <div class="finca-kpi-label">Descuento Promedio</div>
+                <div class="finca-kpi-val" id="dashKpiDescPromedio">0.0%</div>
+                <div class="finca-kpi-sub" id="dashKpiDescTotalKg">0 kg deducidos</div>
+              </div>
+            </div>
+
+            <div class="finca-kpi-card">
+              <div class="finca-kpi-icon info"><i class="fa-solid fa-truck"></i></div>
+              <div class="finca-kpi-body">
+                <div class="finca-kpi-label">Viajes / Envíos</div>
+                <div class="finca-kpi-val" id="dashKpiTotalViajes">0</div>
+                <div class="finca-kpi-sub" id="dashKpiPromKgViaje">0 kg prom. / viaje</div>
+              </div>
+            </div>
+
+            <div class="finca-kpi-card">
+              <div class="finca-kpi-icon warning"><i class="fa-solid fa-box-open"></i></div>
+              <div class="finca-kpi-body">
+                <div class="finca-kpi-label">Cajas Cosechadas</div>
+                <div class="finca-kpi-val" id="dashKpiTotalCajas">0 cjs</div>
+                <div class="finca-kpi-sub" id="dashKpiPromPesoCaja">0.0 kg prom. / caja</div>
+              </div>
+            </div>
+
+            <div class="finca-kpi-card">
+              <div class="finca-kpi-icon primary"><i class="fa-solid fa-user-tie"></i></div>
+              <div class="finca-kpi-body">
+                <div class="finca-kpi-label">Productor Principal</div>
+                <div class="finca-kpi-val" id="dashKpiTopProductor">-</div>
+                <div class="finca-kpi-sub" id="dashKpiTopProductorSub">0% del volumen</div>
+              </div>
+            </div>
+
+            <div class="finca-kpi-card">
+              <div class="finca-kpi-icon success"><i class="fa-solid fa-money-bill-wave"></i></div>
+              <div class="finca-kpi-body">
+                <div class="finca-kpi-label">Costo Flete Estimado</div>
+                <div class="finca-kpi-val" id="dashKpiTotalFlete">$ 0</div>
+                <div class="finca-kpi-sub" id="dashKpiFletePromKg">$ 0.00 / kg trans.</div>
+              </div>
+            </div>
+
+            <div class="finca-kpi-card">
+              <div class="finca-kpi-icon info"><i class="fa-solid fa-tags"></i></div>
+              <div class="finca-kpi-body">
+                <div class="finca-kpi-label">Variedad Líder</div>
+                <div class="finca-kpi-val" id="dashKpiTopVariedad">-</div>
+                <div class="finca-kpi-sub" id="dashKpiTopVariedadSub">Mayor volumen cosechado</div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Cuadrícula de Gráficos Estadísticos (8 Gráficos Interactivos) -->
+          <div class="finca-charts-grid">
+            <!-- Gráfico 1: Kilos por Productor -->
+            <div class="card chart-card">
+              <div class="card-header">
+                <div class="card-title-group">
+                  <div class="card-icon-badge"><i class="fa-solid fa-chart-column"></i></div>
+                  <div>
+                    <h3>Kilos Cosechados por Productor</h3>
+                    <p class="card-subtitle">Comparativa de Kilos Netos vs. Kilos Liquidados</p>
+                  </div>
+                </div>
+              </div>
+              <div class="chart-container" style="position: relative; height: 280px; width: 100%;">
+                <canvas id="chartFincaProductores"></canvas>
+              </div>
+            </div>
+
+            <!-- Gráfico 2: Evolución Temporal -->
+            <div class="card chart-card">
+              <div class="card-header">
+                <div class="card-title-group">
+                  <div class="card-icon-badge"><i class="fa-solid fa-chart-line"></i></div>
+                  <div>
+                    <h3>Evolución Temporal de Cosecha</h3>
+                    <p class="card-subtitle">Ritmo diario de kilos ingresados a lo largo del tiempo</p>
+                  </div>
+                </div>
+              </div>
+              <div class="chart-container" style="position: relative; height: 280px; width: 100%;">
+                <canvas id="chartFincaEvolucion"></canvas>
+              </div>
+            </div>
+
+            <!-- Gráfico 3: Variedades de Ajo -->
+            <div class="card chart-card">
+              <div class="card-header">
+                <div class="card-title-group">
+                  <div class="card-icon-badge"><i class="fa-solid fa-chart-pie"></i></div>
+                  <div>
+                    <h3>Distribución por Variedad</h3>
+                    <p class="card-subtitle">Proporción de Morado, Colorado y Blanco</p>
+                  </div>
+                </div>
+              </div>
+              <div class="chart-container" style="position: relative; height: 260px; width: 100%;">
+                <canvas id="chartFincaVariedades"></canvas>
+              </div>
+            </div>
+
+            <!-- Gráfico 4: Modalidad de Carga -->
+            <div class="card chart-card">
+              <div class="card-header">
+                <div class="card-title-group">
+                  <div class="card-icon-badge"><i class="fa-solid fa-boxes-stacked"></i></div>
+                  <div>
+                    <h3>Modalidad de Carga / Mercadería</h3>
+                    <p class="card-subtitle">Volumen cosechado en Cajas, Granel y Bins</p>
+                  </div>
+                </div>
+              </div>
+              <div class="chart-container" style="position: relative; height: 260px; width: 100%;">
+                <canvas id="chartFincaMercaderia"></canvas>
+              </div>
+            </div>
+
+            <!-- Gráfico 5: Estado del Ajo -->
+            <div class="card chart-card">
+              <div class="card-header">
+                <div class="card-title-group">
+                  <div class="card-icon-badge"><i class="fa-solid fa-leaf"></i></div>
+                  <div>
+                    <h3>Estado del Ajo Cosechado</h3>
+                    <p class="card-subtitle">Rama/Verde, Semiseco, Rama/Seco y Cortado</p>
+                  </div>
+                </div>
+              </div>
+              <div class="chart-container" style="position: relative; height: 260px; width: 100%;">
+                <canvas id="chartFincaEstados"></canvas>
+              </div>
+            </div>
+
+            <!-- Gráfico 6: Problemas y Defectos de Calidad -->
+            <div class="card chart-card">
+              <div class="card-header">
+                <div class="card-title-group">
+                  <div class="card-icon-badge danger"><i class="fa-solid fa-triangle-exclamation"></i></div>
+                  <div>
+                    <h3>Incidencia de Problemas de Calidad</h3>
+                    <p class="card-subtitle">Frecuencia de defectos reportados en lotes</p>
+                  </div>
+                </div>
+              </div>
+              <div class="chart-container" style="position: relative; height: 260px; width: 100%;">
+                <canvas id="chartFincaProblemas"></canvas>
+              </div>
+            </div>
+
+            <!-- Gráfico 7: Distribución por Tipo de Ajo -->
+            <div class="card chart-card">
+              <div class="card-header">
+                <div class="card-title-group">
+                  <div class="card-icon-badge info"><i class="fa-solid fa-flask-vial"></i></div>
+                  <div>
+                    <h3>Tratamiento del Ajo</h3>
+                    <p class="card-subtitle">Tratado, Común o Inducido</p>
+                  </div>
+                </div>
+              </div>
+              <div class="chart-container" style="position: relative; height: 260px; width: 100%;">
+                <canvas id="chartFincaTiposAjo"></canvas>
+              </div>
+            </div>
+
+            <!-- Gráfico 8: Transporte y Fleteros -->
+            <div class="card chart-card">
+              <div class="card-header">
+                <div class="card-title-group">
+                  <div class="card-icon-badge success"><i class="fa-solid fa-truck-moving"></i></div>
+                  <div>
+                    <h3>Logística & Fleteros</h3>
+                    <p class="card-subtitle">Kilos transportados por cada fletero</p>
+                  </div>
+                </div>
+              </div>
+              <div class="chart-container" style="position: relative; height: 260px; width: 100%;">
+                <canvas id="chartFincaFleteros"></canvas>
+              </div>
+            </div>
+          </div>
+
+          <!-- Tabla Resumen Ejecutivo de Productores -->
+          <div class="card" style="margin-top: 1.5rem;">
+            <div class="card-header">
+              <div class="card-title-group">
+                <div class="card-icon-badge"><i class="fa-solid fa-table-list"></i></div>
+                <div>
+                  <h3>Resumen Consolidado por Productor</h3>
+                  <p class="card-subtitle">Totales de viajes, kilos netos, deducciones y kilos liquidados</p>
+                </div>
+              </div>
+            </div>
+            <div class="table-responsive">
+              <table class="data-table" id="tableFincaDashResumen">
+                <thead>
+                  <tr>
+                    <th>#</th>
+                    <th>Productor</th>
+                    <th>Variedad Principal</th>
+                    <th class="text-center">Viajes</th>
+                    <th class="text-right">Kilos Netos</th>
+                    <th class="text-center">% Desc. Prom.</th>
+                    <th class="text-right">Kilos Liquidados</th>
+                    <th class="text-right">% de Cosecha</th>
+                    <th class="text-right">Total $ Estimado</th>
+                  </tr>
+                </thead>
+                <tbody id="tbodyFincaDashResumen">
+                  <!-- Se llena dinámicamente -->
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+        </div>
+
+        <!-- ====================================================================
+             MÓDULO FINCA - TAB 1: COSECHA Y ENVÍOS (MOVIMIENTOS)
+             ==================================================================== -->
+        <div class="tab-content" id="tab-finca-movimientos" style="display:none;">
+
+          <!-- Barra de Navegación Rápida entre Secciones de Finca -->
+          <div class="finca-subtabs-bar">
+            <button type="button" class="finca-subtab-btn" onclick="switchTab('tab-finca-dashboard')">
+              <i class="fa-solid fa-chart-pie"></i> Dashboard Estadístico
+            </button>
+            <button type="button" class="finca-subtab-btn active" onclick="switchTab('tab-finca-movimientos')">
+              <i class="fa-solid fa-wheat-awn"></i> Cosecha y Envíos
+            </button>
+            <button type="button" class="finca-subtab-btn" onclick="switchTab('tab-finca-liquidaciones')">
+              <i class="fa-solid fa-file-invoice-dollar"></i> Liquidaciones
+            </button>
+            <button type="button" class="finca-subtab-btn" onclick="switchTab('tab-finca-maestros')">
+              <i class="fa-solid fa-truck-ramp-box"></i> Productores / Fleteros
+            </button>
+          </div>
+
+          <!-- Métricas de Cosecha en Finca -->
+          <div class="finca-kpi-grid">
+            <div class="finca-kpi-card">
+              <div class="finca-kpi-icon"><i class="fa-solid fa-wheat-awn"></i></div>
+              <div class="finca-kpi-body">
+                <div class="finca-kpi-label">Kilos Cosechados (Temporada)</div>
+                <div class="finca-kpi-val" id="kpiFincaKilosTotal">0 kg</div>
+                <div class="finca-kpi-sub" id="kpiFincaKilosSub">Kilos netos registrados</div>
+              </div>
+            </div>
+
+            <div class="finca-kpi-card">
+              <div class="finca-kpi-icon success"><i class="fa-solid fa-scale-balanced"></i></div>
+              <div class="finca-kpi-body">
+                <div class="finca-kpi-label">Kilos a Liquidar</div>
+                <div class="finca-kpi-val" id="kpiFincaKilosLiq">0 kg</div>
+                <div class="finca-kpi-sub" id="kpiFincaDescAvg">Desc. Promedio: 0%</div>
+              </div>
+            </div>
+
+            <div class="finca-kpi-card">
+              <div class="finca-kpi-icon info"><i class="fa-solid fa-truck"></i></div>
+              <div class="finca-kpi-body">
+                <div class="finca-kpi-label">Envíos / Viajes</div>
+                <div class="finca-kpi-val" id="kpiFincaTotalViajes">0</div>
+                <div class="finca-kpi-sub" id="kpiFincaTotalHoy">0 envíos hoy</div>
+              </div>
+            </div>
+
+            <div class="finca-kpi-card">
+              <div class="finca-kpi-icon warning"><i class="fa-solid fa-tags"></i></div>
+              <div class="finca-kpi-body">
+                <div class="finca-kpi-label">Variedad Predominante</div>
+                <div class="finca-kpi-val" id="kpiFincaVariedadTop">-</div>
+                <div class="finca-kpi-sub" id="kpiFincaVariedadSub">Distribución de cosecha</div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Barra de Acciones y Filtros en 1 Sola Línea Horizontal -->
+          <div class="filter-bar finca-single-line-filters">
+            <div class="filter-group">
+              <label class="filter-label" for="fincaFilterTemporada">Temporada</label>
+              <select id="fincaFilterTemporada" class="filter-select">
+                <option value="2026" selected>2026</option>
+                <option value="2027">2027</option>
+                <option value="2025">2025</option>
+                <option value="todas">Todas</option>
+              </select>
+            </div>
+
+            <div class="filter-group">
+              <label class="filter-label" for="fincaFilterProductor">Productor</label>
+              <select id="fincaFilterProductor" class="filter-select">
+                <option value="todos" selected>Todos los Productores</option>
+              </select>
+            </div>
+
+            <div class="filter-group">
+              <label class="filter-label" for="fincaFilterVariedad">Variedad</label>
+              <select id="fincaFilterVariedad" class="filter-select">
+                <option value="todas" selected>Todas</option>
+                <option value="Morado">Morado</option>
+                <option value="Colorado">Colorado</option>
+                <option value="Blanco">Blanco</option>
+              </select>
+            </div>
+
+            <div class="filter-group">
+              <label class="filter-label" for="fincaFilterOperacion">Operación</label>
+              <select id="fincaFilterOperacion" class="filter-select">
+                <option value="todas" selected>Todas</option>
+                <option value="Fincas a Cordón">Fincas a Cordón</option>
+                <option value="Cordón a VETE">Cordón a VETE</option>
+                <option value="Fincas a VeTe">Fincas a VeTe</option>
+              </select>
+            </div>
+
+            <div class="filter-group filter-search-inline">
+              <label class="filter-label" for="fincaSearchInput">Buscar</label>
+              <input type="text" id="fincaSearchInput" class="filter-date" placeholder="Buscar remito, fletero...">
+            </div>
+
+            <div class="filter-actions-right">
+              <!-- Indicador de sincronización y estado offline -->
+              <div class="finca-sync-pill" id="fincaSyncIndicator" title="Estado de conexión y sincronización offline">
+                <span class="status-chip active" id="fincaSyncChip">
+                  <span class="dot"></span> <span id="fincaSyncText">En línea</span>
+                </span>
+                <button type="button" class="btn-action-sm" id="btnSyncFincaNow" style="display:none;" title="Sincronizar pendientes ahora" onclick="FincaManager.syncPendingQueue()">
+                  <i class="fa-solid fa-rotate"></i>
+                </button>
+              </div>
+
+              <button type="button" class="btn-primary" id="btnNuevoMovimientoFinca" onclick="FincaManager.openMovimientoModal()">
+                <i class="fa-solid fa-plus-circle"></i> Nuevo Movimiento
+              </button>
+              <button type="button" class="btn-success" id="btnExportFincaExcel" onclick="FincaManager.exportMovimientosExcel()">
+                <i class="fa-solid fa-file-excel"></i> Exportar a Excel
+              </button>
+            </div>
+          </div>
+
+          <!-- Tabla de Movimientos Registrados -->
+          <div class="table-responsive">
+            <table class="data-table" id="fincaMovimientosTable">
+              <thead>
+                <tr>
+                  <th>Fecha</th>
+                  <th>N° Remito</th>
+                  <th>Operación</th>
+                  <th>Origen</th>
+                  <th>Productor</th>
+                  <th>Variedad / Tipo</th>
+                  <th>Estado</th>
+                  <th>Mercadería</th>
+                  <th class="text-right">Kilos Netos</th>
+                  <th class="text-center">% Desc.</th>
+                  <th class="text-right">Kilos Liq.</th>
+                  <th>Fletero / Patente</th>
+                  <th class="text-center">Fotos</th>
+                  <th class="text-right">Acciones</th>
+                </tr>
+              </thead>
+              <tbody id="fincaMovimientosTableBody">
+                <!-- Filas dinámicas -->
+              </tbody>
+            </table>
+          </div>
+
+        </div>
+
+        <!-- ====================================================================
+             MÓDULO FINCA - TAB 2: LIQUIDACIONES (PRODUCTORES & FLETEROS)
+             ==================================================================== -->
+        <div class="tab-content" id="tab-finca-liquidaciones" style="display:none;">
+
+          <!-- Selector de Tipo de Liquidación -->
+          <div class="finca-subtabs-bar">
+            <button type="button" class="finca-subtab-btn active" id="btnSubtabLiqProductores" data-target="liqProductoresView" onclick="FincaManager.switchLiquidacionesSubtab('productores')">
+              <i class="fa-solid fa-user-tie"></i> Liquidación a Productores
+            </button>
+            <button type="button" class="finca-subtab-btn" id="btnSubtabLiqFleteros" data-target="liqFleterosView" onclick="FincaManager.switchLiquidacionesSubtab('fleteros')">
+              <i class="fa-solid fa-truck-moving"></i> Liquidación a Fleteros
+            </button>
+          </div>
+
+          <!-- Vista 1: Liquidación a Productores -->
+          <div id="liqProductoresView">
+            <div class="filter-bar">
+              <div class="filter-group">
+                <label class="filter-label" for="liqProdSelect">Seleccionar Productor</label>
+                <select id="liqProdSelect" class="filter-select">
+                  <option value="" disabled selected>-- Elige un Productor --</option>
+                </select>
+              </div>
+
+              <div class="filter-group">
+                <label class="filter-label" for="liqProdTemporada">Temporada</label>
+                <select id="liqProdTemporada" class="filter-select">
+                  <option value="2026" selected>2026</option>
+                  <option value="2027">2027</option>
+                  <option value="2025">2025</option>
+                </select>
+              </div>
+
+              <div class="filter-group">
+                <label class="filter-label" for="liqProdDateFrom">Desde</label>
+                <input type="date" id="liqProdDateFrom" class="filter-date">
+              </div>
+
+              <div class="filter-group">
+                <label class="filter-label" for="liqProdDateTo">Hasta</label>
+                <input type="date" id="liqProdDateTo" class="filter-date">
+              </div>
+
+              <button type="button" class="btn-primary filter-action-end" id="btnCalcularLiqProd" onclick="FincaManager.calcularLiquidacionProductor()">
+                <i class="fa-solid fa-calculator"></i> Calcular Liquidación
+              </button>
+
+              <div class="filter-actions-right">
+                <button type="button" class="btn-success" id="btnExportLiqProdExcel" onclick="FincaManager.exportLiquidacionProductorExcel()">
+                  <i class="fa-solid fa-file-excel"></i> Exportar a Excel
+                </button>
+                <button type="button" class="btn-secondary" id="btnPrintLiqProdVoucher" onclick="FincaManager.imprimirLiquidacionProductor()">
+                  <i class="fa-solid fa-print"></i> Imprimir Liquidación
+                </button>
+              </div>
+            </div>
+
+            <!-- Banner Resumen Productor -->
+            <div class="payroll-summary-banner">
+              <div class="payroll-banner-info">
+                <h2>
+                  <span class="card-icon-badge"><i class="fa-solid fa-receipt"></i></span>
+                  <span id="liqProdBannerTitle">Liquidación de Cosecha de Ajo</span>
+                </h2>
+                <p id="liqProdBannerSubtitle">Selecciona un productor para ver el detalle y total a pagar.</p>
+              </div>
+              <div class="payroll-banner-total">
+                <div class="payroll-total-label">Total a Liquidar Productor</div>
+                <div class="amount" id="liqProdBannerTotal">$ 0.00</div>
+                <div class="payroll-total-boxes" id="liqProdBannerKilos">0 kg liquidados</div>
+              </div>
+            </div>
+
+            <!-- Tabla de Liquidación Productor -->
+            <div class="table-responsive">
+              <table class="data-table" id="liqProdTable">
+                <thead>
+                  <tr>
+                    <th>Fecha</th>
+                    <th>N° Remito</th>
+                    <th>Operación</th>
+                    <th>Variedad</th>
+                    <th>Tipo / Estado</th>
+                    <th class="text-right">Kilos Netos</th>
+                    <th class="text-center">% Desc.</th>
+                    <th class="text-right">Kilos Liquidados</th>
+                    <th class="text-right">Precio $/kg</th>
+                    <th class="text-right">Subtotal ($)</th>
+                  </tr>
+                </thead>
+                <tbody id="liqProdTableBody">
+                  <!-- Filas dinámicas -->
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <!-- Vista 2: Liquidación a Fleteros -->
+          <div id="liqFleterosView" style="display:none;">
+            <div class="filter-bar">
+              <div class="filter-group">
+                <label class="filter-label" for="liqFletSelect">Seleccionar Fletero</label>
+                <select id="liqFletSelect" class="filter-select">
+                  <option value="" disabled selected>-- Elige un Fletero --</option>
+                </select>
+              </div>
+
+              <div class="filter-group">
+                <label class="filter-label" for="liqFletTemporada">Temporada</label>
+                <select id="liqFletTemporada" class="filter-select">
+                  <option value="2026" selected>2026</option>
+                  <option value="2027">2027</option>
+                  <option value="2025">2025</option>
+                </select>
+              </div>
+
+              <div class="filter-group">
+                <label class="filter-label" for="liqFletDateFrom">Desde</label>
+                <input type="date" id="liqFletDateFrom" class="filter-date">
+              </div>
+
+              <div class="filter-group">
+                <label class="filter-label" for="liqFletDateTo">Hasta</label>
+                <input type="date" id="liqFletDateTo" class="filter-date">
+              </div>
+
+              <button type="button" class="btn-primary filter-action-end" id="btnCalcularLiqFlet" onclick="FincaManager.calcularLiquidacionFletero()">
+                <i class="fa-solid fa-calculator"></i> Calcular Fletes
+              </button>
+
+              <div class="filter-actions-right">
+                <button type="button" class="btn-success" id="btnExportLiqFletExcel" onclick="FincaManager.exportLiquidacionFleteroExcel()">
+                  <i class="fa-solid fa-file-excel"></i> Exportar a Excel
+                </button>
+                <button type="button" class="btn-secondary" id="btnPrintLiqFletVoucher" onclick="FincaManager.imprimirLiquidacionFletero()">
+                  <i class="fa-solid fa-print"></i> Imprimir Liquidación
+                </button>
+              </div>
+            </div>
+
+            <!-- Banner Resumen Fletero -->
+            <div class="payroll-summary-banner">
+              <div class="payroll-banner-info">
+                <h2>
+                  <span class="card-icon-badge"><i class="fa-solid fa-truck"></i></span>
+                  <span id="liqFletBannerTitle">Liquidación de Transporte y Fletes</span>
+                </h2>
+                <p id="liqFletBannerSubtitle">Selecciona un fletero para calcular los viajes y monto a liquidar.</p>
+              </div>
+              <div class="payroll-banner-total">
+                <div class="payroll-total-label">Total a Pagar Fletero</div>
+                <div class="amount" id="liqFletBannerTotal">$ 0.00</div>
+                <div class="payroll-total-boxes" id="liqFletBannerViajes">0 viajes · 0 kg transportados</div>
+              </div>
+            </div>
+
+            <!-- Tabla de Liquidación Fletero -->
+            <div class="table-responsive">
+              <table class="data-table" id="liqFletTable">
+                <thead>
+                  <tr>
+                    <th>Fecha</th>
+                    <th>N° Remito</th>
+                    <th>Operación</th>
+                    <th>Origen</th>
+                    <th>Patente</th>
+                    <th>Tipo Camión</th>
+                    <th class="text-right">Kilos Transportados</th>
+                    <th class="text-right">Tarifa Flete ($)</th>
+                    <th class="text-right">Total Flete ($)</th>
+                  </tr>
+                </thead>
+                <tbody id="liqFletTableBody">
+                  <!-- Filas dinámicas -->
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+        </div>
+
+        <!-- ====================================================================
+             MÓDULO FINCA - TAB 3: CATÁLOGOS (PRODUCTORES, FLETEROS, ORÍGENES)
+             ==================================================================== -->
+        <div class="tab-content" id="tab-finca-maestros" style="display:none;">
+
+          <!-- Selector de Catálogo -->
+          <div class="finca-subtabs-bar">
+            <button type="button" class="finca-subtab-btn active" id="btnSubtabProductores" data-target="maestroProductoresView" onclick="FincaManager.switchMaestroSubtab('productores')">
+              <i class="fa-solid fa-user-group"></i> Padrón de Productores
+            </button>
+            <button type="button" class="finca-subtab-btn" id="btnSubtabFleteros" data-target="maestroFleterosView" onclick="FincaManager.switchMaestroSubtab('fleteros')">
+              <i class="fa-solid fa-truck-front"></i> Padrón de Fleteros
+            </button>
+            <button type="button" class="finca-subtab-btn" id="btnSubtabOrigenes" data-target="maestroOrigenesView" onclick="FincaManager.switchMaestroSubtab('origenes')">
+              <i class="fa-solid fa-location-dot"></i> Orígenes / Fincas
+            </button>
+          </div>
+
+          <!-- 1. Productores -->
+          <div id="maestroProductoresView">
+            <div class="section-actions-bar">
+              <div class="section-title-group">
+                <div class="card-icon-badge"><i class="fa-solid fa-user-group"></i></div>
+                <h2 class="section-heading-text">Productores de Ajo</h2>
+                <span class="ui-badge ui-badge-success" id="badgeTotalProductores">0 Activos</span>
+              </div>
+              <button type="button" class="btn-primary" id="btnNuevoProductorModal" onclick="FincaManager.openProductorModal()">
+                <i class="fa-solid fa-plus-circle"></i> Nuevo Productor
+              </button>
+            </div>
+
+            <div class="table-responsive">
+              <table class="data-table" id="tableProductores">
+                <thead>
+                  <tr>
+                    <th>Nombre / Razón Social</th>
+                    <th>CUIT / DNI</th>
+                    <th>Teléfono</th>
+                    <th>Ubicación / Finca</th>
+                    <th class="text-right">Tarifa Ref. $/kg</th>
+                    <th>Estado</th>
+                    <th class="text-right">Acciones</th>
+                  </tr>
+                </thead>
+                <tbody id="tableProductoresBody"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <!-- 2. Fleteros -->
+          <div id="maestroFleterosView" style="display:none;">
+            <div class="section-actions-bar">
+              <div class="section-title-group">
+                <div class="card-icon-badge"><i class="fa-solid fa-truck-front"></i></div>
+                <h2 class="section-heading-text">Fleteros y Transportistas</h2>
+                <span class="ui-badge ui-badge-info" id="badgeTotalFleteros">0 Activos</span>
+              </div>
+              <button type="button" class="btn-primary" id="btnNuevoFleteroModal" onclick="FincaManager.openFleteroModal()">
+                <i class="fa-solid fa-plus-circle"></i> Nuevo Fletero
+              </button>
+            </div>
+
+            <div class="table-responsive">
+              <table class="data-table" id="tableFleteros">
+                <thead>
+                  <tr>
+                    <th>Nombre / Razón Social</th>
+                    <th>CUIT</th>
+                    <th>Teléfono</th>
+                    <th>Patente Habitual</th>
+                    <th>Tipo Camión</th>
+                    <th class="text-right">Tarifa Ref. ($)</th>
+                    <th>Estado</th>
+                    <th class="text-right">Acciones</th>
+                  </tr>
+                </thead>
+                <tbody id="tableFleterosBody"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <!-- 3. Orígenes -->
+          <div id="maestroOrigenesView" style="display:none;">
+            <div class="section-actions-bar">
+              <div class="section-title-group">
+                <div class="card-icon-badge"><i class="fa-solid fa-location-dot"></i></div>
+                <h2 class="section-heading-text">Orígenes y Fincas de Cosecha</h2>
+              </div>
+              <button type="button" class="btn-primary" id="btnNuevoOrigenModal" onclick="FincaManager.openOrigenModal()">
+                <i class="fa-solid fa-plus-circle"></i> Nuevo Origen
+              </button>
+            </div>
+
+            <div class="table-responsive">
+              <table class="data-table" id="tableOrigenes">
+                <thead>
+                  <tr>
+                    <th>Nombre del Origen / Finca</th>
+                    <th>Descripción / Ubicación</th>
+                    <th>Estado</th>
+                    <th class="text-right">Acciones</th>
+                  </tr>
+                </thead>
+                <tbody id="tableOrigenesBody"></tbody>
+              </table>
+            </div>
+          </div>
+
+        </div>
+
       </main>
     </div><!-- /.app-viewport -->
   </div><!-- /.app-layout -->
@@ -1965,10 +2885,12 @@
           <div class="form-group">
             <label class="form-label" for="userFormRole">Rol y Nivel de Acceso</label>
             <select id="userFormRole" class="form-control" required>
-              <option value="Usuario">Usuario (Solo Estación Escáner)</option>
+              <option value="Usuario">Usuario (Solo Estación Escáner Picking)</option>
               <option value="Ejecutivo">Ejecutivo (Ve todo - Sin gestión de usuarios)</option>
               <option value="RRHH">RRHH (Ve todo - Sin gestión de usuarios)</option>
-              <option value="Administrador">Administrador (Control total + Gestión de usuarios)</option>
+              <option value="Encargado Finca">Encargado Finca (Gestión completa Cosechas y Liquidaciones Finca)</option>
+              <option value="Finca">Operador Finca (Carga de Cosecha, Pesadas y Envíos Finca)</option>
+              <option value="Administrador">Administrador (Control total Planta + Finca + Gestión de usuarios)</option>
             </select>
           </div>
 
@@ -2149,6 +3071,494 @@
   </div>
 
   <!-- ========================================================================
+       MODAL: ALTA Y EDICIÓN DE MOVIMIENTO DE FINCA (4 PARTES APPSHEET)
+       ======================================================================== -->
+  <div class="modal-backdrop" id="modalFincaMovimiento" role="dialog" aria-modal="true">
+    <div class="modal-card modal-card-wide" style="max-width: 900px; max-height: 90vh; overflow-y: auto;">
+      <div class="modal-header">
+        <h3 id="modalFincaMovimientoTitle" class="modal-title-group">
+          <span class="card-icon-badge"><i class="fa-solid fa-wheat-awn"></i></span>
+          <span>Alta de Movimiento en Finca (Cosecha de Ajo)</span>
+        </h3>
+        <button type="button" class="btn-close-modal" id="btnCloseFincaMovModal" aria-label="Cerrar modal" onclick="FincaManager.closeMovimientoModal()">&times;</button>
+      </div>
+
+      <form id="fincaMovimientoForm" onsubmit="return false;">
+        <input type="hidden" id="fincaMovId">
+
+        <div class="modal-body" style="padding: 1.25rem;">
+
+          <!-- PARTE 1: DATOS GENERALES Y OPERACIÓN -->
+          <div class="finca-form-part">
+            <div class="finca-form-part-header">
+              <div class="finca-form-part-title">
+                <i class="fa-solid fa-calendar-days" style="color:var(--accent-primary);"></i>
+                <span>1. Fecha, Operación y Remito</span>
+              </div>
+              <span class="ui-badge ui-badge-info">Parte 1 de 4</span>
+            </div>
+
+            <!-- Campos eliminados de la vista, preservados como hidden para integridad de datos -->
+            <input type="hidden" id="valScanPesada" value="">
+            <input type="hidden" id="fincaScan1" value="">
+            <input type="hidden" id="fincaOrigen" value="EL CORDÓN">
+
+            <div class="finca-form-grid-2col">
+              <div class="form-group">
+                <label class="form-label" for="fincaFecha">Fecha</label>
+                <input type="date" id="fincaFecha" class="form-control" required>
+              </div>
+
+              <div class="form-group">
+                <label class="form-label" for="fincaMesDelAnio">MesDelAño</label>
+                <input type="number" id="fincaMesDelAnio" class="form-control" min="1" max="12" readonly style="background:var(--bg-secondary);">
+              </div>
+            </div>
+
+            <div class="form-group" style="margin-top:0.75rem;">
+              <label class="form-label">Tipo de Operación</label>
+              <div class="segmented-control" id="groupTipoOperacion">
+                <button type="button" class="segmented-btn active" data-val="Productor a Finca">Productor a Finca</button>
+                <button type="button" class="segmented-btn" data-val="Finca a Galpón">Finca a Galpón</button>
+              </div>
+              <input type="hidden" id="fincaTipoOperacion" value="Productor a Finca">
+            </div>
+
+            <div class="form-group" style="margin-top:0.75rem;">
+              <label class="form-label" for="fincaNrNro">Nr. Nro. (N° Remito / Ticket)</label>
+              <input type="text" id="fincaNrNro" class="form-control" placeholder="Ej: 0001-0004523" required>
+            </div>
+          </div>
+
+          <!-- PARTE 2: CLASIFICACIÓN DE AJO Y MERCADERÍA -->
+          <div class="finca-form-part">
+            <div class="finca-form-part-header">
+              <div class="finca-form-part-title">
+                <i class="fa-solid fa-seedling" style="color:var(--status-success);"></i>
+                <span>2. Clasificación del Ajo y Mercadería</span>
+              </div>
+              <span class="ui-badge ui-badge-info">Parte 2 de 4</span>
+            </div>
+
+            <div class="form-group">
+              <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:0.35rem;">
+                <label class="form-label" for="fincaProductor" style="margin-bottom:0;">Productor</label>
+                <button type="button" class="btn-text-link" id="btnQuickAddProductor" style="font-size:0.78rem; color:var(--accent-primary); background:none; border:none; cursor:pointer;">
+                  <i class="fa-solid fa-plus"></i> + Nuevo Productor
+                </button>
+              </div>
+              <select id="fincaProductor" class="form-control" required>
+                <option value="" disabled selected>-- Selecciona un Productor --</option>
+              </select>
+            </div>
+
+            <div class="form-group" style="margin-top:0.75rem;">
+              <label class="form-label">Variedad</label>
+              <div class="segmented-control" id="groupVariedad">
+                <button type="button" class="segmented-btn active" data-val="Morado">Morado</button>
+                <button type="button" class="segmented-btn" data-val="Colorado">Colorado</button>
+                <button type="button" class="segmented-btn" data-val="Blanco">Blanco</button>
+              </div>
+              <input type="hidden" id="fincaVariedad" value="Morado">
+            </div>
+
+            <div class="form-group" style="margin-top:0.75rem;">
+              <label class="form-label">Tipo</label>
+              <div class="segmented-control" id="groupTipoAjo">
+                <button type="button" class="segmented-btn active" data-val="Tratado">Tratado</button>
+                <button type="button" class="segmented-btn" data-val="Común">Común</button>
+                <button type="button" class="segmented-btn" data-val="Inducido">Inducido</button>
+              </div>
+              <input type="hidden" id="fincaTipoAjo" value="Tratado">
+            </div>
+
+            <div class="form-group" style="margin-top:0.75rem;">
+              <label class="form-label">Estado</label>
+              <div class="segmented-control" id="groupEstadoAjo">
+                <button type="button" class="segmented-btn active" data-val="Rama/Verde">Rama/Verde</button>
+                <button type="button" class="segmented-btn" data-val="Rama/Semiseco">Rama/Semiseco</button>
+                <button type="button" class="segmented-btn" data-val="Rama/Seco">Rama/Seco</button>
+                <button type="button" class="segmented-btn" data-val="Cortado">Cortado</button>
+              </div>
+              <input type="hidden" id="fincaEstadoAjo" value="Rama/Verde">
+            </div>
+
+            <div class="form-group" style="margin-top:0.75rem;">
+              <label class="form-label">Tipo de problema (Tocar para seleccionar / deseleccionar)</label>
+              <div class="finca-chips-grid" id="groupTipoProblema">
+                <button type="button" class="finca-chip" data-val="Golpe">Golpe</button>
+                <button type="button" class="finca-chip" data-val="Bano">Bano</button>
+                <button type="button" class="finca-chip" data-val="Cebollón">Cebollón</button>
+                <button type="button" class="finca-chip" data-val="Ajo Asoleado">Ajo Asoleado</button>
+                <button type="button" class="finca-chip" data-val="Enfermo">Enfermo</button>
+                <button type="button" class="finca-chip" data-val="Pelado">Pelado</button>
+                <button type="button" class="finca-chip" data-val="Pasado de tierra">Pasado de tierra</button>
+                <button type="button" class="finca-chip" data-val="Parálisis">Parálisis</button>
+              </div>
+            </div>
+
+            <div class="form-group" style="margin-top:0.75rem;">
+              <label class="form-label">Tipo de mercadería</label>
+              <div class="segmented-control" id="groupTipoMercaderia">
+                <button type="button" class="segmented-btn active" data-val="Cajas">Cajas</button>
+                <button type="button" class="segmented-btn" data-val="Granel">Granel</button>
+                <button type="button" class="segmented-btn" data-val="Bins">Bins</button>
+              </div>
+              <input type="hidden" id="fincaTipoMercaderia" value="Cajas">
+            </div>
+
+            <!-- Campos Condicionales cuando se selecciona Caja -->
+            <div class="finca-form-grid-2col" id="rowDetalleCajas" style="margin-top:0.75rem; display:grid;">
+              <div class="form-group">
+                <label class="form-label" for="fincaCantidadCajas">Cantidad Cajas</label>
+                <input type="number" id="fincaCantidadCajas" class="form-control" min="0" step="1" placeholder="Ej: 500">
+              </div>
+              <div class="form-group">
+                <label class="form-label" for="fincaPesoCajas">Peso Cajas (kg por caja)</label>
+                <input type="number" id="fincaPesoCajas" class="form-control" min="0" step="0.01" placeholder="Ej: 10.5">
+              </div>
+            </div>
+          </div>
+
+          <!-- PARTE 3: PESAJE EN FINCA Y TRANSPORTE -->
+          <div class="finca-form-part">
+            <div class="finca-form-part-header">
+              <div class="finca-form-part-title">
+                <i class="fa-solid fa-weight-scale" style="color:var(--status-warning);"></i>
+                <span>3. Pesaje en Finca, Descuento y Transporte</span>
+              </div>
+              <span class="ui-badge ui-badge-info">Parte 3 de 4</span>
+            </div>
+
+            <div class="form-group">
+              <label class="form-label">Foto Pesada en Finca</label>
+              <div class="finca-photo-picker" id="pickerFotoPesadaFinca">
+                <input type="file" id="fileFotoPesadaFinca" accept="image/*" capture="environment" style="display:none;">
+                <input type="hidden" id="valFotoPesadaFinca">
+                <div class="picker-placeholder" id="phFotoPesadaFinca">
+                  <i class="fa-solid fa-camera" style="font-size:1.8rem; color:var(--text-muted);"></i>
+                  <div style="font-size:0.85rem; color:var(--text-secondary); margin-top:0.3rem;">Tomar Foto de Pesada en Finca</div>
+                </div>
+                <div class="picker-preview" id="prevFotoPesadaFinca" style="display:none; text-align:center;">
+                  <img src="" alt="Pesada en Finca" class="finca-photo-preview" id="imgFotoPesadaFinca">
+                  <div class="finca-photo-actions">
+                    <button type="button" class="finca-photo-btn" id="btnChangeFotoPesadaFinca"><i class="fa-solid fa-rotate"></i> Cambiar</button>
+                    <button type="button" class="finca-photo-btn danger" id="btnRemoveFotoPesadaFinca"><i class="fa-solid fa-trash"></i> Quitar</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="finca-form-grid-2col" style="margin-top:0.75rem;">
+              <div class="form-group">
+                <label class="form-label" for="fincaKilosNetos">Kilos Netos en Finca</label>
+                <div class="finca-stepper-wrap">
+                  <button type="button" class="finca-stepper-btn" id="btnStepKilosMinus"><i class="fa-solid fa-minus"></i></button>
+                  <input type="number" id="fincaKilosNetos" class="finca-stepper-input" value="0" min="0" step="10">
+                  <button type="button" class="finca-stepper-btn" id="btnStepKilosPlus"><i class="fa-solid fa-plus"></i></button>
+                </div>
+              </div>
+
+              <div class="form-group">
+                <label class="form-label" for="fincaPorcDescuento">% Descuento Finca</label>
+                <div class="finca-stepper-wrap">
+                  <button type="button" class="finca-stepper-btn" id="btnStepDescMinus"><i class="fa-solid fa-minus"></i></button>
+                  <input type="number" id="fincaPorcDescuento" class="finca-stepper-input" value="0" min="0" max="100" step="1">
+                  <button type="button" class="finca-stepper-btn" id="btnStepDescPlus"><i class="fa-solid fa-plus"></i></button>
+                </div>
+              </div>
+            </div>
+
+            <!-- Resumen Kilos Calculados -->
+            <div class="finca-calc-highlight">
+              <div>
+                <div class="finca-calc-label">Kilos Liquidados (Netos tras % descuento):</div>
+                <div style="font-size:0.75rem; color:var(--text-muted);">Kilos Netos × (1 - Descuento / 100)</div>
+              </div>
+              <div class="finca-calc-val" id="lblKilosLiquidadosCalc">0.00 kg</div>
+            </div>
+
+            <div class="form-group" style="margin-top:0.75rem;">
+              <label class="form-label" for="fincaObservaciones">Observaciones Fincas</label>
+              <textarea id="fincaObservaciones" class="form-control" rows="2" placeholder="Notas sobre el estado del lote, humedad, etc..."></textarea>
+            </div>
+
+            <div class="finca-form-grid-2col" style="margin-top:0.75rem;">
+              <div class="form-group">
+                <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:0.35rem;">
+                  <label class="form-label" for="fincaFletero" style="margin-bottom:0;">Fletero</label>
+                  <button type="button" class="btn-text-link" id="btnQuickAddFletero" style="font-size:0.78rem; color:var(--accent-primary); background:none; border:none; cursor:pointer;">
+                    <i class="fa-solid fa-plus"></i> + Nuevo Fletero
+                  </button>
+                </div>
+                <select id="fincaFletero" class="form-control">
+                  <option value="" disabled selected>-- Selecciona un Fletero --</option>
+                </select>
+              </div>
+
+              <div class="form-group">
+                <label class="form-label" for="fincaPatente">Patente</label>
+                <input type="text" id="fincaPatente" class="form-control" placeholder="Ej: AF 123 CD">
+              </div>
+            </div>
+
+            <div class="form-group" style="margin-top:0.75rem;">
+              <label class="form-label">Tipo Camión</label>
+              <div class="segmented-control" id="groupTipoCamion">
+                <button type="button" class="segmented-btn active" data-val="Batea">Batea</button>
+                <button type="button" class="segmented-btn" data-val="Chasis">Chasis</button>
+                <button type="button" class="segmented-btn" data-val="Equipo">Equipo</button>
+              </div>
+              <input type="hidden" id="fincaTipoCamion" value="Batea">
+            </div>
+          </div>
+
+          <!-- PARTE 4: DOCUMENTACIÓN DTVE -->
+          <div class="finca-form-part">
+            <div class="finca-form-part-header">
+              <div class="finca-form-part-title">
+                <i class="fa-solid fa-file-invoice" style="color:var(--status-info);"></i>
+                <span>4. Documentación DTVE (Guía de Tránsito Vegetal)</span>
+              </div>
+              <span class="ui-badge ui-badge-info">Parte 4 de 4</span>
+            </div>
+
+            <div class="finca-form-grid-2col">
+              <div class="form-group">
+                <label class="form-label">Foto 1 DTVE (Frente)</label>
+                <div class="finca-photo-picker" id="pickerFotoDtve1">
+                  <input type="file" id="fileFotoDtve1" accept="image/*" capture="environment" style="display:none;">
+                  <input type="hidden" id="valFotoDtve1">
+                  <div class="picker-placeholder" id="phFotoDtve1">
+                    <i class="fa-solid fa-camera" style="font-size:1.8rem; color:var(--text-muted);"></i>
+                    <div style="font-size:0.85rem; color:var(--text-secondary); margin-top:0.3rem;">Tomar Foto 1 DTVE</div>
+                  </div>
+                  <div class="picker-preview" id="prevFotoDtve1" style="display:none; text-align:center;">
+                    <img src="" alt="DTVE 1" class="finca-photo-preview" id="imgFotoDtve1">
+                    <div class="finca-photo-actions">
+                      <button type="button" class="finca-photo-btn" id="btnChangeFotoDtve1"><i class="fa-solid fa-rotate"></i> Cambiar</button>
+                      <button type="button" class="finca-photo-btn danger" id="btnRemoveFotoDtve1"><i class="fa-solid fa-trash"></i> Quitar</button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div class="form-group">
+                <label class="form-label">Foto 2 DTVE (Dorso)</label>
+                <div class="finca-photo-picker" id="pickerFotoDtve2">
+                  <input type="file" id="fileFotoDtve2" accept="image/*" capture="environment" style="display:none;">
+                  <input type="hidden" id="valFotoDtve2">
+                  <div class="picker-placeholder" id="phFotoDtve2">
+                    <i class="fa-solid fa-camera" style="font-size:1.8rem; color:var(--text-muted);"></i>
+                    <div style="font-size:0.85rem; color:var(--text-secondary); margin-top:0.3rem;">Tomar Foto 2 DTVE</div>
+                  </div>
+                  <div class="picker-preview" id="prevFotoDtve2" style="display:none; text-align:center;">
+                    <img src="" alt="DTVE 2" class="finca-photo-preview" id="imgFotoDtve2">
+                    <div class="finca-photo-actions">
+                      <button type="button" class="finca-photo-btn" id="btnChangeFotoDtve2"><i class="fa-solid fa-rotate"></i> Cambiar</button>
+                      <button type="button" class="finca-photo-btn danger" id="btnRemoveFotoDtve2"><i class="fa-solid fa-trash"></i> Quitar</button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Campos Financieros / Liquidación Ocultos a pedido en Alta de Movimiento -->
+            <div style="display:none;" id="fincaHiddenFinancialFields">
+              <input type="hidden" id="fincaPrecioPorKilo" value="0.00">
+              <input type="hidden" id="fincaPrecioTotal" value="0.00">
+              <input type="hidden" id="fincaTemporada" value="2026">
+              <input type="hidden" id="fincaTarifaFlete" value="0.00">
+              <input type="hidden" id="fincaTotalFlete" value="0.00">
+            </div>
+          </div>
+
+        </div>
+
+        <div class="modal-footer">
+          <button type="button" class="btn-secondary" id="btnCancelFincaMovModal" onclick="FincaManager.closeMovimientoModal()">Cancelar</button>
+          <button type="submit" class="btn-primary" id="btnSaveFincaMovimiento">
+            <i class="fa-solid fa-floppy-disk"></i> Guardar Movimiento de Finca
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ========================================================================
+       MODAL: DETALLE COMPLETO Y VISOR DE FOTOS DE MOVIMIENTO
+       ======================================================================== -->
+  <div class="modal-backdrop" id="modalFincaDetalle" role="dialog" aria-modal="true">
+    <div class="modal-card modal-card-wide" style="max-width: 850px; max-height: 90vh; overflow-y: auto;">
+      <div class="modal-header">
+        <h3 class="modal-title-group">
+          <span class="card-icon-badge"><i class="fa-solid fa-file-lines"></i></span>
+          <span id="detailFincaTitle">Detalle de Pesada / Movimiento</span>
+        </h3>
+        <button type="button" class="btn-close-modal" id="btnCloseFincaDetalleModal" aria-label="Cerrar modal" onclick="FincaManager.closeDetalleModal()">&times;</button>
+      </div>
+
+      <div class="modal-body" id="detailFincaContent">
+        <!-- Renderizado dinámico -->
+      </div>
+
+      <div class="modal-footer">
+        <button type="button" class="btn-secondary" id="btnCloseFincaDetalleBtn" onclick="FincaManager.closeDetalleModal()">Cerrar</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ========================================================================
+       MODAL: NUEVO / EDITAR PRODUCTOR
+       ======================================================================== -->
+  <div class="modal-backdrop" id="modalFincaProductor" role="dialog" aria-modal="true">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3 id="modalProductorTitle" class="modal-title-group">
+          <span class="card-icon-badge"><i class="fa-solid fa-user-plus"></i></span>
+          <span>Nuevo Productor</span>
+        </h3>
+        <button type="button" class="btn-close-modal" id="btnCloseProductorModal" aria-label="Cerrar modal" onclick="FincaManager.closeProductorModal()">&times;</button>
+      </div>
+      <form id="formProductor" onsubmit="return false;">
+        <input type="hidden" id="prodFormId">
+        <div class="modal-body">
+          <div class="form-group">
+            <label class="form-label" for="prodFormNombre">Nombre / Razón Social</label>
+            <input type="text" id="prodFormNombre" class="form-control" placeholder="Ej: Agropecuaria El Sol" required>
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="prodFormCuit">CUIT / DNI</label>
+            <input type="text" id="prodFormCuit" class="form-control" placeholder="Ej: 20-30405060-7">
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="prodFormTel">Teléfono de Contacto</label>
+            <input type="text" id="prodFormTel" class="form-control" placeholder="Ej: +54 9 261 555-1234">
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="prodFormUbicacion">Ubicación / Finca</label>
+            <input type="text" id="prodFormUbicacion" class="form-control" placeholder="Ej: Lavalle, Mendoza">
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="prodFormTarifa">Tarifa Referencial ($/kg)</label>
+            <input type="number" id="prodFormTarifa" class="form-control" value="0.00" step="0.50">
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn-secondary" id="btnCancelProductorModal" onclick="FincaManager.closeProductorModal()">Cancelar</button>
+          <button type="submit" class="btn-primary" id="btnSaveProductor"><i class="fa-solid fa-save"></i> Guardar Productor</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ========================================================================
+       MODAL: NUEVO / EDITAR FLETERO
+       ======================================================================== -->
+  <div class="modal-backdrop" id="modalFincaFletero" role="dialog" aria-modal="true">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3 id="modalFleteroTitle" class="modal-title-group">
+          <span class="card-icon-badge"><i class="fa-solid fa-truck-front"></i></span>
+          <span>Nuevo Fletero</span>
+        </h3>
+        <button type="button" class="btn-close-modal" id="btnCloseFleteroModal" aria-label="Cerrar modal" onclick="FincaManager.closeFleteroModal()">&times;</button>
+      </div>
+      <form id="formFletero" onsubmit="return false;">
+        <input type="hidden" id="fletFormId">
+        <div class="modal-body">
+          <div class="form-group">
+            <label class="form-label" for="fletFormNombre">Nombre / Razón Social</label>
+            <input type="text" id="fletFormNombre" class="form-control" placeholder="Ej: Transporte Cuyo" required>
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="fletFormCuit">CUIT</label>
+            <input type="text" id="fletFormCuit" class="form-control" placeholder="Ej: 30-70809010-5">
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="fletFormTel">Teléfono</label>
+            <input type="text" id="fletFormTel" class="form-control" placeholder="Ej: +54 9 261 555-5678">
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="fletFormPatente">Patente Habitual</label>
+            <input type="text" id="fletFormPatente" class="form-control" placeholder="Ej: AE 123 CD">
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="fletFormTipoCamion">Tipo Camión Habitual</label>
+            <select id="fletFormTipoCamion" class="form-control">
+              <option value="Batea" selected>Batea</option>
+              <option value="Chasis">Chasis</option>
+              <option value="Equipo">Equipo</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="fletFormTarifa">Tarifa Referencial ($ o $/kg)</label>
+            <input type="number" id="fletFormTarifa" class="form-control" value="0.00" step="1">
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn-secondary" id="btnCancelFleteroModal" onclick="FincaManager.closeFleteroModal()">Cancelar</button>
+          <button type="submit" class="btn-primary" id="btnSaveFletero"><i class="fa-solid fa-save"></i> Guardar Fletero</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ========================================================================
+       MODAL: NUEVO / EDITAR ORIGEN / FINCA
+       ======================================================================== -->
+  <div class="modal-backdrop" id="modalFincaOrigen" role="dialog" aria-modal="true">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3 id="modalOrigenTitle" class="modal-title-group">
+          <span class="card-icon-badge"><i class="fa-solid fa-location-dot"></i></span>
+          <span>Nuevo Origen / Finca</span>
+        </h3>
+        <button type="button" class="btn-close-modal" id="btnCloseOrigenModal" aria-label="Cerrar modal" onclick="FincaManager.closeOrigenModal()">&times;</button>
+      </div>
+      <form id="formOrigen" onsubmit="return false;">
+        <input type="hidden" id="origenFormId">
+        <div class="modal-body">
+          <div class="form-group">
+            <label class="form-label" for="origenFormNombre">Nombre de la Finca / Origen</label>
+            <input type="text" id="origenFormNombre" class="form-control" placeholder="Ej: FINCA SAN JOSÉ" required>
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="origenFormDesc">Descripción / Ubicación</label>
+            <input type="text" id="origenFormDesc" class="form-control" placeholder="Ej: Ruta 40 Km 85, San Carlos">
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn-secondary" id="btnCancelOrigenModal" onclick="FincaManager.closeOrigenModal()">Cancelar</button>
+          <button type="submit" class="btn-primary" id="btnSaveOrigen"><i class="fa-solid fa-save"></i> Guardar Origen</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ========================================================================
+       MODAL: COMPROBANTE DE LIQUIDACIÓN FINCA (IMPRIMIBLE)
+       ======================================================================== -->
+  <div class="modal-backdrop" id="modalFincaRecibo" role="dialog" aria-modal="true">
+    <div class="modal-card modal-card-wide" style="max-width: 850px; max-height: 90vh; overflow-y: auto;">
+      <div class="modal-header">
+        <h3 class="modal-title-group">
+          <span class="card-icon-badge"><i class="fa-solid fa-receipt"></i></span>
+          <span id="fincaReciboModalTitle">Liquidación Oficial de Finca</span>
+        </h3>
+        <button type="button" class="btn-close-modal" id="btnCloseFincaReciboModal" aria-label="Cerrar modal" onclick="FincaManager.closeReciboModal()">&times;</button>
+      </div>
+      <div class="modal-body receipt-print-surface" id="fincaReciboPrintArea">
+        <!-- Contenido generado dinámicamente -->
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn-secondary" id="btnCancelFincaReciboModal" onclick="FincaManager.closeReciboModal()">Cerrar</button>
+        <button type="button" class="btn-primary" id="btnPrintFincaReciboBtn"><i class="fa-solid fa-print"></i> Imprimir Liquidación</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ========================================================================
        PALETA DE BÚSQUEDA RÁPIDA (⌘K / Ctrl+K)
        ======================================================================== -->
   <div class="search-palette-overlay" id="searchPaletteModal" style="display:none;" role="dialog" aria-modal="true" aria-label="Búsqueda rápida">
@@ -2181,6 +3591,6 @@
   <div class="toast-container" id="toastContainer"></div>
 
   <!-- Script de la Aplicación -->
-  <script src="app.js?v=3.4.8"></script>
+  <script src="app.js?v=3.6.0"></script>
 </body>
 </html>

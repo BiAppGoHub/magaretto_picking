@@ -30,6 +30,22 @@ Para que tu base de datos en Supabase quede 100% activa con las tablas de alta v
 
 ---
 
+### 🌾 Nuevo Módulo Finca (Cosecha, Pesadas, Productores y Fleteros)
+Para activar en Supabase las tablas y permisos del nuevo módulo Finca:
+1. Abre el [Supabase SQL Editor](https://supabase.com/dashboard/project/dalhlqamxzmblggxffnt/sql).
+2. Haz clic en **New query** (Nueva consulta).
+3. Copia y pega el contenido completo del archivo [`supabase_finca_schema.sql`](supabase_finca_schema.sql).
+4. Haz clic en **Run** (Ejecutar).
+
+Tablas agregadas por este script:
+- `public.finca_movimientos`: Pesadas, clasificación de ajo, remitos, fotos, descuentos y fletes.
+- `public.finca_productores`: Catálogo de productores de ajo y tarifas de referencia.
+- `public.finca_fleteros`: Padrón de transportistas, patentes y tarifas de flete.
+- `public.finca_origenes`: Catálogo de fincas de origen (ej: EL CORDÓN).
+- Roles de usuario agregados: `Encargado Finca`, `Finca`, `Operador Finca`.
+
+---
+
 ### Cómo Iniciar la Aplicación
 1. Haz doble clic en el archivo **`Iniciar_Sistema_Magaretto.bat`** (o abre `index.html` en Chrome).
 2. Conecta la pistola lectora USB inalámbrica a la computadora.

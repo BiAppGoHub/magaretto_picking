@@ -2,7 +2,7 @@
 -- SOLUCIÓN DE PERMISOS PARA SUPABASE (Corrige error 42501 permission denied)
 -- ==============================================================================
 -- Ejecuta este script en el SQL Editor de tu proyecto Supabase:
--- https://supabase.com/dashboard/project/ohhabwafbuyatrjycblr/sql/new
+-- https://supabase.com/dashboard/project/dalhlqamxzmblggxffnt/sql/new
 -- ==============================================================================
 
 -- 1. Dar permisos de uso sobre el esquema public
@@ -126,5 +126,9 @@ ORDER BY r.fecha_dia DESC, total_cajas DESC;
 -- 8. Actualizar nombre de empresa y clave de admin para VETE (vete2026)
 UPDATE public.configuracion SET nombre_empresa = 'VETE - Control de Empaque y Picking' WHERE id = 'general';
 UPDATE public.usuarios_sistema SET password_hash = 'e9d504cb733426a5d09933cd0160c830bb71b49228307bc3c165c34358c75828' WHERE username = 'admin';
+
+-- 9. Columnas adicionales para Módulo Finca (Cajas dinámicas)
+ALTER TABLE IF EXISTS public.finca_movimientos ADD COLUMN IF NOT EXISTS cantidad_cajas NUMERIC(10, 2);
+ALTER TABLE IF EXISTS public.finca_movimientos ADD COLUMN IF NOT EXISTS peso_cajas NUMERIC(10, 2);
 
 SELECT '✅ Permisos y RLS configurados correctamente en Supabase. Tablas desbloqueadas para VETE.' AS status;

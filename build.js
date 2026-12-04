@@ -19,6 +19,7 @@ const ASSETS_TO_BUILD = [
   'styles.css',
   'app.js',
   'xlsx.full.min.js',
+  'chart.umd.min.js',
   'html5-qrcode.min.js',
   'manifest.json',
   'sw.js',

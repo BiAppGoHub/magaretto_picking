@@ -65,16 +65,39 @@ const AppState = {
   employeeBoxTotals: {}, // Mapa de cajas históricas por empleado { [id/codigo]: count }
   lastScannedTimeByCode: {}, // Para anti-duplicados por tiempo
   activeTab: 'tab-scanner',
-  pendingSyncQueue: [] // Cola de registros pendientes de enviar a Supabase
+  pendingSyncQueue: [], // Cola de registros pendientes de enviar a Supabase
+  finca: {
+    movimientos: [],
+    productores: [],
+    fleteros: [],
+    origenes: [],
+    filters: {
+      temporada: '2026',
+      productor: 'todos',
+      variedad: 'todas',
+      operacion: 'todas',
+      query: ''
+    },
+    currentEditingMov: null
+  }
 };
 
-// Usuarios iniciales del sistema (Roles: Administrador, Ejecutivo, RRHH, Usuario)
+// Usuarios iniciales del sistema (Roles: Administrador, Ejecutivo, RRHH, Usuario, Encargado Finca, Finca)
 const DEFAULT_SYSTEM_USERS = [
   {
     id: 'user-nico',
     username: 'nico',
     nombre_completo: 'Nico',
     password_hash: 'e6d5e47d930591f026ca645226934cb5f4bf45d961da19b828c0f7f1ca34da8d', // chicho
+    rol: 'Administrador',
+    activo: true,
+    created_at: new Date().toISOString()
+  },
+  {
+    id: 'user-maxi',
+    username: 'maxi',
+    nombre_completo: 'Maxi',
+    password_hash: 'c2ace54483fa9912ac7c5ada176910c40a0d527cd9f26bc5ada6ddfc96f9da37', // magaretto
     rol: 'Administrador',
     activo: true,
     created_at: new Date().toISOString()
@@ -103,6 +126,24 @@ const DEFAULT_SYSTEM_USERS = [
     nombre_completo: 'Recursos Humanos',
     password_hash: '20e60c92cadd6d8a7fb5d07a7ccf1f0560e42974f597ac963e65e3f92158750b', // rrhh2026
     rol: 'RRHH',
+    activo: true,
+    created_at: new Date().toISOString()
+  },
+  {
+    id: 'user-encargado-finca',
+    username: 'finca_admin',
+    nombre_completo: 'Encargado General de Finca',
+    password_hash: 'ac3270b37b6cd3a5db6176aa19964a48ba304b72f678ad312ed6da28038c3070', // finca2026
+    rol: 'Encargado Finca',
+    activo: true,
+    created_at: new Date().toISOString()
+  },
+  {
+    id: 'user-operador-finca',
+    username: 'finca',
+    nombre_completo: 'Operador Cosecha Finca',
+    password_hash: 'ac3270b37b6cd3a5db6176aa19964a48ba304b72f678ad312ed6da28038c3070', // finca2026
+    rol: 'Finca',
     activo: true,
     created_at: new Date().toISOString()
   },
@@ -1996,6 +2037,9 @@ class DatabaseEngine {
       await this.loadLocalEmployees();
       await this.loadTodayScans();
       await PackingOptions.loadFromSupabase();
+      if (typeof window !== 'undefined' && window.FincaManager) {
+        await window.FincaManager.loadAllFromSupabase();
+      }
       this.setupRealtimeSubscriptions();
       this.startSyncWorker();
       return true;
@@ -4298,6 +4342,10 @@ function switchTab(targetTabId) {
     'tab-employees': { title: 'Padrón de Personal', subtitle: 'Gestión de empacadores y tarifas personalizadas' },
     'tab-production': { title: 'Producción en Vivo', subtitle: 'Monitoreo en tiempo real por calidad, envase y turno' },
     'tab-payroll': { title: 'Liquidación RRHH', subtitle: 'Resumen de jornales y pagos de Recursos Humanos' },
+    'tab-finca-dashboard': { title: 'Finca · Dashboard Estadístico', subtitle: 'Análisis de cosecha, rendimiento por productor, calidad y logística' },
+    'tab-finca-movimientos': { title: 'Finca · Cosecha y Envíos', subtitle: 'Registro de pesadas en finca, tipos de ajo, remitos y transporte' },
+    'tab-finca-liquidaciones': { title: 'Finca · Liquidaciones', subtitle: 'Liquidación de kilos para productores y fletes de transporte' },
+    'tab-finca-maestros': { title: 'Finca · Catálogo', subtitle: 'Padrón de productores, fleteros y orígenes de cosecha' },
     'tab-users': { title: 'Usuarios del Sistema', subtitle: 'Control de accesos y roles de seguridad' },
     'tab-settings': { title: 'Configuración Operativa', subtitle: 'Ajustes de jornada, envases y parámetros del sistema' }
   };
@@ -4329,6 +4377,24 @@ function switchTab(targetTabId) {
     calculatePayroll();
   } else if (targetTabId === 'tab-production') {
     renderProductionCharts();
+  } else if (targetTabId === 'tab-finca-dashboard') {
+    if (typeof FincaManager !== 'undefined') {
+      FincaManager.renderDashboard();
+      if (AppState.supabaseClient && AppState.supabaseConnected) {
+        FincaManager.loadAllFromSupabase();
+      }
+    }
+  } else if (targetTabId === 'tab-finca-movimientos') {
+    if (typeof FincaManager !== 'undefined') {
+      FincaManager.renderView();
+      if (AppState.supabaseClient && AppState.supabaseConnected) {
+        FincaManager.loadAllFromSupabase();
+      }
+    }
+  } else if (targetTabId === 'tab-finca-liquidaciones') {
+    if (typeof FincaManager !== 'undefined') FincaManager.renderLiquidaciones();
+  } else if (targetTabId === 'tab-finca-maestros') {
+    if (typeof FincaManager !== 'undefined') FincaManager.renderMaestros();
   } else if (targetTabId === 'tab-users') {
     renderUsersTable();
   } else if (targetTabId === 'tab-settings') {
@@ -4686,9 +4752,13 @@ const AuthManager = {
       group.style.display = hasVisible ? '' : 'none';
     });
 
-    // Si el rol actual no tiene acceso a la pestaña que estaba activa, llevar a Estación Escáner
+    // Si el rol actual no tiene acceso a la pestaña que estaba activa, llevar a la adecuada según su perfil
     if (!currentTabAllowed) {
-      switchTab('tab-scanner');
+      if (role === 'Encargado Finca' || role === 'Finca' || role === 'Operador Finca') {
+        switchTab('tab-finca-movimientos');
+      } else {
+        switchTab('tab-scanner');
+      }
     }
 
     // Actualizar tableros inmediatamente con la vista apropiada
@@ -4863,462 +4933,11 @@ function syncSettingsInputs() {
   }
 }
 
-// ==============================================================================
-// 10. INICIALIZACIÓN DE EVENTOS Y FORMULARIOS
-// ==============================================================================
-function initializeApp() {
-  // 0. Inicializar Autenticación y Control de Roles (RBAC)
-  AuthManager.init();
-
-  // 0B. Inicializar Controlador de Barra Lateral (AGENTS.md)
-  initSidebarController();
-
-  // 0C. Inicializar Selector de Tema Claro / Oscuro
-  ThemeManager.init();
-
-  // 0D. Inicializar Paleta de Búsqueda Rápida (⌘K / Ctrl+K) y Atajos
-  SearchPaletteManager.init();
-
-  // 0E. Inicializar Gestor Multi-Zona (3 Zonas de Marcado x 2 Escáneres)
-  MultiZoneScannerManager.init();
-  syncSettingsInputs();
-
-  // 1. Inicializar Pestañas con switchTab
-  document.querySelectorAll('.nav-tab').forEach(tabBtn => {
-    tabBtn.addEventListener('click', () => {
-      const targetTabId = tabBtn.dataset.tab;
-      switchTab(targetTabId);
-    });
-  });
-
-  // Asegurar que la pantalla inicial sea únicamente Estación Escáner
-  switchTab('tab-scanner');
-
-  // 1B. Configuración de Cámara para Celulares y Pistola Lectora para PC
-  const barcodeInput = document.getElementById('barcodeInput');
-  if (barcodeInput) {
-    // En celular: al ubicarse o tocar el campo de escaneo, abrir la cámara automáticamente
-    barcodeInput.addEventListener('focus', (e) => {
-      if (MobileCameraScanner.isMobile()) {
-        e.preventDefault();
-        barcodeInput.blur(); // Evita el teclado virtual táctil que cubre la pantalla
-        MobileCameraScanner.open();
-      }
-    });
-
-    barcodeInput.addEventListener('click', (e) => {
-      if (MobileCameraScanner.isMobile()) {
-        e.preventDefault();
-        barcodeInput.blur();
-        MobileCameraScanner.open();
-      }
-    });
-  }
-
-  // Botón manual de cámara en la barra de escaneo
-  const btnOpenCam = document.getElementById('btnOpenMobileCamera');
-  if (btnOpenCam) {
-    btnOpenCam.addEventListener('click', () => {
-      MobileCameraScanner.open();
-    });
-  }
-
-  // Controles del modal de cámara
-  const btnCloseCam = document.getElementById('btnCloseCameraModal');
-  const btnCancelCam = document.getElementById('btnCancelCamera');
-  if (btnCloseCam) btnCloseCam.addEventListener('click', () => MobileCameraScanner.close());
-  if (btnCancelCam) btnCancelCam.addEventListener('click', () => MobileCameraScanner.close());
-
-  const btnToggleTorch = document.getElementById('btnToggleTorch');
-  if (btnToggleTorch) btnToggleTorch.addEventListener('click', () => MobileCameraScanner.toggleTorch());
-
-  const btnSwitchCam = document.getElementById('btnSwitchCamera');
-  if (btnSwitchCam) btnSwitchCam.addEventListener('click', () => MobileCameraScanner.switchCamera());
-
-  document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && MobileCameraScanner.isScanning) {
-      MobileCameraScanner.close();
-    }
-  });
-
-  // Modal y Gestión de Usuarios (Exclusivo Administrador)
-  const userForm = document.getElementById('userForm');
-  const modalUser = document.getElementById('modalUser');
-  const btnCloseUserModal = document.getElementById('btnCloseUserModal');
-  const btnCancelUserModal = document.getElementById('btnCancelUserModal');
-  const btnNewUserModal = document.getElementById('btnNewUserModal');
-
-  if (btnNewUserModal) {
-    btnNewUserModal.addEventListener('click', () => openEditUserModal(null));
-  }
-
-  [btnCloseUserModal, btnCancelUserModal].forEach(b => {
-    if (b) b.addEventListener('click', () => modalUser && modalUser.classList.remove('open'));
-  });
-
-  if (userForm) {
-    userForm.addEventListener('submit', async (e) => {
-      e.preventDefault();
-      const userId = document.getElementById('userFormId').value;
-      const fullName = document.getElementById('userFormFullName').value.trim();
-      const username = document.getElementById('userFormUsername').value.trim();
-      const role = document.getElementById('userFormRole').value;
-      const password = document.getElementById('userFormPassword').value;
-      const active = document.getElementById('userFormActive').checked;
-
-      if (!username || !fullName) {
-        showToast('Nombre completo y usuario son obligatorios.', 'error');
-        return;
-      }
-
-      if (!userId && (!password || password.length < 4)) {
-        showToast('Ingrese una contraseña de al menos 4 caracteres.', 'error');
-        return;
-      }
-
-      const userData = {
-        id: userId || undefined,
-        username: username,
-        nombre_completo: fullName,
-        rol: role,
-        activo: active
-      };
-
-      if (password && password.trim().length > 0) {
-        userData.password_hash = await hashPassword(password);
-      }
-
-      await DB.saveUser(userData);
-      modalUser.classList.remove('open');
-      showToast(`Usuario ${username} guardado correctamente.`, 'success');
-    });
-  }
-
-  // Alternador de Pestañas en el Panel Lateral (Acumulado vs En Vivo)
-  const btnTabEmpAccum = document.getElementById('btnTabEmpAccum');
-  const btnTabLiveFeed = document.getElementById('btnTabLiveFeed');
-  const empAccumList = document.getElementById('empAccumulatedList');
-  const liveScansList = document.getElementById('liveScansList');
-
-  if (btnTabEmpAccum && btnTabLiveFeed && empAccumList && liveScansList) {
-    btnTabEmpAccum.addEventListener('click', () => {
-      btnTabEmpAccum.classList.add('active');
-      btnTabLiveFeed.classList.remove('active');
-      empAccumList.style.display = 'block';
-      liveScansList.style.display = 'none';
-    });
-
-    btnTabLiveFeed.addEventListener('click', () => {
-      btnTabLiveFeed.classList.add('active');
-      btnTabEmpAccum.classList.remove('active');
-      liveScansList.style.display = 'block';
-      empAccumList.style.display = 'none';
-    });
-  }
-
-  // 2. Control de Volumen y Sonido Beep
-  const volumeSlider = document.getElementById('volumeSlider');
-  if (volumeSlider) {
-    volumeSlider.value = APP_CONFIG.AUDIO_VOLUME;
-    volumeSlider.addEventListener('input', (e) => {
-      APP_CONFIG.AUDIO_VOLUME = parseFloat(e.target.value);
-      localStorage.setItem('vete_audio_vol', APP_CONFIG.AUDIO_VOLUME);
-    });
-  }
-
-  const btnTestBeep = document.getElementById('btnTestBeep');
-  if (btnTestBeep) {
-    btnTestBeep.addEventListener('click', () => {
-      AudioPlayer.playSuccessBeep();
-      showToast('🔊 Sonido de lectura correcto (1200Hz)', 'success');
-    });
-  }
-
-  // 3. Formulario de Escaneo Manual / Enter
-  const barcodeForm = document.getElementById('barcodeScanForm');
-  if (barcodeForm && barcodeInput) {
-    barcodeForm.addEventListener('submit', (e) => {
-      e.preventDefault();
-      const code = barcodeInput.value.trim();
-      if (code) {
-        dispatchBarcodeBurst(code);
-        barcodeInput.value = '';
-      }
-    });
-  }
-
-  // 4. Modal de Empleado
-  const btnNewEmployee = document.getElementById('btnNewEmployeeModal');
-  if (btnNewEmployee) {
-    btnNewEmployee.addEventListener('click', () => openEditEmployeeModal(null));
-  }
-
-  const btnCloseEmpModal = document.getElementById('btnCloseEmployeeModal');
-  const btnCancelEmpModal = document.getElementById('btnCancelEmployeeModal');
-  const modalEmp = document.getElementById('modalEmployee');
-  [btnCloseEmpModal, btnCancelEmpModal].forEach(b => {
-    if (b) b.addEventListener('click', () => modalEmp.classList.remove('open'));
-  });
-
-  const empForm = document.getElementById('employeeForm');
-  if (empForm) {
-    empForm.addEventListener('submit', async (e) => {
-      e.preventDefault();
-      const newEmpData = {
-        id: document.getElementById('empFormId').value || undefined,
-        codigo_empleado: document.getElementById('empFormCode').value.trim().toUpperCase(),
-        nombre_completo: document.getElementById('empFormName').value.trim(),
-        dni_rut: document.getElementById('empFormDni').value.trim(),
-        telefono: document.getElementById('empFormPhone').value.trim(),
-        tarifa_personalizada: parseFloat(document.getElementById('empFormRate').value) || null,
-        activo: document.getElementById('empFormActive').checked
-      };
-
-      await DB.saveEmployee(newEmpData);
-      modalEmp.classList.remove('open');
-      showToast(`Empacador ${newEmpData.nombre_completo} guardado.`, 'success');
-    });
-  }
-
-  // 5. Modal de Registro Manual
-  const btnManualModal = document.getElementById('btnManualRegisterModal');
-  const modalManual = document.getElementById('modalManualScan');
-  const btnCloseManual = document.getElementById('btnCloseManualModal');
-  const btnCancelManual = document.getElementById('btnCancelManualModal');
-  const manualForm = document.getElementById('manualScanForm');
-
-  if (btnManualModal && modalManual) {
-    btnManualModal.addEventListener('click', () => {
-      populateEmployeeSelects();
-      modalManual.classList.add('open');
-    });
-  }
-
-  [btnCloseManual, btnCancelManual].forEach(b => {
-    if (b) b.addEventListener('click', () => modalManual.classList.remove('open'));
-  });
-
-  if (manualForm) {
-    manualForm.addEventListener('submit', (e) => {
-      e.preventDefault();
-      const empSelectVal = document.getElementById('manualSelectEmployee').value;
-      const zoneIdVal = document.getElementById('manualSelectZone')?.value || MultiZoneScannerManager.config.activeZoneId || 'zona_1';
-      const calVal = document.getElementById('manualSelectCalidad')?.value || '000';
-      const count = parseInt(document.getElementById('manualBoxCount').value) || 1;
-      const reason = document.getElementById('manualReason').value;
-
-      const emp = AppState.employees.find(e => e.id === empSelectVal || e.codigo_empleado === empSelectVal);
-      if (!emp) {
-        showToast('Seleccione un empacador válido.', 'error');
-        return;
-      }
-
-      const zoneMeta = MultiZoneScannerManager.getZoneMeta(zoneIdVal) || MultiZoneScannerManager.ZONES[0];
-      const empCode4 = String(emp.codigo_empleado || '').replace(/\D/g, '').padStart(4, '0').substring(0, 4);
-      const reasonText = reason || 'Etiqueta ilegible / manual';
-      for (let i = 0; i < count; i++) {
-        // Generar código de 7 dígitos VETE [3d Calidad 000/002/003][4d Emp]
-        const manualBarcode = `${calVal}${empCode4}`;
-        handleBarcodeScanned(manualBarcode, {
-          isManual: true,
-          zoneId: zoneMeta.id,
-          scannerId: zoneMeta.scanners[0],
-          origenDispositivo: `Manual · ${zoneMeta.name} (${reasonText})`,
-          ignoreDuplicate: true
-        });
-      }
-
-      modalManual.classList.remove('open');
-      showToast(`Colocadas ${count} cajas manualmente en ${zoneMeta.name} para ${emp.nombre_completo}.`, 'success');
-    });
-  }
-
-  // 6. Recibo de Pago Modal Print
-  const btnCloseReceipt = document.getElementById('btnCloseReceiptModal');
-  const btnCancelReceipt = document.getElementById('btnCancelReceiptModal');
-  const modalReceipt = document.getElementById('modalReceipt');
-  const btnPrintReceipt = document.getElementById('btnPrintReceiptBtn');
-
-  [btnCloseReceipt, btnCancelReceipt].forEach(b => {
-    if (b) b.addEventListener('click', () => modalReceipt.classList.remove('open'));
-  });
-
-  if (btnPrintReceipt) {
-    btnPrintReceipt.addEventListener('click', () => {
-      window.print();
-    });
-  }
-
-  // 7. Filtros de Liquidación
-  const payrollPeriodSelect = document.getElementById('payrollPeriodSelect');
-  if (payrollPeriodSelect) {
-    payrollPeriodSelect.addEventListener('change', (e) => calculatePayroll(e.target.value));
-  }
-
-  const btnApplyPayroll = document.getElementById('btnApplyPayrollFilter');
-  if (btnApplyPayroll) {
-    btnApplyPayroll.addEventListener('click', () => calculatePayroll('personalizado'));
-  }
-
-  const btnExportCSV = document.getElementById('btnExportPayrollCSV');
-  if (btnExportCSV) {
-    btnExportCSV.addEventListener('click', exportPayrollToCSV);
-  }
-
-  const btnPrintPayroll = document.getElementById('btnPrintPayrollReport');
-  if (btnPrintPayroll) {
-    btnPrintPayroll.addEventListener('click', () => window.print());
-  }
-
-  // 7B. Filtros de Monitor de Producción
-  ['prodFilterPeriod', 'prodFilterTurno', 'prodSortBy'].forEach(id => {
-    const el = document.getElementById(id);
-    if (el) el.addEventListener('change', () => renderProductionCharts());
-  });
-
-  // 8. Búsqueda de Empleados
-  const searchInput = document.getElementById('employeeSearchInput');
-  if (searchInput) {
-    searchInput.addEventListener('input', renderEmployeesTable);
-  }
-
-  // 9. Configuración de Parámetros
-  const btnSaveParams = document.getElementById('btnSaveParamsConfig');
-  if (btnSaveParams) {
-    btnSaveParams.addEventListener('click', () => {
-      const tarifaVal = parseFloat(document.getElementById('cfgTarifaBase')?.value);
-      if (!isNaN(tarifaVal) && tarifaVal >= 0) {
-        APP_CONFIG.TARIFA_BASE = tarifaVal;
-      }
-      const tolInput = document.getElementById('cfgToleranciaDuplicado')?.value;
-      const tolVal = parseInt(tolInput, 10);
-      if (!isNaN(tolVal) && tolVal >= 50) {
-        // Si el usuario ingresó un valor <= 60 (ej: 2 por 2 segundos), convertir a ms (2000 ms)
-        APP_CONFIG.TOLERANCIA_DUPLICADO_MS = tolVal <= 60 ? tolVal * 1000 : tolVal;
-      }
-      const lineaVal = document.getElementById('cfgLineaEmpaque')?.value?.trim();
-      if (lineaVal) {
-        APP_CONFIG.LINEA_EMPAQUE = lineaVal;
-      }
-
-      localStorage.setItem('magaretto_tarifa_base', APP_CONFIG.TARIFA_BASE);
-      localStorage.setItem('magaretto_tolerancia_dup', APP_CONFIG.TOLERANCIA_DUPLICADO_MS);
-      localStorage.setItem('magaretto_linea', APP_CONFIG.LINEA_EMPAQUE);
-      localStorage.setItem('vete_tarifa_base', APP_CONFIG.TARIFA_BASE);
-      localStorage.setItem('vete_tolerancia_dup', APP_CONFIG.TOLERANCIA_DUPLICADO_MS);
-      localStorage.setItem('vete_linea', APP_CONFIG.LINEA_EMPAQUE);
-
-      const chkModoPrueba = document.getElementById('cfgModoPrueba');
-      if (chkModoPrueba) {
-        setTestMode(chkModoPrueba.checked);
-      }
-
-      syncSettingsInputs();
-      updateAllDashboardStats();
-      const tolDisplay = APP_CONFIG.TOLERANCIA_DUPLICADO_MS < 1000 
-        ? `${APP_CONFIG.TOLERANCIA_DUPLICADO_MS} ms` 
-        : `${(APP_CONFIG.TOLERANCIA_DUPLICADO_MS / 1000).toFixed(1)} s`;
-      showToast(`Parámetros guardados: Tolerancia ${tolDisplay}, Tarifa $${APP_CONFIG.TARIFA_BASE}.`, 'success');
-    });
-  }
-
-  // Previsualización dinámica de milisegundos en tiempo real
-  const elTolInput = document.getElementById('cfgToleranciaDuplicado');
-  if (elTolInput) {
-    elTolInput.addEventListener('input', () => {
-      const elTolPreview = document.getElementById('cfgToleranciaPreview');
-      if (elTolPreview) {
-        let val = parseInt(elTolInput.value, 10);
-        if (isNaN(val) || val <= 0) {
-          elTolPreview.textContent = '-';
-        } else {
-          if (val <= 60) val = val * 1000;
-          elTolPreview.textContent = val < 1000 ? `${val} ms` : `${(val / 1000).toFixed(1)} s`;
-        }
-      }
-    });
-  }
-
-  // 10. Diagnóstico y Pruebas en Configuración
-  const btnTestSupabase = document.getElementById('btnTestSupabaseConnection');
-  if (btnTestSupabase) {
-    btnTestSupabase.addEventListener('click', async () => {
-      showToast('Probando conexión con la base de datos...', 'warning');
-      const ok = await DB.testConnection();
-      if (ok) showToast('✅ Base de datos conectada en tiempo real.', 'success');
-    });
-  }
-
-  const btnTestBeepSettings = document.getElementById('btnTestBeepSettings');
-  if (btnTestBeepSettings) {
-    btnTestBeepSettings.addEventListener('click', () => {
-      SoundSynth.playSuccessBeep();
-      showToast('🔊 Beep emitido con éxito.', 'success');
-    });
-  }
-
-  // 11. Control del Cartel Modal de Alerta de Duplicado
-  const btnDismissDup = document.getElementById('btnDismissDuplicateAlert');
-  const modalDup = document.getElementById('duplicateAlertModal');
-  if (btnDismissDup) {
-    btnDismissDup.addEventListener('click', () => dismissDuplicateAlertModal());
-  }
-  if (modalDup) {
-    modalDup.addEventListener('click', (e) => {
-      if (e.target === modalDup) dismissDuplicateAlertModal();
-    });
-  }
-  document.addEventListener('keydown', (e) => {
-    if ((e.key === 'Escape' || e.key === 'Enter') && modalDup && modalDup.style.display === 'flex') {
-      e.preventDefault();
-      dismissDuplicateAlertModal();
-    }
-  });
-
-  // 12. Inicializar Opciones de Envase de Jornada (Primera y Segunda)
-  PackingOptions.init();
-
-  // 12B. Inicializar Gestor de Descarte Manual
-  if (typeof DescarteManager !== 'undefined') {
-    DescarteManager.init();
-  }
-
-  // 12C. Inicializar Tablero / Dashboard
-  if (typeof DashboardManager !== 'undefined') {
-    DashboardManager.init();
-  }
-
-  // 12D. Inicializar MODO DE PRUEBA (Aceptar cualquier código de barra)
-  initTestModeControls();
-
-  // Cargar escaneos del día
-  DB.loadTodayScans();
-
-  // Inicializar Gestor de Instalación PWA (Botón flotante en Celular y PC)
-  PwaInstallManager.init();
-
-  // Registro de Service Worker para PWA (Instalación en Celulares Android / iOS)
-  if ('serviceWorker' in navigator && (window.location.protocol === 'https:' || window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1')) {
-    navigator.serviceWorker.register('./sw.js')
-      .then((reg) => {
-        console.log('PWA Service Worker registrado correctamente.');
-        reg.update();
-      })
-      .catch((err) => console.warn('Error registrando Service Worker:', err));
-  }
-}
-
-// Inicialización segura garantizada (si el DOM ya cargó, iniciar de inmediato)
-if (document.readyState === 'loading') {
-  document.addEventListener('DOMContentLoaded', initializeApp);
-} else {
-  initializeApp();
-}
 
 // ==============================================================================
 // 12. GESTOR DE INSTALACIÓN PWA (PROMPT DE INSTALACIÓN EN PC & CELULARES)
 // ==============================================================================
-const PwaInstallManager = {
+const PwaInstallManager = window.PwaInstallManager = {
   deferredPrompt: null,
 
   init() {
@@ -5408,7 +5027,7 @@ const PwaInstallManager = {
 // ==============================================================================
 // 12B. GESTOR DE DESCARTE (REGISTRO MANUAL Y AUDITORÍA DE CAJAS DESCARTADAS)
 // ==============================================================================
-const DescarteManager = {
+const DescarteManager = window.DescarteManager = {
   initialized: false,
   wasteRecords: [],
 
@@ -5810,7 +5429,7 @@ const DescarteManager = {
 // ==============================================================================
 // 13. MOTOR ANALÍTICO DEL TABLERO / DASHBOARD INTEGRAL DE PICKING & ESTADÍSTICAS
 // ==============================================================================
-const DashboardManager = {
+const DashboardManager = window.DashboardManager = {
   cachedScans: [],
   filteredScans: [],
   isLoading: false,
@@ -7433,7 +7052,7 @@ function showToast(message, type = 'info') {
 // ==============================================================================
 // 14. PALETA DE BÚSQUEDA RÁPIDA (⌘K / Ctrl+K) Y ATAJOS DE TECLADO
 // ==============================================================================
-const SearchPaletteManager = {
+const SearchPaletteManager = window.SearchPaletteManager = {
   isOpen: false,
   activeIndex: 0,
   filteredEntries: [],
@@ -7495,6 +7114,9 @@ const SearchPaletteManager = {
       '5': 'tab-employees',
       '6': 'tab-payroll',
       '7': 'tab-users',
+      '8': 'tab-finca-movimientos',
+      '9': 'tab-finca-liquidaciones',
+      '0': 'tab-finca-maestros',
       ',': 'tab-settings'
     };
 
@@ -7739,3 +7361,3804 @@ const SearchPaletteManager = {
     }
   }
 };
+
+
+// ==============================================================================
+// 12. MÓDULO FINCA - COSECHA DE AJO, PESADAS, LOGÍSTICA Y LIQUIDACIONES
+// ==============================================================================
+
+const FincaManager = window.FincaManager = {
+  // Datos iniciales de contingencia
+  DEFAULT_PRODUCTORES: [
+    { id: 'prod-1', nombre: 'Agropecuaria El Sol', cuit_dni: '20-30405060-7', telefono: '+54 9 261 555-0101', ubicacion: 'Lavalle, Mendoza', tarifa_referencia_kilo: 450.00, activo: true },
+    { id: 'prod-2', nombre: 'Finca Don Carlos', cuit_dni: '20-31415161-8', telefono: '+54 9 261 555-0102', ubicacion: 'San Carlos, Mendoza', tarifa_referencia_kilo: 480.00, activo: true },
+    { id: 'prod-3', nombre: 'Cooperativa Valle de Uco', cuit_dni: '30-71829304-9', telefono: '+54 9 262 255-0103', ubicacion: 'Tupungato, Mendoza', tarifa_referencia_kilo: 460.00, activo: true }
+  ],
+
+  DEFAULT_FLETEROS: [
+    { id: 'flet-1', nombre: 'Transporte García', cuit: '30-65432109-8', telefono: '+54 9 261 555-0201', patente_habitual: 'AF 123 CD', tipo_camion_habitual: 'Batea', tarifa_referencia: 35.00, activo: true },
+    { id: 'flet-2', nombre: 'Logística Los Andes', cuit: '30-76543210-9', telefono: '+54 9 261 555-0202', patente_habitual: 'AE 987 ZY', tipo_camion_habitual: 'Equipo', tarifa_referencia: 32.00, activo: true },
+    { id: 'flet-3', nombre: 'Fletes Mendoza Norte', cuit: '30-87654321-0', telefono: '+54 9 261 555-0203', patente_habitual: 'AD 456 GH', tipo_camion_habitual: 'Chasis', tarifa_referencia: 38.00, activo: true }
+  ],
+
+  DEFAULT_ORIGENES: [
+    { id: 'orig-1', nombre: 'EL CORDÓN', descripcion: 'Finca El Cordón - Lote A', activo: true },
+    { id: 'orig-2', nombre: 'FINCA CENTRAL', descripcion: 'Finca Central - Lotes 1 a 4', activo: true },
+    { id: 'orig-3', nombre: 'FINCA SAN JOSÉ', descripcion: 'Finca San José - Sector Norte', activo: true }
+  ],
+
+  DEFAULT_MOVIMIENTOS: [
+    {
+      id: 'mov-demo-1',
+      fecha_movimiento: new Date().toISOString().split('T')[0],
+      mes_del_anio: new Date().getMonth() + 1,
+      scan_pesada_url: '',
+      scan_codigo: 'REM-2026-001',
+      tipo_operacion: 'Productor a Finca',
+      origen: 'EL CORDÓN',
+      numero_remito: '0001-0004521',
+      productor_id: 'prod-1',
+      productor_nombre: 'Agropecuaria El Sol',
+      variedad: 'Morado',
+      tipo_ajo: 'Tratado',
+      estado_ajo: 'Rama/Verde',
+      tipo_problema: ['Ajo Asoleado'],
+      tipo_mercaderia: 'Bins',
+      foto_pesada_finca_url: '',
+      kilos_netos_finca: 14200.00,
+      porcentaje_descuento_finca: 4.00,
+      kilos_liquidados: 13632.00,
+      observaciones: 'Lote cosechado en primeras horas de la mañana con buena sanidad.',
+      fletero_id: 'flet-1',
+      fletero_nombre: 'Transporte García',
+      patente_camion: 'AF 123 CD',
+      tipo_camion: 'Batea',
+      foto_dtve_1_url: '',
+      foto_dtve_2_url: '',
+      precio_por_kilo: 450.00,
+      precio_total: 6134400.00,
+      tarifa_flete: 35.00,
+      total_flete: 477120.00,
+      temporada: '2026',
+      created_at: new Date(Date.now() - 3600000 * 3).toISOString()
+    },
+    {
+      id: 'mov-demo-2',
+      fecha_movimiento: new Date().toISOString().split('T')[0],
+      mes_del_anio: new Date().getMonth() + 1,
+      scan_pesada_url: '',
+      scan_codigo: 'REM-2026-002',
+      tipo_operacion: 'Finca a Galpón',
+      origen: 'EL CORDÓN',
+      numero_remito: '0001-0004522',
+      productor_id: 'prod-2',
+      productor_nombre: 'Finca Don Carlos',
+      variedad: 'Colorado',
+      tipo_ajo: 'Común',
+      estado_ajo: 'Rama/Semiseco',
+      tipo_problema: ['Golpe'],
+      tipo_mercaderia: 'Granel',
+      foto_pesada_finca_url: '',
+      kilos_netos_finca: 9850.00,
+      porcentaje_descuento_finca: 3.50,
+      kilos_liquidados: 9505.25,
+      observaciones: 'Envío directo a secado en planta.',
+      fletero_id: 'flet-2',
+      fletero_nombre: 'Logística Los Andes',
+      patente_camion: 'AE 987 ZY',
+      tipo_camion: 'Equipo',
+      foto_dtve_1_url: '',
+      foto_dtve_2_url: '',
+      precio_por_kilo: 480.00,
+      precio_total: 4562520.00,
+      tarifa_flete: 32.00,
+      total_flete: 304168.00,
+      temporada: '2026',
+      created_at: new Date(Date.now() - 3600000 * 1).toISOString()
+    }
+  ],
+
+  // Inicialización del Módulo Finca con Soporte 100% Offline
+  init() {
+    this.loadFromLocalStorage();
+    this.loadPendingQueue();
+    this.bindEvents();
+    this.bindPhotoPickers();
+    this.bindSteppers();
+    this.bindSegmentedControls();
+    this.bindCalculations();
+    this.populateSelects();
+    this.renderKPIs();
+    this.renderMovimientosTable();
+    this.setupNetworkListeners();
+    this.updateSyncUI();
+    this.startAutoSyncWorker();
+
+    // Sincronizar inmediatamente desde Supabase si el cliente ya está listo
+    if (AppState.supabaseClient) {
+      this.loadAllFromSupabase();
+    }
+  },
+
+  // Carga y almacenamiento seguro de la cola offline de pendientes
+  loadPendingQueue() {
+    try {
+      const q = localStorage.getItem('magaretto_finca_pending_queue');
+      AppState.finca.pendingQueue = q ? JSON.parse(q) : [];
+    } catch (e) {
+      console.warn('Error leyendo cola pendiente de Finca:', e);
+      AppState.finca.pendingQueue = [];
+    }
+  },
+
+  savePendingQueue() {
+    try {
+      localStorage.setItem('magaretto_finca_pending_queue', JSON.stringify(AppState.finca.pendingQueue || []));
+    } catch (e) {
+      console.warn('Error guardando cola pendiente en localStorage:', e);
+    }
+  },
+
+  // Escuchadores de red en vivo (online / offline)
+  setupNetworkListeners() {
+    window.addEventListener('online', () => {
+      console.log('📶 Finca: Señal de internet restablecida. Sincronizando pendientes...');
+      this.updateSyncUI();
+      this.syncPendingQueue();
+    });
+
+    window.addEventListener('offline', () => {
+      console.log('📴 Finca: Señal de internet perdida. Modo Offline activo.');
+      this.updateSyncUI();
+    });
+  },
+
+  // Trabajador en segundo plano para reintentar sincronización periódica
+  startAutoSyncWorker() {
+    if (this._syncTimer) clearInterval(this._syncTimer);
+    this._syncTimer = setInterval(() => {
+      if (navigator.onLine && AppState.finca.pendingQueue && AppState.finca.pendingQueue.length > 0) {
+        this.syncPendingQueue();
+      }
+    }, 15000);
+  },
+
+  // Actualizar indicador visual de sincronización en la barra de filtros
+  updateSyncUI() {
+    const chip = document.getElementById('fincaSyncChip');
+    const text = document.getElementById('fincaSyncText');
+    const btnSync = document.getElementById('btnSyncFincaNow');
+    if (!chip || !text) return;
+
+    const pendingCount = (AppState.finca.pendingQueue || []).length;
+    const isOnline = navigator.onLine;
+
+    if (!isOnline) {
+      chip.className = 'status-chip warning';
+      text.innerHTML = pendingCount > 0 
+        ? `📴 Offline (${pendingCount} pend.)` 
+        : `📴 Modo Offline`;
+      if (btnSync) btnSync.style.display = 'none';
+    } else if (pendingCount > 0) {
+      chip.className = 'status-chip warning';
+      text.innerHTML = `⚠️ ${pendingCount} pendiente(s)`;
+      if (btnSync) btnSync.style.display = 'inline-flex';
+    } else {
+      chip.className = 'status-chip active';
+      text.innerHTML = `<span class="dot"></span> En línea (Sincronizado)`;
+      if (btnSync) btnSync.style.display = 'none';
+    }
+  },
+
+  // Sincronizar cola de pendientes hacia Supabase en la nube
+  async syncPendingQueue() {
+    if (this._isSyncing) return;
+    const queue = AppState.finca.pendingQueue || [];
+    if (queue.length === 0) {
+      this.updateSyncUI();
+      return;
+    }
+    if (!navigator.onLine || !AppState.supabaseClient) {
+      this.updateSyncUI();
+      return;
+    }
+
+    this._isSyncing = true;
+    const btnSync = document.getElementById('btnSyncFincaNow');
+    if (btnSync) btnSync.classList.add('rotating');
+
+    const isUUID = (str) => typeof str === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(str);
+    const remainingQueue = [];
+    let syncedSuccess = 0;
+
+    for (const item of queue) {
+      try {
+        const payload = { ...item };
+        delete payload.kilos_liquidados; // Columna calculada en PostgreSQL
+        delete payload.synced;
+        if (!isUUID(payload.id)) delete payload.id;
+        if (!isUUID(payload.productor_id)) payload.productor_id = null;
+        if (!isUUID(payload.fletero_id)) payload.fletero_id = null;
+
+        let res = await AppState.supabaseClient
+          .from('finca_movimientos')
+          .upsert([payload])
+          .select();
+
+        if (res.error && (res.error.code === 'PGRST204' || (res.error.message && res.error.message.includes('cajas')))) {
+          delete payload.cantidad_cajas;
+          delete payload.peso_cajas;
+          res = await AppState.supabaseClient
+            .from('finca_movimientos')
+            .upsert([payload])
+            .select();
+        }
+
+        const data = res.data;
+        const error = res.error;
+
+        if (error) {
+          console.warn('Error sincronizando movimiento en Supabase:', error);
+          remainingQueue.push(item);
+        } else {
+          syncedSuccess++;
+          const assignedId = data && data[0] && data[0].id ? data[0].id : item.id;
+          const localItem = AppState.finca.movimientos.find(m => m.id === item.id || (m.numero_remito === item.numero_remito && m.fecha_movimiento === item.fecha_movimiento));
+          if (localItem) {
+            localItem.id = assignedId;
+            localItem.synced = true;
+          }
+        }
+      } catch (err) {
+        console.warn('Fallo en sincronización pendiente:', err);
+        remainingQueue.push(item);
+      }
+    }
+
+    AppState.finca.pendingQueue = remainingQueue;
+    this.savePendingQueue();
+    this.saveToLocalStorage();
+    this.updateSyncUI();
+    this.renderKPIs();
+    this.renderMovimientosTable();
+
+    this._isSyncing = false;
+    if (btnSync) btnSync.classList.remove('rotating');
+
+    if (syncedSuccess > 0) {
+      showToast(`🟢 ${syncedSuccess} movimiento(s) de finca sincronizados correctamente con Supabase.`, 'success');
+    }
+  },
+
+  // Carga desde localStorage para disponibilidad instantánea offline
+  loadFromLocalStorage() {
+    try {
+      const savedMovs = localStorage.getItem('magaretto_finca_movimientos');
+      AppState.finca.movimientos = savedMovs ? JSON.parse(savedMovs) : this.DEFAULT_MOVIMIENTOS;
+
+      const savedProds = localStorage.getItem('magaretto_finca_productores');
+      AppState.finca.productores = savedProds ? JSON.parse(savedProds) : this.DEFAULT_PRODUCTORES;
+
+      const savedFlets = localStorage.getItem('magaretto_finca_fleteros');
+      AppState.finca.fleteros = savedFlets ? JSON.parse(savedFlets) : this.DEFAULT_FLETEROS;
+
+      const savedOrigs = localStorage.getItem('magaretto_finca_origenes');
+      AppState.finca.origenes = savedOrigs ? JSON.parse(savedOrigs) : this.DEFAULT_ORIGENES;
+    } catch (e) {
+      console.warn('Error cargando Finca desde localStorage:', e);
+      AppState.finca.movimientos = this.DEFAULT_MOVIMIENTOS;
+      AppState.finca.productores = this.DEFAULT_PRODUCTORES;
+      AppState.finca.fleteros = this.DEFAULT_FLETEROS;
+      AppState.finca.origenes = this.DEFAULT_ORIGENES;
+    }
+  },
+
+  saveToLocalStorage() {
+    try {
+      localStorage.setItem('magaretto_finca_movimientos', JSON.stringify(AppState.finca.movimientos));
+      localStorage.setItem('magaretto_finca_productores', JSON.stringify(AppState.finca.productores));
+      localStorage.setItem('magaretto_finca_fleteros', JSON.stringify(AppState.finca.fleteros));
+      localStorage.setItem('magaretto_finca_origenes', JSON.stringify(AppState.finca.origenes));
+    } catch (e) {
+      console.warn('Error guardando Finca en localStorage:', e);
+    }
+  },
+
+  // Carga y sincronización completa desde Supabase
+  async loadAllFromSupabase() {
+    if (!AppState.supabaseClient || !AppState.supabaseConnected) return;
+
+    try {
+      // 1. Productores
+      const { data: prods, error: errProd } = await AppState.supabaseClient
+        .from('finca_productores')
+        .select('*')
+        .order('nombre', { ascending: true });
+      if (!errProd && prods && prods.length > 0) {
+        AppState.finca.productores = prods;
+      }
+
+      // 2. Fleteros
+      const { data: flets, error: errFlet } = await AppState.supabaseClient
+        .from('finca_fleteros')
+        .select('*')
+        .order('nombre', { ascending: true });
+      if (!errFlet && flets && flets.length > 0) {
+        AppState.finca.fleteros = flets;
+      }
+
+      // 3. Orígenes
+      const { data: origs, error: errOrig } = await AppState.supabaseClient
+        .from('finca_origenes')
+        .select('*')
+        .order('nombre', { ascending: true });
+      if (!errOrig && origs && origs.length > 0) {
+        AppState.finca.origenes = origs;
+      }
+
+      // 4. Movimientos
+      const { data: movs, error: errMov } = await AppState.supabaseClient
+        .from('finca_movimientos')
+        .select('*')
+        .order('fecha_movimiento', { ascending: false });
+      if (!errMov && movs) {
+        AppState.finca.movimientos = movs;
+      }
+
+      this.saveToLocalStorage();
+      this.populateSelects();
+      this.renderKPIs();
+      this.renderMovimientosTable();
+      if (AppState.activeTab === 'tab-finca-dashboard' || document.getElementById('tab-finca-dashboard')?.classList.contains('active')) {
+        this.renderDashboard();
+      }
+      this.setupRealtime();
+    } catch (err) {
+      console.warn('Tablas de Finca pendientes en Supabase, utilizando datos locales:', err);
+    }
+  },
+
+  // Configuración de Realtime para Finca
+  setupRealtime() {
+    if (!AppState.supabaseClient || !AppState.supabaseConnected) return;
+    try {
+      AppState.supabaseClient
+        .channel('finca-realtime-channel')
+        .on(
+          'postgres_changes',
+          { event: '*', schema: 'public', table: 'finca_movimientos' },
+          async (payload) => {
+            console.log('⚡ Finca Realtime:', payload);
+            const { data } = await AppState.supabaseClient
+              .from('finca_movimientos')
+              .select('*')
+              .order('fecha_movimiento', { ascending: false });
+            if (data) {
+              AppState.finca.movimientos = data;
+              this.saveToLocalStorage();
+              this.renderKPIs();
+              this.renderMovimientosTable();
+              if (AppState.activeTab === 'tab-finca-dashboard' || document.getElementById('tab-finca-dashboard')?.classList.contains('active')) {
+                this.renderDashboard();
+              }
+            }
+          }
+        )
+        .subscribe();
+    } catch (e) {}
+  },
+
+  // Renders de Pestañas
+  renderView() {
+    this.populateSelects();
+    this.renderKPIs();
+    this.renderMovimientosTable();
+  },
+
+  renderLiquidaciones() {
+    this.populateLiquidacionesSelects();
+    this.calcularLiquidacionProductor();
+    this.calcularLiquidacionFletero();
+  },
+
+  renderMaestros() {
+    this.renderProductoresTable();
+    this.renderFleterosTable();
+    this.renderOrigenesTable();
+  },
+
+  // Eventos de Botones e Interfaz
+  bindEvents() {
+    // Abrir modal de nuevo movimiento
+    const btnNuevo = document.getElementById('btnNuevoMovimientoFinca');
+    if (btnNuevo) btnNuevo.addEventListener('click', () => this.openMovimientoModal(null));
+
+    // Cerrar modal movimiento
+    const btnCloseMov = document.getElementById('btnCloseFincaMovModal');
+    const btnCancelMov = document.getElementById('btnCancelFincaMovModal');
+    if (btnCloseMov) btnCloseMov.addEventListener('click', () => this.closeMovimientoModal());
+    if (btnCancelMov) btnCancelMov.addEventListener('click', () => this.closeMovimientoModal());
+
+    // Guardar movimiento
+    const formMov = document.getElementById('fincaMovimientoForm');
+    if (formMov) {
+      formMov.addEventListener('submit', (e) => {
+        e.preventDefault();
+        this.saveMovimiento();
+      });
+    }
+
+    // Exportar Excel Movimientos
+    const btnExpMov = document.getElementById('btnExportFincaExcel');
+    if (btnExpMov) btnExpMov.addEventListener('click', () => this.exportMovimientosExcel());
+
+    // Filtros de tabla movimientos
+    ['fincaFilterTemporada', 'fincaFilterProductor', 'fincaFilterVariedad', 'fincaFilterOperacion'].forEach(id => {
+      const el = document.getElementById(id);
+      if (el) el.addEventListener('change', () => this.applyFiltersAndRender());
+    });
+    const searchInput = document.getElementById('fincaSearchInput');
+    if (searchInput) {
+      searchInput.addEventListener('input', () => this.applyFiltersAndRender());
+    }
+
+    // Filtros interactivos del Dashboard de Finca
+    ['dashFincaFilterTemporada', 'dashFincaFechaDesde', 'dashFincaFechaHasta', 'dashFincaFilterProductor', 'dashFincaFilterVariedad', 'dashFincaFilterOperacion'].forEach(id => {
+      const el = document.getElementById(id);
+      if (el) el.addEventListener('change', () => this.renderDashboard());
+    });
+
+    // Subtabs Liquidaciones
+    const btnSubProd = document.getElementById('btnSubtabLiqProductores');
+    const btnSubFlet = document.getElementById('btnSubtabLiqFleteros');
+    const viewLiqProd = document.getElementById('liqProductoresView');
+    const viewLiqFlet = document.getElementById('liqFleterosView');
+
+    if (btnSubProd && btnSubFlet) {
+      btnSubProd.addEventListener('click', () => {
+        btnSubProd.classList.add('active');
+        btnSubFlet.classList.remove('active');
+        if (viewLiqProd) viewLiqProd.style.display = 'block';
+        if (viewLiqFlet) viewLiqFlet.style.display = 'none';
+      });
+      btnSubFlet.addEventListener('click', () => {
+        btnSubFlet.classList.add('active');
+        btnSubProd.classList.remove('active');
+        if (viewLiqProd) viewLiqProd.style.display = 'none';
+        if (viewLiqFlet) viewLiqFlet.style.display = 'block';
+      });
+    }
+
+    // Calcular Liquidaciones
+    const btnCalcProd = document.getElementById('btnCalcularLiqProd');
+    if (btnCalcProd) btnCalcProd.addEventListener('click', () => this.calcularLiquidacionProductor());
+    const btnCalcFlet = document.getElementById('btnCalcularLiqFlet');
+    if (btnCalcFlet) btnCalcFlet.addEventListener('click', () => this.calcularLiquidacionFletero());
+
+    // Exportar / Imprimir Liquidación Productor
+    const btnExpLiqProd = document.getElementById('btnExportLiqProdExcel');
+    if (btnExpLiqProd) btnExpLiqProd.addEventListener('click', () => this.exportLiquidacionProductorExcel());
+    const btnPrintLiqProd = document.getElementById('btnPrintLiqProdVoucher');
+    if (btnPrintLiqProd) btnPrintLiqProd.addEventListener('click', () => this.imprimirLiquidacionProductor());
+
+    // Exportar / Imprimir Liquidación Fletero
+    const btnExpLiqFlet = document.getElementById('btnExportLiqFletExcel');
+    if (btnExpLiqFlet) btnExpLiqFlet.addEventListener('click', () => this.exportLiquidacionFleteroExcel());
+    const btnPrintLiqFlet = document.getElementById('btnPrintLiqFletVoucher');
+    if (btnPrintLiqFlet) btnPrintLiqFlet.addEventListener('click', () => this.imprimirLiquidacionFletero());
+
+    // Subtabs Maestros
+    ['btnSubtabProductores', 'btnSubtabFleteros', 'btnSubtabOrigenes'].forEach(btnId => {
+      const btn = document.getElementById(btnId);
+      if (btn) {
+        btn.addEventListener('click', () => {
+          document.querySelectorAll('#tab-finca-maestros .finca-subtab-btn').forEach(b => b.classList.remove('active'));
+          btn.classList.add('active');
+          const target = btn.dataset.target;
+          ['maestroProductoresView', 'maestroFleterosView', 'maestroOrigenesView'].forEach(vId => {
+            const v = document.getElementById(vId);
+            if (v) v.style.display = (vId === target) ? 'block' : 'none';
+          });
+        });
+      }
+    });
+
+    // Modales de Maestros (Altas)
+    const btnNewProd = document.getElementById('btnNuevoProductorModal');
+    if (btnNewProd) btnNewProd.addEventListener('click', () => this.openProductorModal(null));
+    const btnQuickProd = document.getElementById('btnQuickAddProductor');
+    if (btnQuickProd) btnQuickProd.addEventListener('click', () => this.openProductorModal(null));
+
+    const btnNewFlet = document.getElementById('btnNuevoFleteroModal');
+    if (btnNewFlet) btnNewFlet.addEventListener('click', () => this.openFleteroModal(null));
+    const btnQuickFlet = document.getElementById('btnQuickAddFletero');
+    if (btnQuickFlet) btnQuickFlet.addEventListener('click', () => this.openFleteroModal(null));
+
+    const btnNewOrig = document.getElementById('btnNuevoOrigenModal');
+    if (btnNewOrig) btnNewOrig.addEventListener('click', () => this.openOrigenModal(null));
+
+    // Cierres de Modales Maestros
+    ['btnCloseProductorModal', 'btnCancelProductorModal'].forEach(id => {
+      const b = document.getElementById(id);
+      if (b) b.addEventListener('click', () => document.getElementById('modalFincaProductor')?.classList.remove('open'));
+    });
+    ['btnCloseFleteroModal', 'btnCancelFleteroModal'].forEach(id => {
+      const b = document.getElementById(id);
+      if (b) b.addEventListener('click', () => document.getElementById('modalFincaFletero')?.classList.remove('open'));
+    });
+    ['btnCloseOrigenModal', 'btnCancelOrigenModal'].forEach(id => {
+      const b = document.getElementById(id);
+      if (b) b.addEventListener('click', () => document.getElementById('modalFincaOrigen')?.classList.remove('open'));
+    });
+
+    // Guardados de Maestros
+    const formProd = document.getElementById('formProductor');
+    if (formProd) formProd.addEventListener('submit', () => this.saveProductor());
+    const formFlet = document.getElementById('formFletero');
+    if (formFlet) formFlet.addEventListener('submit', () => this.saveFletero());
+    const formOrig = document.getElementById('formOrigen');
+    if (formOrig) formOrig.addEventListener('submit', () => this.saveOrigen());
+
+    // Cierre modal detalle
+    ['btnCloseFincaDetalleModal', 'btnCloseFincaDetalleBtn'].forEach(id => {
+      const b = document.getElementById(id);
+      if (b) b.addEventListener('click', () => document.getElementById('modalFincaDetalle')?.classList.remove('open'));
+    });
+
+    // Cierre e impresión modal recibo
+    const btnCloseRecibo = document.getElementById('btnCloseFincaReciboModal');
+    const btnCancelRecibo = document.getElementById('btnCancelFincaReciboModal');
+    const btnPrintRecibo = document.getElementById('btnPrintFincaReciboBtn');
+    if (btnCloseRecibo) btnCloseRecibo.addEventListener('click', () => document.getElementById('modalFincaRecibo')?.classList.remove('open'));
+    if (btnCancelRecibo) btnCancelRecibo.addEventListener('click', () => document.getElementById('modalFincaRecibo')?.classList.remove('open'));
+    if (btnPrintRecibo) btnPrintRecibo.addEventListener('click', () => window.print());
+  },
+  // Navegación de Subpestañas en Liquidaciones
+  switchLiquidacionesSubtab(tab) {
+    const btnSubProd = document.getElementById('btnSubtabLiqProductores');
+    const btnSubFlet = document.getElementById('btnSubtabLiqFleteros');
+    const viewLiqProd = document.getElementById('liqProductoresView');
+    const viewLiqFlet = document.getElementById('liqFleterosView');
+
+    if (tab === 'productores') {
+      if (btnSubProd) btnSubProd.classList.add('active');
+      if (btnSubFlet) btnSubFlet.classList.remove('active');
+      if (viewLiqProd) viewLiqProd.style.display = 'block';
+      if (viewLiqFlet) viewLiqFlet.style.display = 'none';
+      this.calcularLiquidacionProductor();
+    } else {
+      if (btnSubFlet) btnSubFlet.classList.add('active');
+      if (btnSubProd) btnSubProd.classList.remove('active');
+      if (viewLiqProd) viewLiqProd.style.display = 'none';
+      if (viewLiqFlet) viewLiqFlet.style.display = 'block';
+      this.calcularLiquidacionFletero();
+    }
+  },
+
+  // Navegación de Subpestañas en Catálogos / Maestros
+  switchMaestroSubtab(tab) {
+    const tabs = ['productores', 'fleteros', 'origenes'];
+    tabs.forEach(t => {
+      const btn = document.getElementById('btnSubtab' + t.charAt(0).toUpperCase() + t.slice(1));
+      const view = document.getElementById('maestro' + t.charAt(0).toUpperCase() + t.slice(1) + 'View');
+      if (btn) btn.classList.toggle('active', t === tab);
+      if (view) view.style.display = (t === tab) ? 'block' : 'none';
+    });
+    if (tab === 'productores') this.renderProductoresTable();
+    else if (tab === 'fleteros') this.renderFleterosTable();
+    else if (tab === 'origenes') this.renderOrigenesTable();
+  },
+
+  // Cierres explícitos de modales
+  closeDetalleModal() {
+    const modal = document.getElementById('modalFincaDetalle');
+    if (modal) {
+      modal.style.display = 'none';
+      modal.classList.remove('open');
+    }
+  },
+
+  closeProductorModal() {
+    const modal = document.getElementById('modalFincaProductor');
+    if (modal) {
+      modal.style.display = 'none';
+      modal.classList.remove('open');
+    }
+  },
+
+  closeFleteroModal() {
+    const modal = document.getElementById('modalFincaFletero');
+    if (modal) {
+      modal.style.display = 'none';
+      modal.classList.remove('open');
+    }
+  },
+
+  closeOrigenModal() {
+    const modal = document.getElementById('modalFincaOrigen');
+    if (modal) {
+      modal.style.display = 'none';
+      modal.classList.remove('open');
+    }
+  },
+
+  closeReciboModal() {
+    const modal = document.getElementById('modalFincaRecibo');
+    if (modal) {
+      modal.style.display = 'none';
+      modal.classList.remove('open');
+    }
+  },
+
+
+  // Manejo de Carga y Compresión de Fotos
+  bindPhotoPickers() {
+    const pickers = [
+      { pickerId: 'pickerScanPesada', fileId: 'fileScanPesada', valId: 'valScanPesada', prevId: 'prevScanPesada', phId: 'phScanPesada', imgId: 'imgScanPesada', btnChangeId: 'btnChangeScanPesada', btnRemoveId: 'btnRemoveScanPesada' },
+      { pickerId: 'pickerFotoPesadaFinca', fileId: 'fileFotoPesadaFinca', valId: 'valFotoPesadaFinca', prevId: 'prevFotoPesadaFinca', phId: 'phFotoPesadaFinca', imgId: 'imgFotoPesadaFinca', btnChangeId: 'btnChangeFotoPesadaFinca', btnRemoveId: 'btnRemoveFotoPesadaFinca' },
+      { pickerId: 'pickerFotoDtve1', fileId: 'fileFotoDtve1', valId: 'valFotoDtve1', prevId: 'prevFotoDtve1', phId: 'phFotoDtve1', imgId: 'imgFotoDtve1', btnChangeId: 'btnChangeFotoDtve1', btnRemoveId: 'btnRemoveFotoDtve1' },
+      { pickerId: 'pickerFotoDtve2', fileId: 'fileFotoDtve2', valId: 'valFotoDtve2', prevId: 'prevFotoDtve2', phId: 'phFotoDtve2', imgId: 'imgFotoDtve2', btnChangeId: 'btnChangeFotoDtve2', btnRemoveId: 'btnRemoveFotoDtve2' }
+    ];
+
+    pickers.forEach(p => {
+      const pickerEl = document.getElementById(p.pickerId);
+      const fileEl = document.getElementById(p.fileId);
+      const valEl = document.getElementById(p.valId);
+      const prevEl = document.getElementById(p.prevId);
+      const phEl = document.getElementById(p.phId);
+      const imgEl = document.getElementById(p.imgId);
+      const btnChange = document.getElementById(p.btnChangeId);
+      const btnRemove = document.getElementById(p.btnRemoveId);
+
+      if (pickerEl && fileEl) {
+        pickerEl.addEventListener('click', (e) => {
+          if (e.target.closest('.finca-photo-actions')) return;
+          fileEl.click();
+        });
+
+        if (btnChange) {
+          btnChange.addEventListener('click', (e) => {
+            e.stopPropagation();
+            fileEl.click();
+          });
+        }
+
+        if (btnRemove) {
+          btnRemove.addEventListener('click', (e) => {
+            e.stopPropagation();
+            if (valEl) valEl.value = '';
+            if (fileEl) fileEl.value = '';
+            if (prevEl) prevEl.style.display = 'none';
+            if (phEl) phEl.style.display = 'flex';
+            if (pickerEl) pickerEl.classList.remove('has-image');
+          });
+        }
+
+        fileEl.addEventListener('change', () => {
+          const file = fileEl.files[0];
+          if (!file) return;
+
+          const reader = new FileReader();
+          reader.onload = (re) => {
+            // Comprimir imagen mediante Canvas para evitar payloads pesados
+            const img = new Image();
+            img.onload = () => {
+              const maxDim = 1200;
+              let w = img.width;
+              let h = img.height;
+              if (w > maxDim || h > maxDim) {
+                if (w > h) {
+                  h = Math.round((h * maxDim) / w);
+                  w = maxDim;
+                } else {
+                  w = Math.round((w * maxDim) / h);
+                  h = maxDim;
+                }
+              }
+              const canvas = document.createElement('canvas');
+              canvas.width = w;
+              canvas.height = h;
+              const ctx = canvas.getContext('2d');
+              ctx.drawImage(img, 0, 0, w, h);
+              const compressedBase64 = canvas.toDataURL('image/jpeg', 0.82);
+
+              if (valEl) valEl.value = compressedBase64;
+              if (imgEl) imgEl.src = compressedBase64;
+              if (prevEl) prevEl.style.display = 'block';
+              if (phEl) phEl.style.display = 'none';
+              if (pickerEl) pickerEl.classList.add('has-image');
+            };
+            img.src = re.target.result;
+          };
+          reader.readAsDataURL(file);
+        });
+      }
+    });
+  },
+
+  // Steppers [- 0 +]
+  bindSteppers() {
+    const inputKilos = document.getElementById('fincaKilosNetos');
+    const btnKilosMinus = document.getElementById('btnStepKilosMinus');
+    const btnKilosPlus = document.getElementById('btnStepKilosPlus');
+
+    if (inputKilos && btnKilosMinus && btnKilosPlus) {
+      btnKilosMinus.addEventListener('click', () => {
+        let val = parseFloat(inputKilos.value) || 0;
+        val = Math.max(0, val - 50);
+        inputKilos.value = val;
+        this.updateLiveCalculations();
+      });
+      btnKilosPlus.addEventListener('click', () => {
+        let val = parseFloat(inputKilos.value) || 0;
+        val += 50;
+        inputKilos.value = val;
+        this.updateLiveCalculations();
+      });
+      inputKilos.addEventListener('input', () => this.updateLiveCalculations());
+    }
+
+    const inputDesc = document.getElementById('fincaPorcDescuento');
+    const btnDescMinus = document.getElementById('btnStepDescMinus');
+    const btnDescPlus = document.getElementById('btnStepDescPlus');
+
+    if (inputDesc && btnDescMinus && btnDescPlus) {
+      btnDescMinus.addEventListener('click', () => {
+        let val = parseFloat(inputDesc.value) || 0;
+        val = Math.max(0, val - 1);
+        inputDesc.value = val;
+        this.updateLiveCalculations();
+      });
+      btnDescPlus.addEventListener('click', () => {
+        let val = parseFloat(inputDesc.value) || 0;
+        val = Math.min(100, val + 1);
+        inputDesc.value = val;
+        this.updateLiveCalculations();
+      });
+      inputDesc.addEventListener('input', () => this.updateLiveCalculations());
+    }
+  },
+
+  // Botones Segmentados y Chips de Problemas
+  bindSegmentedControls() {
+    const configs = [
+      { containerId: 'groupTipoOperacion', inputId: 'fincaTipoOperacion' },
+      { containerId: 'groupVariedad', inputId: 'fincaVariedad' },
+      { containerId: 'groupTipoAjo', inputId: 'fincaTipoAjo' },
+      { containerId: 'groupEstadoAjo', inputId: 'fincaEstadoAjo' },
+      { containerId: 'groupTipoMercaderia', inputId: 'fincaTipoMercaderia' },
+      { containerId: 'groupTipoCamion', inputId: 'fincaTipoCamion' }
+    ];
+
+    configs.forEach(cfg => {
+      const container = document.getElementById(cfg.containerId);
+      const input = document.getElementById(cfg.inputId);
+      if (container && input) {
+        container.querySelectorAll('.segmented-btn').forEach(btn => {
+          btn.addEventListener('click', () => {
+            container.querySelectorAll('.segmented-btn').forEach(b => b.classList.remove('active'));
+            btn.classList.add('active');
+            input.value = btn.dataset.val;
+
+            if (cfg.containerId === 'groupTipoMercaderia') {
+              const rowCajas = document.getElementById('rowDetalleCajas');
+              if (rowCajas) {
+                rowCajas.style.display = (btn.dataset.val === 'Cajas') ? 'grid' : 'none';
+              }
+            }
+          });
+        });
+      }
+    });
+
+    // Chips de problemas (Selección múltiple)
+    const chipsContainer = document.getElementById('groupTipoProblema');
+    if (chipsContainer) {
+      chipsContainer.querySelectorAll('.finca-chip').forEach(chip => {
+        chip.addEventListener('click', () => {
+          chip.classList.toggle('selected');
+        });
+      });
+    }
+
+    // Fecha auto-actualiza MesDelAño
+    const fechaInput = document.getElementById('fincaFecha');
+    const mesInput = document.getElementById('fincaMesDelAnio');
+    if (fechaInput && mesInput) {
+      fechaInput.addEventListener('change', () => {
+        if (fechaInput.value) {
+          const parts = fechaInput.value.split('-');
+          if (parts.length >= 2) mesInput.value = parseInt(parts[1], 10);
+        }
+      });
+    }
+
+    // Al seleccionar fletero, auto-cargar patente y camión si existen
+    const selFletero = document.getElementById('fincaFletero');
+    const inputPatente = document.getElementById('fincaPatente');
+    const inputTarifaFlet = document.getElementById('fincaTarifaFlete');
+    if (selFletero) {
+      selFletero.addEventListener('change', () => {
+        const found = AppState.finca.fleteros.find(f => f.id === selFletero.value || f.nombre === selFletero.value);
+        if (found) {
+          if (inputPatente && found.patente_habitual) inputPatente.value = found.patente_habitual;
+          if (found.tipo_camion_habitual) {
+            const groupCam = document.getElementById('groupTipoCamion');
+            const hiddenCam = document.getElementById('fincaTipoCamion');
+            if (groupCam && hiddenCam) {
+              groupCam.querySelectorAll('.segmented-btn').forEach(b => {
+                b.classList.toggle('active', b.dataset.val === found.tipo_camion_habitual);
+              });
+              hiddenCam.value = found.tipo_camion_habitual;
+            }
+          }
+          if (inputTarifaFlet && found.tarifa_referencia) {
+            inputTarifaFlet.value = found.tarifa_referencia;
+            this.updateLiveCalculations();
+          }
+        }
+      });
+    }
+
+    // Al seleccionar productor, auto-cargar tarifa de referencia
+    const selProd = document.getElementById('fincaProductor');
+    const inputPrecioKilo = document.getElementById('fincaPrecioPorKilo');
+    if (selProd) {
+      selProd.addEventListener('change', () => {
+        const found = AppState.finca.productores.find(p => p.id === selProd.value || p.nombre === selProd.value);
+        if (found && inputPrecioKilo && found.tarifa_referencia_kilo) {
+          inputPrecioKilo.value = found.tarifa_referencia_kilo;
+          this.updateLiveCalculations();
+        }
+      });
+    }
+  },
+
+  // Sincronización de Cálculos en Vivo
+  bindCalculations() {
+    const inputKilos = document.getElementById('fincaKilosNetos');
+    const inputDesc = document.getElementById('fincaPorcDescuento');
+    const inputPrecioKilo = document.getElementById('fincaPrecioPorKilo');
+    const inputPrecioTotal = document.getElementById('fincaPrecioTotal');
+    const inputTarifaFlete = document.getElementById('fincaTarifaFlete');
+    const inputTotalFlete = document.getElementById('fincaTotalFlete');
+    const inputCantCajas = document.getElementById('fincaCantidadCajas');
+    const inputPesoCajas = document.getElementById('fincaPesoCajas');
+
+    const recalcCajasKilos = () => {
+      const cant = parseFloat(inputCantCajas?.value) || 0;
+      const peso = parseFloat(inputPesoCajas?.value) || 0;
+      if (cant > 0 && peso > 0) {
+        if (inputKilos) {
+          inputKilos.value = Math.round(cant * peso * 100) / 100;
+          this.updateLiveCalculations();
+        }
+      }
+    };
+    if (inputCantCajas) inputCantCajas.addEventListener('input', recalcCajasKilos);
+    if (inputPesoCajas) inputPesoCajas.addEventListener('input', recalcCajasKilos);
+
+    if (inputPrecioKilo) {
+      inputPrecioKilo.addEventListener('input', () => this.updateLiveCalculations(true));
+    }
+    if (inputTarifaFlete) {
+      inputTarifaFlete.addEventListener('input', () => this.updateLiveCalculations(false));
+    }
+  },
+
+  updateLiveCalculations(updatePriceTotal = true) {
+    const kilosNetos = parseFloat(document.getElementById('fincaKilosNetos')?.value) || 0;
+    const porcDesc = parseFloat(document.getElementById('fincaPorcDescuento')?.value) || 0;
+    const precioKilo = parseFloat(document.getElementById('fincaPrecioPorKilo')?.value) || 0;
+    const tarifaFlete = parseFloat(document.getElementById('fincaTarifaFlete')?.value) || 0;
+
+    const kilosLiquidados = Math.max(0, Math.round(kilosNetos * (1 - (porcDesc / 100)) * 100) / 100);
+
+    const lblKilosLiq = document.getElementById('lblKilosLiquidadosCalc');
+    if (lblKilosLiq) {
+      lblKilosLiq.textContent = `${kilosLiquidados.toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} kg`;
+    }
+
+    if (updatePriceTotal) {
+      const inputPrecioTotal = document.getElementById('fincaPrecioTotal');
+      if (inputPrecioTotal) {
+        inputPrecioTotal.value = Math.round(kilosLiquidados * precioKilo * 100) / 100;
+      }
+    }
+
+    const inputTotalFlete = document.getElementById('fincaTotalFlete');
+    if (inputTotalFlete) {
+      // Tarifa flete si es por kg o viaje fijo
+      const totalFlete = tarifaFlete > 100 ? tarifaFlete : Math.round(kilosNetos * tarifaFlete * 100) / 100;
+      inputTotalFlete.value = totalFlete;
+    }
+  },
+
+  // Poblar Selects de Productores, Fleteros y Orígenes
+  populateSelects() {
+    // 1. Productores
+    const selProd = document.getElementById('fincaProductor');
+    const selFilterProd = document.getElementById('fincaFilterProductor');
+    const selLiqProd = document.getElementById('liqProdSelect');
+
+    const prods = AppState.finca.productores.filter(p => p.activo !== false);
+
+    if (selProd) {
+      selProd.innerHTML = '<option value="" disabled selected>-- Selecciona un Productor --</option>' +
+        prods.map(p => `<option value="${escapeHtml(p.id)}">${escapeHtml(p.nombre)}</option>`).join('');
+    }
+
+    if (selFilterProd) {
+      const currentVal = selFilterProd.value;
+      selFilterProd.innerHTML = '<option value="todos">Todos los Productores</option>' +
+        prods.map(p => `<option value="${escapeHtml(p.nombre)}">${escapeHtml(p.nombre)}</option>`).join('');
+      if (currentVal) selFilterProd.value = currentVal;
+    }
+
+    if (selLiqProd) {
+      const currentVal = selLiqProd.value;
+      selLiqProd.innerHTML = '<option value="" disabled selected>-- Elige un Productor --</option>' +
+        prods.map(p => `<option value="${escapeHtml(p.id)}">${escapeHtml(p.nombre)}</option>`).join('');
+      if (currentVal) selLiqProd.value = currentVal;
+    }
+
+    const selDashProd = document.getElementById('dashFincaFilterProductor');
+    if (selDashProd) {
+      const currentVal = selDashProd.value;
+      selDashProd.innerHTML = '<option value="">Todos los Productores</option>' +
+        prods.map(p => `<option value="${escapeHtml(p.nombre)}">${escapeHtml(p.nombre)}</option>`).join('');
+      if (currentVal && currentVal !== 'todos') selDashProd.value = currentVal;
+    }
+
+    // 2. Fleteros
+    const selFlet = document.getElementById('fincaFletero');
+    const selLiqFlet = document.getElementById('liqFletSelect');
+    const flets = AppState.finca.fleteros.filter(f => f.activo !== false);
+
+    if (selFlet) {
+      selFlet.innerHTML = '<option value="" disabled selected>-- Selecciona un Fletero --</option>' +
+        flets.map(f => `<option value="${escapeHtml(f.id)}">${escapeHtml(f.nombre)}</option>`).join('');
+    }
+
+    if (selLiqFlet) {
+      const currentVal = selLiqFlet.value;
+      selLiqFlet.innerHTML = '<option value="" disabled selected>-- Elige un Fletero --</option>' +
+        flets.map(f => `<option value="${escapeHtml(f.id)}">${escapeHtml(f.nombre)}</option>`).join('');
+      if (currentVal) selLiqFlet.value = currentVal;
+    }
+
+    // 3. Orígenes
+    const selOrig = document.getElementById('fincaOrigen');
+    const origs = AppState.finca.origenes.filter(o => o.activo !== false);
+    if (selOrig) {
+      selOrig.innerHTML = origs.map(o => `<option value="${escapeHtml(o.nombre)}">${escapeHtml(o.nombre)}</option>`).join('');
+    }
+  },
+
+  populateLiquidacionesSelects() {
+    this.populateSelects();
+  },
+
+  // Render de KPIs superiores
+  renderKPIs() {
+    const movs = AppState.finca.movimientos || [];
+    const temporada = document.getElementById('fincaFilterTemporada')?.value || '2026';
+    const filtered = (temporada === 'todas') ? movs : movs.filter(m => (m.temporada || '2026') === temporada);
+
+    const totalNeto = filtered.reduce((acc, m) => acc + (parseFloat(m.kilos_netos_finca) || 0), 0);
+    const totalLiq = filtered.reduce((acc, m) => acc + (parseFloat(m.kilos_liquidados) || 0), 0);
+    const descAvg = totalNeto > 0 ? ((1 - (totalLiq / totalNeto)) * 100).toFixed(1) : '0';
+
+    const todayStr = new Date().toISOString().split('T')[0];
+    const todayMovs = filtered.filter(m => m.fecha_movimiento === todayStr);
+
+    // Variedad Predominante
+    const varCounts = {};
+    filtered.forEach(m => {
+      const v = m.variedad || 'Sin especificar';
+      varCounts[v] = (varCounts[v] || 0) + (parseFloat(m.kilos_netos_finca) || 0);
+    });
+    let topVar = '-';
+    let maxKg = 0;
+    Object.keys(varCounts).forEach(v => {
+      if (varCounts[v] > maxKg) {
+        maxKg = varCounts[v];
+        topVar = v;
+      }
+    });
+
+    const elKilosTotal = document.getElementById('kpiFincaKilosTotal');
+    const elKilosLiq = document.getElementById('kpiFincaKilosLiq');
+    const elDescAvg = document.getElementById('kpiFincaDescAvg');
+    const elTotalViajes = document.getElementById('kpiFincaTotalViajes');
+    const elTotalHoy = document.getElementById('kpiFincaTotalHoy');
+    const elVarTop = document.getElementById('kpiFincaVariedadTop');
+    const elVarSub = document.getElementById('kpiFincaVariedadSub');
+
+    if (elKilosTotal) elKilosTotal.textContent = `${Math.round(totalNeto).toLocaleString('es-AR')} kg`;
+    if (elKilosLiq) elKilosLiq.textContent = `${Math.round(totalLiq).toLocaleString('es-AR')} kg`;
+    if (elDescAvg) elDescAvg.textContent = `Desc. Promedio: ${descAvg}%`;
+    if (elTotalViajes) elTotalViajes.textContent = filtered.length;
+    if (elTotalHoy) elTotalHoy.textContent = `${todayMovs.length} envíos hoy`;
+    if (elVarTop) elVarTop.textContent = topVar;
+    if (elVarSub) elVarSub.textContent = maxKg > 0 ? `${Math.round(maxKg).toLocaleString('es-AR')} kg cosechados` : 'Distribución de cosecha';
+
+    // Badge en sidebar
+    const badge = document.getElementById('navFincaBadge');
+    if (badge) badge.textContent = todayMovs.length;
+  },
+
+  // Filtros y Render de Tabla de Movimientos
+  applyFiltersAndRender() {
+    this.renderKPIs();
+    this.renderMovimientosTable();
+  },
+
+  renderMovimientosTable() {
+    const tbody = document.getElementById('fincaMovimientosTableBody');
+    if (!tbody) return;
+
+    const temporada = document.getElementById('fincaFilterTemporada')?.value || '2026';
+    const productor = document.getElementById('fincaFilterProductor')?.value || 'todos';
+    const variedad = document.getElementById('fincaFilterVariedad')?.value || 'todas';
+    const operacion = document.getElementById('fincaFilterOperacion')?.value || 'todas';
+    const query = (document.getElementById('fincaSearchInput')?.value || '').toLowerCase().trim();
+
+    let items = (AppState.finca.movimientos || []).slice();
+
+    if (temporada !== 'todas') items = items.filter(m => (m.temporada || '2026') === temporada);
+    if (productor !== 'todos') items = items.filter(m => (m.productor_nombre || '').toLowerCase() === productor.toLowerCase());
+    if (variedad !== 'todas') items = items.filter(m => (m.variedad || '').toLowerCase() === variedad.toLowerCase());
+    if (operacion !== 'todas') items = items.filter(m => (m.tipo_operacion || '').toLowerCase() === operacion.toLowerCase());
+    if (query) {
+      items = items.filter(m => 
+        (m.numero_remito || '').toLowerCase().includes(query) ||
+        (m.productor_nombre || '').toLowerCase().includes(query) ||
+        (m.fletero_nombre || '').toLowerCase().includes(query) ||
+        (m.patente_camion || '').toLowerCase().includes(query) ||
+        (m.scan_codigo || '').toLowerCase().includes(query)
+      );
+    }
+
+    if (items.length === 0) {
+      tbody.innerHTML = `
+        <tr>
+          <td colspan="14" style="text-align:center; padding:3rem; color:var(--text-muted);">
+            <i class="fa-solid fa-wheat-awn-circle-exclamation" style="font-size:2rem; margin-bottom:0.6rem; display:block; color:var(--text-muted);"></i>
+            No se encontraron movimientos registrados con los filtros seleccionados.
+          </td>
+        </tr>
+      `;
+      return;
+    }
+
+    tbody.innerHTML = items.map(m => {
+      const netos = parseFloat(m.kilos_netos_finca) || 0;
+      const desc = parseFloat(m.porcentaje_descuento_finca) || 0;
+      const liq = parseFloat(m.kilos_liquidados) || Math.round(netos * (1 - desc/100) * 100) / 100;
+
+      // Badges
+      let varBadge = 'ui-badge';
+      if (m.variedad === 'Morado') varBadge = 'ui-badge ui-badge-violet';
+      else if (m.variedad === 'Colorado') varBadge = 'ui-badge ui-badge-danger';
+      else varBadge = 'ui-badge ui-badge-info';
+
+      // Fotos adjuntas
+      const hasPesada = Boolean(m.scan_pesada_url || m.foto_pesada_finca_url);
+      const hasDtve = Boolean(m.foto_dtve_1_url || m.foto_dtve_2_url);
+      const photoBadges = `
+        <span style="display:inline-flex; gap:0.3rem;">
+          <i class="fa-solid fa-weight-scale ${hasPesada ? 'text-success' : 'text-muted'}" title="${hasPesada ? 'Pesada adjunta' : 'Sin pesada'}" style="color:${hasPesada ? 'var(--status-success)' : 'var(--border-color)'};"></i>
+          <i class="fa-solid fa-file-invoice ${hasDtve ? 'text-info' : 'text-muted'}" title="${hasDtve ? 'DTVE adjunto' : 'Sin DTVE'}" style="color:${hasDtve ? 'var(--status-info)' : 'var(--border-color)'};"></i>
+        </span>
+      `;
+
+      return `
+        <tr>
+          <td><strong style="color:var(--text-primary); font-family:var(--font-mono); font-size:0.85rem;">${escapeHtml(m.fecha_movimiento || '')}</strong></td>
+          <td><span class="ui-kbd" style="font-size:0.8rem;">${escapeHtml(m.numero_remito || m.scan_codigo || '-')}</span></td>
+          <td><span class="status-chip active" style="font-size:0.75rem;">${escapeHtml(m.tipo_operacion || '')}</span></td>
+          <td><i class="fa-solid fa-location-dot" style="font-size:0.75rem; color:var(--text-muted); margin-right:0.25rem;"></i>${escapeHtml(m.origen || 'EL CORDÓN')}</td>
+          <td><strong style="color:var(--text-primary);">${escapeHtml(m.productor_nombre || '-')}</strong></td>
+          <td>
+            <span class="${varBadge}">${escapeHtml(m.variedad || 'Morado')}</span>
+            <span style="font-size:0.75rem; color:var(--text-muted); margin-left:0.25rem;">${escapeHtml(m.tipo_ajo || '')}</span>
+          </td>
+          <td><span class="status-chip" style="font-size:0.75rem;">${escapeHtml(m.estado_ajo || '')}</span></td>
+          <td>
+            <span style="font-size:0.82rem; font-weight:600;">${escapeHtml(m.tipo_mercaderia || 'Cajas')}</span>
+            ${m.tipo_mercaderia === 'Cajas' && m.cantidad_cajas ? `<div style="font-size:0.75rem; color:var(--text-muted);">${m.cantidad_cajas} cjs${m.peso_cajas ? ` x ${m.peso_cajas}kg` : ''}</div>` : ''}
+          </td>
+          <td class="text-right" style="font-family:var(--font-mono); font-weight:700;">${netos.toLocaleString('es-AR')} kg</td>
+          <td class="text-center" style="font-family:var(--font-mono); color:var(--status-danger); font-weight:700;">${desc > 0 ? `-${desc}%` : '0%'}</td>
+          <td class="text-right" style="font-family:var(--font-mono); font-weight:800; color:var(--status-success);">${liq.toLocaleString('es-AR')} kg</td>
+          <td>
+            <div>${escapeHtml(m.fletero_nombre || '-')}</div>
+            <div style="font-family:var(--font-mono); font-size:0.75rem; color:var(--text-muted);">${escapeHtml(m.patente_camion || '')} · ${escapeHtml(m.tipo_camion || '')}</div>
+          </td>
+          <td class="text-center">${photoBadges}</td>
+          <td class="text-right">
+            <div style="display:inline-flex; gap:0.35rem;">
+              <button type="button" class="btn-action-sm" onclick="FincaManager.showDetalleModal('${m.id}')" title="Ver Detalle y Fotos">
+                <i class="fa-solid fa-eye"></i>
+              </button>
+              <button type="button" class="btn-action-sm btn-edit-user" onclick="FincaManager.openMovimientoModal('${m.id}')" title="Editar Movimiento">
+                <i class="fa-solid fa-pen-to-square"></i>
+              </button>
+              <button type="button" class="btn-action-sm btn-delete-user" onclick="FincaManager.deleteMovimiento('${m.id}')" title="Eliminar Movimiento">
+                <i class="fa-solid fa-trash-can"></i>
+              </button>
+            </div>
+          </td>
+        </tr>
+      `;
+    }).join('');
+  },
+
+  // Abrir modal de alta / edición de movimiento
+  openMovimientoModal(movId = null) {
+    this.populateSelects();
+    const modal = document.getElementById('modalFincaMovimiento');
+    const title = document.getElementById('modalFincaMovimientoTitle');
+    const hiddenId = document.getElementById('fincaMovId');
+
+    const form = document.getElementById('fincaMovimientoForm');
+    if (form) form.reset();
+
+    // Resetear fotos
+    ['ScanPesada', 'FotoPesadaFinca', 'FotoDtve1', 'FotoDtve2'].forEach(name => {
+      const valEl = document.getElementById('val' + name);
+      const prevEl = document.getElementById('prev' + name);
+      const phEl = document.getElementById('ph' + name);
+      const imgEl = document.getElementById('img' + name);
+      const picker = document.getElementById('picker' + name);
+      if (valEl) valEl.value = '';
+      if (prevEl) prevEl.style.display = 'none';
+      if (phEl) phEl.style.display = 'flex';
+      if (imgEl) imgEl.src = '';
+      if (picker) picker.classList.remove('has-image');
+    });
+
+    // Resetear chips
+    document.querySelectorAll('#groupTipoProblema .finca-chip').forEach(c => c.classList.remove('selected'));
+
+    const todayStr = new Date().toISOString().split('T')[0];
+    const currentMonth = new Date().getMonth() + 1;
+
+    if (movId) {
+      const mov = AppState.finca.movimientos.find(m => m.id === movId);
+      if (!mov) return;
+
+      if (title) title.innerHTML = '<span class="card-icon-badge"><i class="fa-solid fa-pen-to-square"></i></span><span>Editar Movimiento en Finca</span>';
+      if (hiddenId) hiddenId.value = mov.id;
+
+      document.getElementById('fincaFecha').value = mov.fecha_movimiento || todayStr;
+      document.getElementById('fincaMesDelAnio').value = mov.mes_del_anio || currentMonth;
+      document.getElementById('fincaScan1').value = mov.scan_codigo || '';
+      document.getElementById('fincaOrigen').value = mov.origen || 'EL CORDÓN';
+      document.getElementById('fincaNrNro').value = mov.numero_remito || '';
+      document.getElementById('fincaProductor').value = mov.productor_id || '';
+      document.getElementById('fincaKilosNetos').value = mov.kilos_netos_finca || 0;
+      const cantCajasEl = document.getElementById('fincaCantidadCajas');
+      const pesoCajasEl = document.getElementById('fincaPesoCajas');
+      if (cantCajasEl) cantCajasEl.value = mov.cantidad_cajas != null ? mov.cantidad_cajas : '';
+      if (pesoCajasEl) pesoCajasEl.value = mov.peso_cajas != null ? mov.peso_cajas : '';
+      document.getElementById('fincaPorcDescuento').value = mov.porcentaje_descuento_finca || 0;
+      document.getElementById('fincaObservaciones').value = mov.observaciones || '';
+      document.getElementById('fincaFletero').value = mov.fletero_id || '';
+      document.getElementById('fincaPatente').value = mov.patente_camion || '';
+      document.getElementById('fincaPrecioPorKilo').value = mov.precio_por_kilo || 0;
+      document.getElementById('fincaPrecioTotal').value = mov.precio_total || 0;
+      document.getElementById('fincaTarifaFlete').value = mov.tarifa_flete || 0;
+      document.getElementById('fincaTotalFlete').value = mov.total_flete || 0;
+      document.getElementById('fincaTemporada').value = mov.temporada || '2026';
+
+      // Segmented
+      this.setSegmentedValue('groupTipoOperacion', 'fincaTipoOperacion', mov.tipo_operacion || 'Productor a Finca');
+      this.setSegmentedValue('groupVariedad', 'fincaVariedad', mov.variedad || 'Morado');
+      this.setSegmentedValue('groupTipoAjo', 'fincaTipoAjo', mov.tipo_ajo || 'Tratado');
+      this.setSegmentedValue('groupEstadoAjo', 'fincaEstadoAjo', mov.estado_ajo || 'Rama/Verde');
+      this.setSegmentedValue('groupTipoMercaderia', 'fincaTipoMercaderia', mov.tipo_mercaderia || 'Cajas');
+      this.setSegmentedValue('groupTipoCamion', 'fincaTipoCamion', mov.tipo_camion || 'Batea');
+
+      // Chips
+      const probs = Array.isArray(mov.tipo_problema) ? mov.tipo_problema : [];
+      document.querySelectorAll('#groupTipoProblema .finca-chip').forEach(c => {
+        if (probs.includes(c.dataset.val)) c.classList.add('selected');
+      });
+
+      // Fotos
+      this.setPhotoValue('ScanPesada', mov.scan_pesada_url);
+      this.setPhotoValue('FotoPesadaFinca', mov.foto_pesada_finca_url);
+      this.setPhotoValue('FotoDtve1', mov.foto_dtve_1_url);
+      this.setPhotoValue('FotoDtve2', mov.foto_dtve_2_url);
+
+    } else {
+      if (title) title.innerHTML = '<span class="card-icon-badge"><i class="fa-solid fa-wheat-awn"></i></span><span>Alta de Movimiento en Finca (Cosecha de Ajo)</span>';
+      if (hiddenId) hiddenId.value = '';
+
+      document.getElementById('fincaFecha').value = todayStr;
+      document.getElementById('fincaMesDelAnio').value = currentMonth;
+      document.getElementById('fincaKilosNetos').value = 0;
+      const cantCajasEl = document.getElementById('fincaCantidadCajas');
+      const pesoCajasEl = document.getElementById('fincaPesoCajas');
+      if (cantCajasEl) cantCajasEl.value = '';
+      if (pesoCajasEl) pesoCajasEl.value = '';
+      document.getElementById('fincaPorcDescuento').value = 0;
+      document.getElementById('fincaPrecioPorKilo').value = 0;
+      document.getElementById('fincaPrecioTotal').value = 0;
+      document.getElementById('fincaTarifaFlete').value = 0;
+      document.getElementById('fincaTotalFlete').value = 0;
+      document.getElementById('fincaTemporada').value = '2026';
+
+      this.setSegmentedValue('groupTipoOperacion', 'fincaTipoOperacion', 'Productor a Finca');
+      this.setSegmentedValue('groupVariedad', 'fincaVariedad', 'Morado');
+      this.setSegmentedValue('groupTipoAjo', 'fincaTipoAjo', 'Tratado');
+      this.setSegmentedValue('groupEstadoAjo', 'fincaEstadoAjo', 'Rama/Verde');
+      this.setSegmentedValue('groupTipoMercaderia', 'fincaTipoMercaderia', 'Cajas');
+      this.setSegmentedValue('groupTipoCamion', 'fincaTipoCamion', 'Batea');
+    }
+
+    this.updateLiveCalculations();
+    if (modal) { modal.style.display = 'flex'; modal.classList.add('open'); }
+  },
+
+  setSegmentedValue(groupId, inputId, val) {
+    const group = document.getElementById(groupId);
+    const input = document.getElementById(inputId);
+    if (group && input) {
+      input.value = val;
+      group.querySelectorAll('.segmented-btn').forEach(b => {
+        b.classList.toggle('active', b.dataset.val === val);
+      });
+      if (groupId === 'groupTipoMercaderia') {
+        const rowCajas = document.getElementById('rowDetalleCajas');
+        if (rowCajas) {
+          rowCajas.style.display = (val === 'Cajas') ? 'grid' : 'none';
+        }
+      }
+    }
+  },
+
+  setPhotoValue(name, url) {
+    if (!url) return;
+    const valEl = document.getElementById('val' + name);
+    const prevEl = document.getElementById('prev' + name);
+    const phEl = document.getElementById('ph' + name);
+    const imgEl = document.getElementById('img' + name);
+    const picker = document.getElementById('picker' + name);
+
+    if (valEl) valEl.value = url;
+    if (imgEl) imgEl.src = url;
+    if (prevEl) prevEl.style.display = 'block';
+    if (phEl) phEl.style.display = 'none';
+    if (picker) picker.classList.add('has-image');
+  },
+
+  closeMovimientoModal() {
+    const modal = document.getElementById('modalFincaMovimiento');
+    if (modal) { modal.style.display = 'none'; modal.classList.remove('open'); }
+  },
+
+  // Guardar movimiento (Alta o Edición) - 100% Offline-First
+  async saveMovimiento() {
+    const movId = document.getElementById('fincaMovId')?.value;
+    const fecha = document.getElementById('fincaFecha')?.value;
+    const nroRemito = document.getElementById('fincaNrNro')?.value?.trim();
+    const productorId = document.getElementById('fincaProductor')?.value;
+
+    if (!fecha) {
+      showToast('Selecciona la fecha del movimiento.', 'error');
+      return;
+    }
+    if (!nroRemito) {
+      showToast('Ingresa el N° de Remito / Ticket.', 'error');
+      return;
+    }
+    if (!productorId) {
+      showToast('Selecciona el productor de ajo.', 'error');
+      return;
+    }
+
+    const prodObj = AppState.finca.productores.find(p => p.id === productorId || p.nombre === productorId);
+    const productorNombre = prodObj ? prodObj.nombre : productorId;
+
+    const fleteroId = document.getElementById('fincaFletero')?.value;
+    const fletObj = AppState.finca.fleteros.find(f => f.id === fleteroId || f.nombre === fleteroId);
+    const fleteroNombre = fletObj ? fletObj.nombre : '';
+
+    const kilosNetos = parseFloat(document.getElementById('fincaKilosNetos')?.value) || 0;
+    const porcDesc = parseFloat(document.getElementById('fincaPorcDescuento')?.value) || 0;
+    const kilosLiq = Math.max(0, Math.round(kilosNetos * (1 - (porcDesc / 100)) * 100) / 100);
+
+    const precioKilo = parseFloat(document.getElementById('fincaPrecioPorKilo')?.value) || 0;
+    let precioTotal = parseFloat(document.getElementById('fincaPrecioTotal')?.value) || 0;
+    if (precioTotal <= 0 && precioKilo > 0) {
+      precioTotal = Math.round(kilosLiq * precioKilo * 100) / 100;
+    }
+
+    const tarifaFlete = parseFloat(document.getElementById('fincaTarifaFlete')?.value) || 0;
+    let totalFlete = parseFloat(document.getElementById('fincaTotalFlete')?.value) || 0;
+    if (totalFlete <= 0 && tarifaFlete > 0) {
+      totalFlete = tarifaFlete > 100 ? tarifaFlete : Math.round(kilosNetos * tarifaFlete * 100) / 100;
+    }
+
+    // Problemas seleccionados
+    const problemas = [];
+    document.querySelectorAll('#groupTipoProblema .finca-chip.selected').forEach(c => {
+      problemas.push(c.dataset.val);
+    });
+
+    const isUUID = (str) => typeof str === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(str);
+
+    const cantCajasVal = parseFloat(document.getElementById('fincaCantidadCajas')?.value);
+    const pesoCajasVal = parseFloat(document.getElementById('fincaPesoCajas')?.value);
+    const cantCajas = !isNaN(cantCajasVal) ? cantCajasVal : null;
+    const pesoCajas = !isNaN(pesoCajasVal) ? pesoCajasVal : null;
+
+    const record = {
+      id: movId || ('mov_' + Date.now() + '_' + Math.random().toString(36).substr(2, 5)),
+      fecha_movimiento: fecha,
+      mes_del_anio: parseInt(document.getElementById('fincaMesDelAnio')?.value, 10) || (new Date(fecha).getMonth() + 1),
+      scan_pesada_url: document.getElementById('valScanPesada')?.value || '',
+      scan_codigo: document.getElementById('fincaScan1')?.value?.trim() || '',
+      tipo_operacion: document.getElementById('fincaTipoOperacion')?.value || 'Productor a Finca',
+      origen: document.getElementById('fincaOrigen')?.value || 'EL CORDÓN',
+      numero_remito: nroRemito,
+      productor_id: prodObj?.id || null,
+      productor_nombre: productorNombre,
+      variedad: document.getElementById('fincaVariedad')?.value || 'Morado',
+      tipo_ajo: document.getElementById('fincaTipoAjo')?.value || 'Tratado',
+      estado_ajo: document.getElementById('fincaEstadoAjo')?.value || 'Rama/Verde',
+      tipo_problema: problemas,
+      tipo_mercaderia: document.getElementById('fincaTipoMercaderia')?.value || 'Cajas',
+      cantidad_cajas: cantCajas,
+      peso_cajas: pesoCajas,
+      foto_pesada_finca_url: document.getElementById('valFotoPesadaFinca')?.value || '',
+      kilos_netos_finca: kilosNetos,
+      porcentaje_descuento_finca: porcDesc,
+      kilos_liquidados: kilosLiq,
+      observaciones: document.getElementById('fincaObservaciones')?.value?.trim() || '',
+      fletero_id: fletObj?.id || null,
+      fletero_nombre: fleteroNombre,
+      patente_camion: document.getElementById('fincaPatente')?.value?.trim() || '',
+      tipo_camion: document.getElementById('fincaTipoCamion')?.value || 'Batea',
+      foto_dtve_1_url: document.getElementById('valFotoDtve1')?.value || '',
+      foto_dtve_2_url: document.getElementById('valFotoDtve2')?.value || '',
+      precio_por_kilo: precioKilo,
+      precio_total: precioTotal,
+      tarifa_flete: tarifaFlete,
+      total_flete: totalFlete,
+      temporada: document.getElementById('fincaTemporada')?.value || '2026',
+      creado_por: AppState.currentUser?.username || 'operador',
+      synced: false,
+      updated_at: new Date().toISOString()
+    };
+
+    // 1. Guardar de inmediato localmente en memoria y localStorage (100% offline-ready)
+    if (movId) {
+      const idx = AppState.finca.movimientos.findIndex(m => m.id === movId);
+      if (idx !== -1) AppState.finca.movimientos[idx] = record;
+      else AppState.finca.movimientos.unshift(record);
+    } else {
+      record.created_at = new Date().toISOString();
+      AppState.finca.movimientos.unshift(record);
+    }
+
+    this.saveToLocalStorage();
+    this.closeMovimientoModal();
+    this.renderKPIs();
+    this.renderMovimientosTable();
+    if (AppState.activeTab === 'tab-finca-dashboard' || document.getElementById('tab-finca-dashboard')?.classList.contains('active')) {
+      this.renderDashboard();
+    }
+    AudioFeedback.playSuccess();
+
+    // 2. Intentar persistencia inmediata si hay conexión a internet y Supabase
+    let uploadedToSupabase = false;
+    if (navigator.onLine && AppState.supabaseClient && AppState.supabaseConnected) {
+      try {
+        const payload = { ...record };
+        delete payload.kilos_liquidados; // columna generada en PostgreSQL
+        delete payload.synced;
+        if (!isUUID(payload.id)) delete payload.id;
+        if (!isUUID(payload.productor_id)) payload.productor_id = null;
+        if (!isUUID(payload.fletero_id)) payload.fletero_id = null;
+
+        const timeoutPromise = new Promise((_, reject) => setTimeout(() => reject(new Error('Timeout de red Supabase')), 4000));
+        const upsertPromise = AppState.supabaseClient.from('finca_movimientos').upsert([payload]).select();
+
+        let { data, error } = await Promise.race([upsertPromise, timeoutPromise]);
+        if (error && (error.code === 'PGRST204' || (error.message && error.message.includes('cajas')))) {
+          delete payload.cantidad_cajas;
+          delete payload.peso_cajas;
+          const retryPromise = AppState.supabaseClient.from('finca_movimientos').upsert([payload]).select();
+          const retryResult = await Promise.race([retryPromise, timeoutPromise]);
+          data = retryResult.data;
+          error = retryResult.error;
+        }
+
+        if (!error && data && data[0] && data[0].id) {
+          record.id = data[0].id;
+          record.synced = true;
+          uploadedToSupabase = true;
+          this.saveToLocalStorage();
+        }
+      } catch (err) {
+        console.warn('Conexión débil o fallo temporal al enviar a Supabase:', err);
+      }
+    }
+
+    if (uploadedToSupabase) {
+      showToast(`✅ Movimiento ${nroRemito} guardado y sincronizado (${kilosNetos.toLocaleString('es-AR')} kg).`, 'success');
+    } else {
+      if (!AppState.finca.pendingQueue) AppState.finca.pendingQueue = [];
+      const existsInQueue = AppState.finca.pendingQueue.some(x => x.id === record.id);
+      if (!existsInQueue) AppState.finca.pendingQueue.push(record);
+      this.savePendingQueue();
+      showToast(`✅ Guardado en el dispositivo (Modo Offline). Se sincronizará automáticamente cuando vuelva la señal.`, 'info');
+    }
+
+    this.updateSyncUI();
+  },
+
+  // Eliminar movimiento
+  async deleteMovimiento(movId) {
+    const mov = AppState.finca.movimientos.find(m => m.id === movId);
+    if (!mov) return;
+
+    if (!confirm(`¿Está seguro de eliminar el movimiento de remito "${mov.numero_remito}" (${mov.kilos_netos_finca} kg)?`)) {
+      return;
+    }
+
+    AppState.finca.movimientos = AppState.finca.movimientos.filter(m => m.id !== movId);
+    this.saveToLocalStorage();
+    this.renderKPIs();
+    this.renderMovimientosTable();
+    if (AppState.activeTab === 'tab-finca-dashboard' || document.getElementById('tab-finca-dashboard')?.classList.contains('active')) {
+      this.renderDashboard();
+    }
+
+    if (AppState.supabaseClient && AppState.supabaseConnected && !String(movId).startsWith('mov_')) {
+      try {
+        await AppState.supabaseClient.from('finca_movimientos').delete().eq('id', movId);
+      } catch (e) {
+        console.warn('Error eliminando en Supabase:', e);
+      }
+    }
+
+    showToast('Movimiento eliminado correctamente.', 'info');
+  },
+
+  // Mostrar Detalle Completo y Visor de Fotos
+  showDetalleModal(movId) {
+    const mov = AppState.finca.movimientos.find(m => m.id === movId);
+    if (!mov) return;
+
+    const modal = document.getElementById('modalFincaDetalle');
+    const content = document.getElementById('detailFincaContent');
+    const title = document.getElementById('detailFincaTitle');
+
+    if (title) title.textContent = `Remito ${mov.numero_remito || mov.scan_codigo || 'Sin N°'} · ${mov.productor_nombre}`;
+
+    const netos = parseFloat(mov.kilos_netos_finca) || 0;
+    const desc = parseFloat(mov.porcentaje_descuento_finca) || 0;
+    const liq = parseFloat(mov.kilos_liquidados) || Math.round(netos * (1 - desc/100) * 100) / 100;
+    const total$ = parseFloat(mov.precio_total) || 0;
+    const flete$ = parseFloat(mov.total_flete) || 0;
+    const problemas = Array.isArray(mov.tipo_problema) && mov.tipo_problema.length > 0 ? mov.tipo_problema.join(', ') : 'Ninguno reportado';
+
+    const photos = [];
+    if (mov.scan_pesada_url) photos.push({ title: 'Ticket Báscula / Pesada', url: mov.scan_pesada_url });
+    if (mov.foto_pesada_finca_url) photos.push({ title: 'Foto Pesada en Finca', url: mov.foto_pesada_finca_url });
+    if (mov.foto_dtve_1_url) photos.push({ title: 'Foto 1 DTVE (Frente)', url: mov.foto_dtve_1_url });
+    if (mov.foto_dtve_2_url) photos.push({ title: 'Foto 2 DTVE (Dorso)', url: mov.foto_dtve_2_url });
+
+    content.innerHTML = `
+      <div class="finca-detail-grid">
+        <div class="finca-detail-box">
+          <div class="label">Fecha y Mes</div>
+          <div class="val">${escapeHtml(mov.fecha_movimiento || '-')} (Mes ${mov.mes_del_anio || '-'})</div>
+        </div>
+        <div class="finca-detail-box">
+          <div class="label">Operación y Origen</div>
+          <div class="val">${escapeHtml(mov.tipo_operacion || '-')} · ${escapeHtml(mov.origen || '-')}</div>
+        </div>
+        <div class="finca-detail-box">
+          <div class="label">Productor</div>
+          <div class="val" style="color:var(--accent-primary);">${escapeHtml(mov.productor_nombre || '-')}</div>
+        </div>
+        <div class="finca-detail-box">
+          <div class="label">Clasificación Ajo</div>
+          <div class="val">${escapeHtml(mov.variedad)} · ${escapeHtml(mov.tipo_ajo)} · ${escapeHtml(mov.estado_ajo)}</div>
+        </div>
+        <div class="finca-detail-box">
+          <div class="label">Mercadería & Problemas</div>
+          <div class="val">${escapeHtml(mov.tipo_mercaderia || 'Cajas')}${mov.tipo_mercaderia === 'Cajas' && mov.cantidad_cajas ? ` (${mov.cantidad_cajas} cjs${mov.peso_cajas ? ` x ${mov.peso_cajas} kg` : ''})` : ''} · <span style="color:var(--status-danger); font-size:0.85rem;">${escapeHtml(problemas)}</span></div>
+        </div>
+        <div class="finca-detail-box">
+          <div class="label">Kilos y Liquidación</div>
+          <div class="val mono" style="color:var(--status-success);">Neto: ${netos.toLocaleString('es-AR')} kg (-${desc}%) → Liq: ${liq.toLocaleString('es-AR')} kg</div>
+        </div>
+        <div class="finca-detail-box">
+          <div class="label">Importe Productor</div>
+          <div class="val mono" style="font-size:1.15rem; color:var(--text-primary);">$ ${total$.toLocaleString('es-AR', { minimumFractionDigits: 2 })}</div>
+        </div>
+        <div class="finca-detail-box">
+          <div class="label">Transporte & Fletero</div>
+          <div class="val">${escapeHtml(mov.fletero_nombre || '-')} (${escapeHtml(mov.patente_camion || '-')} · ${escapeHtml(mov.tipo_camion || '-')}) · Flete: $ ${flete$.toLocaleString('es-AR')}</div>
+        </div>
+      </div>
+
+      ${mov.observaciones ? `
+        <div class="finca-detail-box" style="margin-bottom:1.5rem;">
+          <div class="label">Observaciones</div>
+          <div class="val" style="font-weight:400; font-size:0.9rem;">${escapeHtml(mov.observaciones)}</div>
+        </div>
+      ` : ''}
+
+      <div style="font-weight:700; margin-top:1.5rem; margin-bottom:0.5rem; color:var(--text-primary);">
+        <i class="fa-solid fa-camera"></i> Documentación Fotográfica (${photos.length} fotos adjuntas)
+      </div>
+
+      ${photos.length === 0 ? `
+        <div style="background:var(--bg-secondary); border-radius:var(--radius-md); padding:1.5rem; text-align:center; color:var(--text-muted); font-size:0.88rem;">
+          No se adjuntaron fotos para este movimiento.
+        </div>
+      ` : `
+        <div class="finca-gallery-grid">
+          ${photos.map(p => `
+            <div class="finca-gallery-item">
+              <a href="${p.url}" target="_blank" rel="noopener noreferrer" title="Clic para ampliar en nueva pestaña">
+                <img src="${p.url}" alt="${escapeHtml(p.title)}">
+              </a>
+              <div class="title">${escapeHtml(p.title)}</div>
+            </div>
+          `).join('')}
+        </div>
+      `}
+    `;
+
+    if (modal) { modal.style.display = 'flex'; modal.classList.add('open'); }
+  },
+
+  // ============================================================================
+  // CÁLCULOS Y LIQUIDACIONES (PRODUCTORES & FLETEROS)
+  // ============================================================================
+  calcularLiquidacionProductor() {
+    const prodId = document.getElementById('liqProdSelect')?.value;
+    const temporada = document.getElementById('liqProdTemporada')?.value || '2026';
+    const dateFrom = document.getElementById('liqProdDateFrom')?.value;
+    const dateTo = document.getElementById('liqProdDateTo')?.value;
+    const tbody = document.getElementById('liqProdTableBody');
+
+    if (!prodId) {
+      if (tbody) {
+        tbody.innerHTML = `<tr><td colspan="10" style="text-align:center; padding:2.5rem; color:var(--text-muted);">Selecciona un productor arriba para calcular la liquidación.</td></tr>`;
+      }
+      return;
+    }
+
+    const prodObj = AppState.finca.productores.find(p => p.id === prodId || p.nombre === prodId);
+    const prodNombre = prodObj ? prodObj.nombre : prodId;
+
+    let items = AppState.finca.movimientos.filter(m => 
+      (m.productor_id === prodId || m.productor_nombre === prodNombre) &&
+      (m.temporada || '2026') === temporada
+    );
+
+    if (dateFrom) items = items.filter(m => m.fecha_movimiento >= dateFrom);
+    if (dateTo) items = items.filter(m => m.fecha_movimiento <= dateTo);
+
+    const totalNeto = items.reduce((acc, m) => acc + (parseFloat(m.kilos_netos_finca) || 0), 0);
+    const totalLiq = items.reduce((acc, m) => acc + (parseFloat(m.kilos_liquidados) || 0), 0);
+    const total$ = items.reduce((acc, m) => acc + (parseFloat(m.precio_total) || 0), 0);
+
+    const bannerTitle = document.getElementById('liqProdBannerTitle');
+    const bannerSub = document.getElementById('liqProdBannerSubtitle');
+    const bannerTotal = document.getElementById('liqProdBannerTotal');
+    const bannerKilos = document.getElementById('liqProdBannerKilos');
+
+    if (bannerTitle) bannerTitle.textContent = `Liquidación Productor: ${prodNombre}`;
+    if (bannerSub) bannerSub.textContent = `Temporada ${temporada} · ${items.length} partidas registradas`;
+    if (bannerTotal) bannerTotal.textContent = `$ ${total$.toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+    if (bannerKilos) bannerKilos.textContent = `${Math.round(totalLiq).toLocaleString('es-AR')} kg liquidados (${Math.round(totalNeto).toLocaleString('es-AR')} kg brutos)`;
+
+    if (tbody) {
+      if (items.length === 0) {
+        tbody.innerHTML = `<tr><td colspan="10" style="text-align:center; padding:2rem; color:var(--text-muted);">No hay partidas registradas para este productor en el período seleccionado.</td></tr>`;
+        return;
+      }
+
+      tbody.innerHTML = items.map(m => {
+        const netos = parseFloat(m.kilos_netos_finca) || 0;
+        const desc = parseFloat(m.porcentaje_descuento_finca) || 0;
+        const liq = parseFloat(m.kilos_liquidados) || Math.round(netos * (1 - desc/100) * 100) / 100;
+        const pk = parseFloat(m.precio_por_kilo) || 0;
+        const sub = parseFloat(m.precio_total) || Math.round(liq * pk * 100) / 100;
+
+        return `
+          <tr>
+            <td><strong style="font-family:var(--font-mono);">${escapeHtml(m.fecha_movimiento || '')}</strong></td>
+            <td><span class="ui-kbd">${escapeHtml(m.numero_remito || m.scan_codigo || '-')}</span></td>
+            <td>${escapeHtml(m.tipo_operacion || '-')}</td>
+            <td><span class="ui-badge ui-badge-violet">${escapeHtml(m.variedad || '-')}</span></td>
+            <td>${escapeHtml(m.tipo_ajo || '')} · ${escapeHtml(m.estado_ajo || '')}</td>
+            <td class="text-right" style="font-family:var(--font-mono);">${netos.toLocaleString('es-AR')} kg</td>
+            <td class="text-center" style="font-family:var(--font-mono); color:var(--status-danger); font-weight:700;">-${desc}%</td>
+            <td class="text-right" style="font-family:var(--font-mono); font-weight:800; color:var(--status-success);">${liq.toLocaleString('es-AR')} kg</td>
+            <td class="text-right" style="font-family:var(--font-mono);">$ ${pk.toFixed(2)}</td>
+            <td class="text-right" style="font-family:var(--font-mono); font-weight:800; color:var(--text-primary);">$ ${sub.toLocaleString('es-AR', { minimumFractionDigits: 2 })}</td>
+          </tr>
+        `;
+      }).join('');
+    }
+  },
+
+  calcularLiquidacionFletero() {
+    const fletId = document.getElementById('liqFletSelect')?.value;
+    const temporada = document.getElementById('liqFletTemporada')?.value || '2026';
+    const dateFrom = document.getElementById('liqFletDateFrom')?.value;
+    const dateTo = document.getElementById('liqFletDateTo')?.value;
+    const tbody = document.getElementById('liqFletTableBody');
+
+    if (!fletId) {
+      if (tbody) {
+        tbody.innerHTML = `<tr><td colspan="9" style="text-align:center; padding:2.5rem; color:var(--text-muted);">Selecciona un fletero arriba para calcular los fletes.</td></tr>`;
+      }
+      return;
+    }
+
+    const fletObj = AppState.finca.fleteros.find(f => f.id === fletId || f.nombre === fletId);
+    const fletNombre = fletObj ? fletObj.nombre : fletId;
+
+    let items = AppState.finca.movimientos.filter(m => 
+      (m.fletero_id === fletId || m.fletero_nombre === fletNombre) &&
+      (m.temporada || '2026') === temporada
+    );
+
+    if (dateFrom) items = items.filter(m => m.fecha_movimiento >= dateFrom);
+    if (dateTo) items = items.filter(m => m.fecha_movimiento <= dateTo);
+
+    const totalKilos = items.reduce((acc, m) => acc + (parseFloat(m.kilos_netos_finca) || 0), 0);
+    const totalFlete$ = items.reduce((acc, m) => acc + (parseFloat(m.total_flete) || 0), 0);
+
+    const bannerTitle = document.getElementById('liqFletBannerTitle');
+    const bannerSub = document.getElementById('liqFletBannerSubtitle');
+    const bannerTotal = document.getElementById('liqFletBannerTotal');
+    const bannerViajes = document.getElementById('liqFletBannerViajes');
+
+    if (bannerTitle) bannerTitle.textContent = `Liquidación Fletero: ${fletNombre}`;
+    if (bannerSub) bannerSub.textContent = `Temporada ${temporada} · Patente habitual: ${fletObj?.patente_habitual || '-'}`;
+    if (bannerTotal) bannerTotal.textContent = `$ ${totalFlete$.toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+    if (bannerViajes) bannerViajes.textContent = `${items.length} viajes realizados · ${Math.round(totalKilos).toLocaleString('es-AR')} kg transportados`;
+
+    if (tbody) {
+      if (items.length === 0) {
+        tbody.innerHTML = `<tr><td colspan="9" style="text-align:center; padding:2rem; color:var(--text-muted);">No hay viajes registrados para este fletero en el período seleccionado.</td></tr>`;
+        return;
+      }
+
+      tbody.innerHTML = items.map(m => {
+        const kilos = parseFloat(m.kilos_netos_finca) || 0;
+        const tarifa = parseFloat(m.tarifa_flete) || 0;
+        const sub = parseFloat(m.total_flete) || 0;
+
+        return `
+          <tr>
+            <td><strong style="font-family:var(--font-mono);">${escapeHtml(m.fecha_movimiento || '')}</strong></td>
+            <td><span class="ui-kbd">${escapeHtml(m.numero_remito || m.scan_codigo || '-')}</span></td>
+            <td>${escapeHtml(m.tipo_operacion || '-')}</td>
+            <td>${escapeHtml(m.origen || 'EL CORDÓN')}</td>
+            <td><span class="ui-kbd">${escapeHtml(m.patente_camion || '-')}</span></td>
+            <td>${escapeHtml(m.tipo_camion || 'Batea')}</td>
+            <td class="text-right" style="font-family:var(--font-mono); font-weight:700;">${kilos.toLocaleString('es-AR')} kg</td>
+            <td class="text-right" style="font-family:var(--font-mono);">$ ${tarifa.toFixed(2)}</td>
+            <td class="text-right" style="font-family:var(--font-mono); font-weight:800; color:var(--status-success);">$ ${sub.toLocaleString('es-AR', { minimumFractionDigits: 2 })}</td>
+          </tr>
+        `;
+      }).join('');
+    }
+  },
+
+  // Exportar Excel de Liquidación Productor
+  exportLiquidacionProductorExcel() {
+    const prodId = document.getElementById('liqProdSelect')?.value;
+    if (!prodId) {
+      showToast('Selecciona un productor primero.', 'warning');
+      return;
+    }
+    const prodObj = AppState.finca.productores.find(p => p.id === prodId || p.nombre === prodId);
+    const prodNombre = prodObj ? prodObj.nombre : prodId;
+    const temporada = document.getElementById('liqProdTemporada')?.value || '2026';
+
+    const items = AppState.finca.movimientos.filter(m => 
+      (m.productor_id === prodId || m.productor_nombre === prodNombre) &&
+      (m.temporada || '2026') === temporada
+    );
+
+    if (items.length === 0) {
+      showToast('No hay datos para exportar.', 'info');
+      return;
+    }
+
+    const data = [
+      ['MAGARETTO - LIQUIDACIÓN DE COSECHA DE AJO'],
+      ['PRODUCTOR:', prodNombre],
+      ['CUIT / DNI:', prodObj?.cuit_dni || ''],
+      ['TEMPORADA:', temporada],
+      ['FECHA EMISIÓN:', new Date().toLocaleDateString('es-AR')],
+      [],
+      ['Fecha', 'N° Remito', 'Operación', 'Variedad', 'Tipo Ajo', 'Estado', 'Mercadería', 'Kilos Netos', '% Descuento', 'Kilos Liquidados', 'Precio $/kg', 'Total a Pagar ($)']
+    ];
+
+    let totalNeto = 0;
+    let totalLiq = 0;
+    let total$ = 0;
+
+    items.forEach(m => {
+      const net = parseFloat(m.kilos_netos_finca) || 0;
+      const desc = parseFloat(m.porcentaje_descuento_finca) || 0;
+      const liq = parseFloat(m.kilos_liquidados) || (net * (1 - desc/100));
+      const pk = parseFloat(m.precio_por_kilo) || 0;
+      const tot = parseFloat(m.precio_total) || (liq * pk);
+
+      totalNeto += net;
+      totalLiq += liq;
+      total$ += tot;
+
+      data.push([
+        m.fecha_movimiento,
+        m.numero_remito,
+        m.tipo_operacion,
+        m.variedad,
+        m.tipo_ajo,
+        m.estado_ajo,
+        m.tipo_mercaderia,
+        net,
+        desc,
+        liq,
+        pk,
+        tot
+      ]);
+    });
+
+    data.push([]);
+    data.push(['TOTALES', '', '', '', '', '', '', totalNeto, '', totalLiq, '', total$]);
+
+    if (typeof XLSX !== 'undefined') {
+      const ws = XLSX.utils.aoa_to_sheet(data);
+      const wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, ws, 'Liquidacion');
+      XLSX.writeFile(wb, `Liquidacion_Productor_${prodNombre.replace(/\s+/g, '_')}_${temporada}.xlsx`);
+      showToast('Excel de liquidación generado con éxito.', 'success');
+    }
+  },
+
+  // Exportar Excel de Liquidación Fletero
+  exportLiquidacionFleteroExcel() {
+    const fletId = document.getElementById('liqFletSelect')?.value;
+    if (!fletId) {
+      showToast('Selecciona un fletero primero.', 'warning');
+      return;
+    }
+    const fletObj = AppState.finca.fleteros.find(f => f.id === fletId || f.nombre === fletId);
+    const fletNombre = fletObj ? fletObj.nombre : fletId;
+    const temporada = document.getElementById('liqFletTemporada')?.value || '2026';
+
+    const items = AppState.finca.movimientos.filter(m => 
+      (m.fletero_id === fletId || m.fletero_nombre === fletNombre) &&
+      (m.temporada || '2026') === temporada
+    );
+
+    if (items.length === 0) {
+      showToast('No hay datos para exportar.', 'info');
+      return;
+    }
+
+    const data = [
+      ['MAGARETTO - LIQUIDACIÓN DE TRANSPORTE Y FLETES'],
+      ['FLETERO / TRANSPORTE:', fletNombre],
+      ['CUIT:', fletObj?.cuit || ''],
+      ['PATENTE HABITUAL:', fletObj?.patente_habitual || ''],
+      ['TEMPORADA:', temporada],
+      ['FECHA EMISIÓN:', new Date().toLocaleDateString('es-AR')],
+      [],
+      ['Fecha', 'N° Remito', 'Operación', 'Origen', 'Patente', 'Tipo Camión', 'Kilos Transportados', 'Tarifa Flete ($)', 'Total Flete ($)']
+    ];
+
+    let totalKg = 0;
+    let total$ = 0;
+
+    items.forEach(m => {
+      const kg = parseFloat(m.kilos_netos_finca) || 0;
+      const tarifa = parseFloat(m.tarifa_flete) || 0;
+      const tot = parseFloat(m.total_flete) || 0;
+
+      totalKg += kg;
+      total$ += tot;
+
+      data.push([
+        m.fecha_movimiento,
+        m.numero_remito,
+        m.tipo_operacion,
+        m.origen,
+        m.patente_camion,
+        m.tipo_camion,
+        kg,
+        tarifa,
+        tot
+      ]);
+    });
+
+    data.push([]);
+    data.push(['TOTALES', '', '', '', '', '', totalKg, '', total$]);
+
+    if (typeof XLSX !== 'undefined') {
+      const ws = XLSX.utils.aoa_to_sheet(data);
+      const wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, ws, 'Liquidacion_Fletes');
+      XLSX.writeFile(wb, `Liquidacion_Flete_${fletNombre.replace(/\s+/g, '_')}_${temporada}.xlsx`);
+      showToast('Excel de fletes generado con éxito.', 'success');
+    }
+  },
+
+  // ============================================================================
+  // DASHBOARD ESTADÍSTICO DE FINCA (KPIs, 8 Gráficos, Filtros, Excel y PDF)
+  // ============================================================================
+  charts: {},
+
+  destroyDashboardCharts() {
+    if (!this.charts) this.charts = {};
+    Object.keys(this.charts).forEach(key => {
+      try {
+        if (this.charts[key] && typeof this.charts[key].destroy === 'function') {
+          this.charts[key].destroy();
+        }
+      } catch (e) {
+        console.warn('Error destruyendo gráfico Finca', key, e);
+      }
+    });
+    this.charts = {};
+
+    // Doble verificación directa en los canvas del DOM para evitar errores de Chart.js
+    const canvasIds = [
+      'chartFincaProductores', 'chartFincaEvolucion', 'chartFincaVariedades',
+      'chartFincaMercaderia', 'chartFincaEstados', 'chartFincaProblemas',
+      'chartFincaTiposAjo', 'chartFincaFleteros'
+    ];
+    if (typeof Chart !== 'undefined' && typeof Chart.getChart === 'function') {
+      canvasIds.forEach(id => {
+        try {
+          const chart = Chart.getChart(id);
+          if (chart) chart.destroy();
+        } catch (e) {}
+      });
+    }
+  },
+
+  getChartThemeColors() {
+    const isDark = document.documentElement.getAttribute('data-theme') === 'dark' || document.body.classList.contains('dark-theme');
+    return {
+      textColor: isDark ? '#CBD5E1' : '#334155',
+      gridColor: isDark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(0, 0, 0, 0.06)',
+      tooltipBg: isDark ? 'rgba(15, 23, 42, 0.95)' : 'rgba(255, 255, 255, 0.95)',
+      tooltipText: isDark ? '#F8FAFC' : '#0F172A',
+      accentPrimary: '#6366F1',
+      accentSuccess: '#10B981',
+      accentWarning: '#F59E0B',
+      accentDanger: '#EF4444',
+      accentInfo: '#06B6D4',
+      accentPurple: '#8B5CF6',
+      accentOrange: '#F97316'
+    };
+  },
+
+  resetDashboardFilters() {
+    const selTemp = document.getElementById('dashFincaFilterTemporada');
+    if (selTemp) selTemp.value = '2026';
+    const inpDesde = document.getElementById('dashFincaFechaDesde');
+    if (inpDesde) inpDesde.value = '';
+    const inpHasta = document.getElementById('dashFincaFechaHasta');
+    if (inpHasta) inpHasta.value = '';
+    const selProd = document.getElementById('dashFincaFilterProductor');
+    if (selProd) selProd.value = '';
+    const selVar = document.getElementById('dashFincaFilterVariedad');
+    if (selVar) selVar.value = '';
+    const selOp = document.getElementById('dashFincaFilterOperacion');
+    if (selOp) selOp.value = '';
+
+    this.renderDashboard();
+    showToast('Filtros del Dashboard restablecidos.', 'info');
+  },
+
+  getFilteredDashboardMovements() {
+    const movs = AppState.finca.movimientos || [];
+    const temporada = (document.getElementById('dashFincaFilterTemporada')?.value || '2026').trim();
+    const desde = (document.getElementById('dashFincaFechaDesde')?.value || '').trim();
+    const hasta = (document.getElementById('dashFincaFechaHasta')?.value || '').trim();
+    const productor = (document.getElementById('dashFincaFilterProductor')?.value || '').trim();
+    const variedad = (document.getElementById('dashFincaFilterVariedad')?.value || '').trim();
+    const operacion = (document.getElementById('dashFincaFilterOperacion')?.value || '').trim();
+
+    let list = movs.slice();
+
+    // 1. Temporada (robusto ante números y strings, admite 'todas')
+    if (temporada && temporada.toLowerCase() !== 'todas') {
+      list = list.filter(m => {
+        const t = String(m.temporada || '').trim();
+        return !t || t === temporada || (temporada === '2026' && (!t || t === '2026'));
+      });
+    }
+
+    // 2. Fechas (compara solo parte YYYY-MM-DD sin verse afectado por timestamps ISO)
+    if (desde) {
+      list = list.filter(m => {
+        const d = (m.fecha_movimiento || '').split('T')[0];
+        return d ? d >= desde : true;
+      });
+    }
+    if (hasta) {
+      list = list.filter(m => {
+        const d = (m.fecha_movimiento || '').split('T')[0];
+        return d ? d <= hasta : true;
+      });
+    }
+
+    // 3. Productor (ignora 'todos', compara por id o nombre insensitive)
+    if (productor && productor.toLowerCase() !== 'todos' && productor !== '') {
+      const pLow = productor.toLowerCase();
+      list = list.filter(m => 
+        (m.productor_id && String(m.productor_id).toLowerCase() === pLow) ||
+        (m.productor_nombre && m.productor_nombre.trim().toLowerCase() === pLow)
+      );
+    }
+
+    // 4. Variedad (ignora 'todas')
+    if (variedad && variedad.toLowerCase() !== 'todas' && variedad !== '') {
+      const vLow = variedad.toLowerCase();
+      list = list.filter(m => (m.variedad || '').trim().toLowerCase() === vLow);
+    }
+
+    // 5. Operación (ignora 'todas')
+    if (operacion && operacion.toLowerCase() !== 'todas' && operacion !== '') {
+      const oLow = operacion.toLowerCase();
+      list = list.filter(m => (m.tipo_operacion || '').trim().toLowerCase() === oLow);
+    }
+
+    return list;
+  },
+
+  renderDashboard() {
+    this.populateSelects();
+    const list = this.getFilteredDashboardMovements();
+
+    // 1. Cálculos de KPIs robustos con soporte para cualquier variante de campo
+    const totalKilosNetos = list.reduce((acc, m) => acc + (parseFloat(m.kilos_netos_finca ?? m.kilos_netos ?? m.kilos) || 0), 0);
+    const totalKilosLiq = list.reduce((acc, m) => {
+      const net = parseFloat(m.kilos_netos_finca ?? m.kilos_netos ?? m.kilos) || 0;
+      const desc = parseFloat(m.porcentaje_descuento_finca) || 0;
+      const parsedLiq = parseFloat(m.kilos_liquidados ?? m.kilos_liq);
+      return acc + (!isNaN(parsedLiq) && parsedLiq > 0 ? parsedLiq : Math.round(net * (1 - desc / 100) * 100) / 100);
+    }, 0);
+    const totalDescuentoKg = Math.max(0, totalKilosNetos - totalKilosLiq);
+    const descPromedio = totalKilosNetos > 0 ? (totalDescuentoKg / totalKilosNetos) * 100 : 0;
+    const totalViajes = list.length;
+    const promKgViaje = totalViajes > 0 ? Math.round(totalKilosNetos / totalViajes) : 0;
+
+    const itemsCajas = list.filter(m => (m.tipo_mercaderia || '').toLowerCase().includes('caja'));
+    const totalCajas = itemsCajas.reduce((acc, m) => acc + (parseFloat(m.cantidad_cajas) || 0), 0);
+    const kilosEnCajas = itemsCajas.reduce((acc, m) => acc + (parseFloat(m.kilos_netos_finca ?? m.kilos_netos ?? m.kilos) || 0), 0);
+    const promPesoCaja = totalCajas > 0 ? (kilosEnCajas / totalCajas) : 0;
+
+    const totalFlete = list.reduce((acc, m) => acc + (parseFloat(m.total_flete) || 0), 0);
+    const promFleteKg = totalKilosNetos > 0 ? (totalFlete / totalKilosNetos) : 0;
+
+    // Desglose por Productor
+    const prodMap = {};
+    list.forEach(m => {
+      const name = m.productor_nombre || 'Sin Productor';
+      if (!prodMap[name]) {
+        prodMap[name] = { nombre: name, viajes: 0, neto: 0, liq: 0, total_monto: 0, descSum: 0, variedades: {} };
+      }
+      const net = parseFloat(m.kilos_netos_finca ?? m.kilos_netos ?? m.kilos) || 0;
+      const desc = parseFloat(m.porcentaje_descuento_finca) || 0;
+      const parsedLiq = parseFloat(m.kilos_liquidados ?? m.kilos_liq);
+      const liq = (!isNaN(parsedLiq) && parsedLiq > 0) ? parsedLiq : Math.round(net * (1 - desc / 100) * 100) / 100;
+      const tot = parseFloat(m.precio_total ?? m.precioTotal) || 0;
+
+      prodMap[name].viajes += 1;
+      prodMap[name].neto += net;
+      prodMap[name].liq += liq;
+      prodMap[name].total_monto += tot;
+      prodMap[name].descSum += desc;
+
+      const v = m.variedad || 'Morado';
+      prodMap[name].variedades[v] = (prodMap[name].variedades[v] || 0) + net;
+    });
+
+    const prodList = Object.values(prodMap).sort((a, b) => b.neto - a.neto);
+    const topProd = prodList.length > 0 ? prodList[0] : null;
+    const topProdPct = (topProd && totalKilosNetos > 0) ? Math.round((topProd.neto / totalKilosNetos) * 100) : 0;
+
+    // Desglose por Variedad
+    const varMap = { 'Morado': 0, 'Colorado': 0, 'Blanco': 0 };
+    list.forEach(m => {
+      const v = m.variedad || 'Morado';
+      varMap[v] = (varMap[v] || 0) + (parseFloat(m.kilos_netos_finca ?? m.kilos_netos ?? m.kilos) || 0);
+    });
+    let topVar = '-';
+    let topVarKg = -1;
+    Object.entries(varMap).forEach(([v, kg]) => {
+      if (kg > topVarKg && kg > 0) { topVarKg = kg; topVar = v; }
+    });
+
+    // 2. Actualizar tarjetas KPI en DOM
+    const elNetos = document.getElementById('dashKpiKilosNetos');
+    if (elNetos) elNetos.textContent = `${totalKilosNetos.toLocaleString('es-AR')} kg`;
+
+    const elLiq = document.getElementById('dashKpiKilosLiquidados');
+    if (elLiq) elLiq.textContent = `${Math.round(totalKilosLiq).toLocaleString('es-AR')} kg`;
+
+    const elDesc = document.getElementById('dashKpiDescPromedio');
+    if (elDesc) elDesc.textContent = `${descPromedio.toFixed(1)}%`;
+
+    const elDescKg = document.getElementById('dashKpiDescTotalKg');
+    if (elDescKg) elDescKg.textContent = `${Math.round(totalDescuentoKg).toLocaleString('es-AR')} kg deducidos`;
+
+    const elViajes = document.getElementById('dashKpiTotalViajes');
+    if (elViajes) elViajes.textContent = totalViajes.toLocaleString('es-AR');
+
+    const elPromViaje = document.getElementById('dashKpiPromKgViaje');
+    if (elPromViaje) elPromViaje.textContent = `${promKgViaje.toLocaleString('es-AR')} kg prom. / viaje`;
+
+    const elCajas = document.getElementById('dashKpiTotalCajas');
+    if (elCajas) elCajas.textContent = `${totalCajas.toLocaleString('es-AR')} cjs`;
+
+    const elPromCaja = document.getElementById('dashKpiPromPesoCaja');
+    if (elPromCaja) elPromCaja.textContent = `${promPesoCaja.toFixed(1)} kg prom. / caja`;
+
+    const elTopProd = document.getElementById('dashKpiTopProductor');
+    if (elTopProd) elTopProd.textContent = topProd ? topProd.nombre : '-';
+
+    const elTopProdSub = document.getElementById('dashKpiTopProductorSub');
+    if (elTopProdSub) elTopProdSub.textContent = topProd ? `${topProdPct}% de la cosecha (${Math.round(topProd.neto).toLocaleString('es-AR')} kg)` : '0% del volumen';
+
+    const elFlete = document.getElementById('dashKpiTotalFlete');
+    if (elFlete) elFlete.textContent = `$ ${Math.round(totalFlete).toLocaleString('es-AR')}`;
+
+    const elFleteKg = document.getElementById('dashKpiFletePromKg');
+    if (elFleteKg) elFleteKg.textContent = `$ ${promFleteKg.toFixed(2)} / kg trans.`;
+
+    const elTopVar = document.getElementById('dashKpiTopVariedad');
+    if (elTopVar) elTopVar.textContent = topVar;
+
+    const elTopVarSub = document.getElementById('dashKpiTopVariedadSub');
+    if (elTopVarSub) elTopVarSub.textContent = topVarKg > 0 ? `${Math.round(topVarKg).toLocaleString('es-AR')} kg (${Math.round((topVarKg / totalKilosNetos) * 100)}%)` : 'Sin registros';
+
+    // 3. Renderizar Tabla Resumen Ejecutivo
+    const tbody = document.getElementById('tbodyFincaDashResumen');
+    if (tbody) {
+      if (prodList.length === 0) {
+        tbody.innerHTML = '<tr><td colspan="9" style="text-align:center; padding:2rem; color:var(--text-muted);">No se encontraron datos de cosecha para los filtros seleccionados.</td></tr>';
+      } else {
+        const totalPesos = list.reduce((acc, x) => acc + (parseFloat(x.precio_total) || 0), 0);
+        tbody.innerHTML = prodList.map((p, idx) => {
+          let bestVar = '-';
+          let bestVarKg = 0;
+          Object.entries(p.variedades).forEach(([v, kg]) => {
+            if (kg > bestVarKg) { bestVarKg = kg; bestVar = v; }
+          });
+          const pct = totalKilosNetos > 0 ? ((p.neto / totalKilosNetos) * 100).toFixed(1) : '0.0';
+          const avgDesc = p.viajes > 0 ? (p.descSum / p.viajes).toFixed(1) : '0.0';
+
+          return `
+            <tr>
+              <td><span class="ui-kbd" style="font-size:0.75rem;">#${idx + 1}</span></td>
+              <td><strong style="color:var(--text-primary);">${escapeHtml(p.nombre)}</strong></td>
+              <td><span class="ui-badge ui-badge-info">${escapeHtml(bestVar)}</span></td>
+              <td class="text-center" style="font-family:var(--font-mono); font-weight:700;">${p.viajes}</td>
+              <td class="text-right" style="font-family:var(--font-mono); font-weight:700;">${Math.round(p.neto).toLocaleString('es-AR')} kg</td>
+              <td class="text-center" style="font-family:var(--font-mono); color:var(--status-danger); font-weight:700;">-${avgDesc}%</td>
+              <td class="text-right" style="font-family:var(--font-mono); font-weight:800; color:var(--status-success);">${Math.round(p.liq).toLocaleString('es-AR')} kg</td>
+              <td class="text-right" style="font-family:var(--font-mono); font-weight:700;">${pct}%</td>
+              <td class="text-right" style="font-family:var(--font-mono); font-weight:800; color:var(--text-primary);">$ ${p.total_monto.toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
+            </tr>
+          `;
+        }).join('') + `
+          <tr style="background:var(--bg-secondary); font-weight:800; border-top:2px solid var(--border-color);">
+            <td colspan="3" style="color:var(--text-primary);">TOTAL CONSOLIDADO</td>
+            <td class="text-center" style="font-family:var(--font-mono);">${totalViajes}</td>
+            <td class="text-right" style="font-family:var(--font-mono);">${Math.round(totalKilosNetos).toLocaleString('es-AR')} kg</td>
+            <td class="text-center" style="font-family:var(--font-mono); color:var(--status-danger);">-${descPromedio.toFixed(1)}%</td>
+            <td class="text-right" style="font-family:var(--font-mono); color:var(--status-success);">${Math.round(totalKilosLiq).toLocaleString('es-AR')} kg</td>
+            <td class="text-right" style="font-family:var(--font-mono);">100%</td>
+            <td class="text-right" style="font-family:var(--font-mono); color:var(--accent-primary);">$ ${totalPesos.toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
+          </tr>
+        `;
+      }
+    }
+
+    // 4. Renderizar Gráficos con Chart.js
+    this.renderDashboardCharts(list, prodList, varMap, totalKilosNetos);
+  },
+
+  renderDashboardCharts(list, prodList, varMap, totalKilosNetos) {
+    if (typeof Chart === 'undefined') {
+      console.warn('Chart.js aún no está disponible.');
+      return;
+    }
+
+    // Asegurar que el DOM haya terminado el reflow del tab
+    requestAnimationFrame(() => {
+      this.destroyDashboardCharts();
+      const theme = this.getChartThemeColors();
+
+      const baseOptions = {
+        responsive: true,
+        maintainAspectRatio: false,
+        plugins: {
+          legend: {
+            labels: { color: theme.textColor, font: { family: 'Inter', size: 12, weight: 600 } }
+          },
+          tooltip: {
+            backgroundColor: theme.tooltipBg,
+            titleColor: theme.tooltipText,
+            bodyColor: theme.tooltipText,
+            borderColor: theme.gridColor,
+            borderWidth: 1,
+            padding: 8,
+            cornerRadius: 6
+          }
+        }
+      };
+
+      // 1. Gráfico Kilos por Productor
+      const ctxProd = document.getElementById('chartFincaProductores')?.getContext('2d');
+      if (ctxProd) {
+        const topProds = prodList.slice(0, 7);
+        this.charts.productores = new Chart(ctxProd, {
+          type: 'bar',
+          data: {
+            labels: topProds.map(p => p.nombre.length > 15 ? p.nombre.slice(0, 13) + '..' : p.nombre),
+            datasets: [
+              {
+                label: 'Kilos Netos',
+                data: topProds.map(p => Math.round(p.neto)),
+                backgroundColor: 'rgba(99, 102, 241, 0.85)',
+                borderRadius: 6
+              },
+              {
+                label: 'Kilos Liquidados',
+                data: topProds.map(p => Math.round(p.liq)),
+                backgroundColor: 'rgba(16, 185, 129, 0.85)',
+                borderRadius: 6
+              }
+            ]
+          },
+          options: {
+            ...baseOptions,
+            scales: {
+              x: { ticks: { color: theme.textColor, font: { size: 11 } }, grid: { display: false } },
+              y: { ticks: { color: theme.textColor, font: { size: 11 } }, grid: { color: theme.gridColor } }
+            }
+          }
+        });
+      }
+
+      // 2. Gráfico Evolución Temporal (Kilos por día)
+      const ctxEvol = document.getElementById('chartFincaEvolucion')?.getContext('2d');
+      if (ctxEvol) {
+        const dateMap = {};
+        list.forEach(m => {
+          const d = (m.fecha_movimiento || '').split('T')[0] || 'Sin fecha';
+          dateMap[d] = (dateMap[d] || 0) + (parseFloat(m.kilos_netos_finca ?? m.kilos_netos ?? m.kilos) || 0);
+        });
+        const sortedDates = Object.keys(dateMap).sort();
+        const isSinglePoint = sortedDates.length === 1;
+
+        this.charts.evolucion = new Chart(ctxEvol, {
+          type: 'line',
+          data: {
+            labels: sortedDates.map(d => {
+              const parts = d.split('-');
+              return parts.length === 3 ? `${parts[2]}/${parts[1]}` : d;
+            }),
+            datasets: [{
+              label: 'Kilos Cosechados',
+              data: sortedDates.map(d => Math.round(dateMap[d])),
+              borderColor: theme.accentPrimary,
+              backgroundColor: 'rgba(99, 102, 241, 0.15)',
+              borderWidth: 2.5,
+              fill: true,
+              tension: 0.35,
+              pointRadius: isSinglePoint ? 7 : 4,
+              pointHoverRadius: isSinglePoint ? 9 : 6,
+              pointBackgroundColor: theme.accentPrimary
+            }]
+          },
+          options: {
+            ...baseOptions,
+            scales: {
+              x: { ticks: { color: theme.textColor, font: { size: 11 } }, grid: { display: false } },
+              y: { ticks: { color: theme.textColor, font: { size: 11 } }, grid: { color: theme.gridColor } }
+            }
+          }
+        });
+      }
+
+      // 3. Gráfico Variedades de Ajo (Doughnut)
+      const ctxVar = document.getElementById('chartFincaVariedades')?.getContext('2d');
+      if (ctxVar) {
+        this.charts.variedades = new Chart(ctxVar, {
+          type: 'doughnut',
+          data: {
+            labels: ['Morado', 'Colorado', 'Blanco'],
+            datasets: [{
+              data: [
+                Math.round(varMap['Morado'] || 0),
+                Math.round(varMap['Colorado'] || 0),
+                Math.round(varMap['Blanco'] || 0)
+              ],
+              backgroundColor: ['#8B5CF6', '#EF4444', '#38BDF8'],
+              borderWidth: 2,
+              borderColor: 'transparent'
+            }]
+          },
+          options: {
+            ...baseOptions,
+            cutout: '62%'
+          }
+        });
+      }
+
+      // 4. Gráfico Modalidad de Carga (Cajas, Granel, Bins)
+      const ctxMerc = document.getElementById('chartFincaMercaderia')?.getContext('2d');
+      if (ctxMerc) {
+        const mercMap = { 'Cajas': 0, 'Granel': 0, 'Bins': 0 };
+        list.forEach(m => {
+          const t = m.tipo_mercaderia || 'Cajas';
+          mercMap[t] = (mercMap[t] || 0) + (parseFloat(m.kilos_netos_finca ?? m.kilos_netos ?? m.kilos) || 0);
+        });
+        this.charts.mercaderia = new Chart(ctxMerc, {
+          type: 'doughnut',
+          data: {
+            labels: ['Cajas', 'Granel', 'Bins'],
+            datasets: [{
+              data: [
+                Math.round(mercMap['Cajas'] || 0),
+                Math.round(mercMap['Granel'] || 0),
+                Math.round(mercMap['Bins'] || 0)
+              ],
+              backgroundColor: ['#10B981', '#F59E0B', '#6366F1'],
+              borderWidth: 2,
+              borderColor: 'transparent'
+            }]
+          },
+          options: {
+            ...baseOptions,
+            cutout: '62%'
+          }
+        });
+      }
+
+      // 5. Gráfico Estado del Ajo
+      const ctxEst = document.getElementById('chartFincaEstados')?.getContext('2d');
+      if (ctxEst) {
+        const estMap = { 'Rama/Verde': 0, 'Rama/Semiseco': 0, 'Rama/Seco': 0, 'Cortado': 0 };
+        list.forEach(m => {
+          const e = m.estado_ajo || 'Rama/Verde';
+          estMap[e] = (estMap[e] || 0) + (parseFloat(m.kilos_netos_finca ?? m.kilos_netos ?? m.kilos) || 0);
+        });
+        this.charts.estados = new Chart(ctxEst, {
+          type: 'bar',
+          data: {
+            labels: ['Rama/Verde', 'Rama/Semiseco', 'Rama/Seco', 'Cortado'],
+            datasets: [{
+              label: 'Kilos por Estado',
+              data: Object.values(estMap).map(k => Math.round(k)),
+              backgroundColor: ['#10B981', '#34D399', '#FBBF24', '#F97316'],
+              borderRadius: 6
+            }]
+          },
+          options: {
+            ...baseOptions,
+            scales: {
+              x: { ticks: { color: theme.textColor, font: { size: 10 } }, grid: { display: false } },
+              y: { ticks: { color: theme.textColor, font: { size: 11 } }, grid: { color: theme.gridColor } }
+            }
+          }
+        });
+      }
+
+      // 6. Gráfico Problemas de Calidad (Defectos)
+      const ctxProb = document.getElementById('chartFincaProblemas')?.getContext('2d');
+      if (ctxProb) {
+        const probMap = {};
+        list.forEach(m => {
+          const arr = Array.isArray(m.tipo_problema) ? m.tipo_problema : (m.tipo_problema ? [m.tipo_problema] : []);
+          arr.forEach(p => {
+            if (p) probMap[p] = (probMap[p] || 0) + 1;
+          });
+        });
+        const sortedProbs = Object.entries(probMap).sort((a, b) => b[1] - a[1]);
+        this.charts.problemas = new Chart(ctxProb, {
+          type: 'bar',
+          data: {
+            labels: sortedProbs.length > 0 ? sortedProbs.map(x => x[0]) : ['Sin defectos reportados'],
+            datasets: [{
+              label: 'Lotes con defecto',
+              data: sortedProbs.length > 0 ? sortedProbs.map(x => x[1]) : [0],
+              backgroundColor: 'rgba(239, 68, 68, 0.85)',
+              borderRadius: 6
+            }]
+          },
+          options: {
+            ...baseOptions,
+            scales: {
+              x: { ticks: { color: theme.textColor, font: { size: 10 } }, grid: { display: false } },
+              y: { ticks: { color: theme.textColor, font: { size: 11 }, precision: 0 }, grid: { color: theme.gridColor } }
+            }
+          }
+        });
+      }
+
+      // 7. Gráfico Tipo de Ajo (Tratado / Común / Inducido)
+      const ctxTipo = document.getElementById('chartFincaTiposAjo')?.getContext('2d');
+      if (ctxTipo) {
+        const tipoMap = { 'Tratado': 0, 'Común': 0, 'Inducido': 0 };
+        list.forEach(m => {
+          const t = m.tipo_ajo || 'Tratado';
+          tipoMap[t] = (tipoMap[t] || 0) + (parseFloat(m.kilos_netos_finca ?? m.kilos_netos ?? m.kilos) || 0);
+        });
+        this.charts.tiposAjo = new Chart(ctxTipo, {
+          type: 'pie',
+          data: {
+            labels: ['Tratado', 'Común', 'Inducido'],
+            datasets: [{
+              data: [
+                Math.round(tipoMap['Tratado'] || 0),
+                Math.round(tipoMap['Común'] || 0),
+                Math.round(tipoMap['Inducido'] || 0)
+              ],
+              backgroundColor: ['#6366F1', '#06B6D4', '#EC4899'],
+              borderWidth: 2,
+              borderColor: 'transparent'
+            }]
+          },
+          options: baseOptions
+        });
+      }
+
+      // 8. Gráfico Fleteros y Logística
+      const ctxFlet = document.getElementById('chartFincaFleteros')?.getContext('2d');
+      if (ctxFlet) {
+        const fletMap = {};
+        list.forEach(m => {
+          const f = m.fletero_nombre || 'Sin Fletero';
+          if (!fletMap[f]) fletMap[f] = { nombre: f, kilos: 0, viajes: 0 };
+          fletMap[f].kilos += (parseFloat(m.kilos_netos_finca ?? m.kilos_netos ?? m.kilos) || 0);
+          fletMap[f].viajes += 1;
+        });
+        const topFlets = Object.values(fletMap).sort((a, b) => b.kilos - a.kilos).slice(0, 6);
+        this.charts.fleteros = new Chart(ctxFlet, {
+          type: 'bar',
+          data: {
+            labels: topFlets.map(x => x.nombre.length > 14 ? x.nombre.slice(0, 12) + '..' : x.nombre),
+            datasets: [{
+              label: 'Kilos Transportados',
+              data: topFlets.map(x => Math.round(x.kilos)),
+              backgroundColor: 'rgba(16, 185, 129, 0.85)',
+              borderRadius: 6
+            }]
+          },
+          options: {
+            ...baseOptions,
+            scales: {
+              x: { ticks: { color: theme.textColor, font: { size: 10 } }, grid: { display: false } },
+              y: { ticks: { color: theme.textColor, font: { size: 11 } }, grid: { color: theme.gridColor } }
+            }
+          }
+        });
+      }
+    }); // fin requestAnimationFrame
+  },
+
+  // Exportar Excel Completo del Dashboard (con múltiples hojas)
+  exportDashboardExcel() {
+    if (typeof XLSX === 'undefined') {
+      showToast('Librería XLSX cargando... reintenta en un momento.', 'warning');
+      return;
+    }
+
+    const list = this.getFilteredDashboardMovements();
+    if (list.length === 0) {
+      showToast('No hay datos filtrados para exportar.', 'info');
+      return;
+    }
+
+    const temporada = document.getElementById('dashFincaFilterTemporada')?.value || '2026';
+    const totalKilosNetos = list.reduce((a, b) => a + (parseFloat(b.kilos_netos_finca) || 0), 0);
+    const totalKilosLiq = list.reduce((a, b) => a + (parseFloat(b.kilos_liquidados) || 0), 0);
+    const totalDescuentoKg = Math.max(0, totalKilosNetos - totalKilosLiq);
+    const descPromedio = totalKilosNetos > 0 ? (totalDescuentoKg / totalKilosNetos) * 100 : 0;
+    const totalViajes = list.length;
+    const itemsCajas = list.filter(m => (m.tipo_mercaderia || '').toLowerCase().includes('caja'));
+    const totalCajas = itemsCajas.reduce((a, b) => a + (parseFloat(b.cantidad_cajas) || 0), 0);
+    const totalFlete = list.reduce((a, b) => a + (parseFloat(b.total_flete) || 0), 0);
+    const totalPesos = list.reduce((a, b) => a + (parseFloat(b.precio_total) || 0), 0);
+
+    const wb = XLSX.utils.book_new();
+
+    // 1. Hoja KPIs Generales
+    const kpiRows = [
+      ['MAGARETTO - REPORTE EJECUTIVO Y ESTADÍSTICO DE FINCA'],
+      ['TEMPORADA:', temporada],
+      ['FECHA DE REPORTE:', new Date().toLocaleString('es-AR')],
+      ['TOTAL VIAJES / REMITOS:', totalViajes],
+      [],
+      ['INDICADOR CLAVE (KPI)', 'VALOR', 'DETALLE ADICIONAL'],
+      ['Kilos Netos Cosechados', totalKilosNetos, 'Kilos brutos registrados en báscula'],
+      ['Kilos Liquidados', totalKilosLiq, 'Kilos netos tras aplicar descuento'],
+      ['Descuento Promedio (%)', descPromedio.toFixed(2) + '%', totalDescuentoKg + ' kg deducidos'],
+      ['Total Viajes / Envíos', totalViajes, 'Viajes registrados de transporte'],
+      ['Total Cajas Cosechadas', totalCajas, 'Unidades de cajas cosechadas'],
+      ['Total Flete Invertido ($)', totalFlete, 'Costo logístico de transporte'],
+      ['Total Liquidación Productor ($)', totalPesos, 'Monto acumulado a liquidar']
+    ];
+    const wsKpis = XLSX.utils.aoa_to_sheet(kpiRows);
+    XLSX.utils.book_append_sheet(wb, wsKpis, 'Resumen_KPIs');
+
+    // 2. Hoja por Productor
+    const prodMap = {};
+    list.forEach(m => {
+      const name = m.productor_nombre || 'Sin Productor';
+      if (!prodMap[name]) prodMap[name] = { nombre: name, viajes: 0, neto: 0, liq: 0, total$: 0, descSum: 0 };
+      const net = parseFloat(m.kilos_netos_finca) || 0;
+      const desc = parseFloat(m.porcentaje_descuento_finca) || 0;
+      const liq = parseFloat(m.kilos_liquidados) || Math.round(net * (1 - desc / 100) * 100) / 100;
+      const tot = parseFloat(m.precio_total) || 0;
+      prodMap[name].viajes += 1;
+      prodMap[name].neto += net;
+      prodMap[name].liq += liq;
+      prodMap[name].total$ += tot;
+      prodMap[name].descSum += desc;
+    });
+
+    const prodRows = [
+      ['MAGARETTO - DESGLOSE DE COSECHA POR PRODUCTOR'],
+      ['Temporada:', temporada],
+      [],
+      ['#', 'Productor', 'Viajes', 'Kilos Netos', '% Descuento Prom.', 'Kilos Liquidados', '% Participación', 'Total $ Estimado']
+    ];
+    Object.values(prodMap).sort((a, b) => b.neto - a.neto).forEach((p, idx) => {
+      const pct = totalKilosNetos > 0 ? ((p.neto / totalKilosNetos) * 100).toFixed(1) + '%' : '0%';
+      const avgDesc = p.viajes > 0 ? (p.descSum / p.viajes).toFixed(1) + '%' : '0%';
+      prodRows.push([
+        idx + 1,
+        p.nombre,
+        p.viajes,
+        p.neto,
+        avgDesc,
+        p.liq,
+        pct,
+        p.total$
+      ]);
+    });
+    const wsProds = XLSX.utils.aoa_to_sheet(prodRows);
+    XLSX.utils.book_append_sheet(wb, wsProds, 'Por_Productor');
+
+    // 3. Hoja Detalle de Movimientos
+    const movRows = [
+      ['Fecha', 'N° Remito', 'Operación', 'Productor', 'Variedad', 'Tipo Ajo', 'Estado', 'Mercadería', 'Cant. Cajas', 'Kilos Netos', '% Descuento', 'Kilos Liquidados', 'Fletero', 'Patente', 'Total Flete $', 'Total $']
+    ];
+    list.forEach(m => {
+      movRows.push([
+        m.fecha_movimiento || '',
+        m.numero_remito || '',
+        m.tipo_operacion || '',
+        m.productor_nombre || '',
+        m.variedad || '',
+        m.tipo_ajo || '',
+        m.estado_ajo || '',
+        m.tipo_mercaderia || '',
+        m.cantidad_cajas || '',
+        parseFloat(m.kilos_netos_finca) || 0,
+        parseFloat(m.porcentaje_descuento_finca) || 0,
+        parseFloat(m.kilos_liquidados) || 0,
+        m.fletero_nombre || '',
+        m.patente_camion || '',
+        parseFloat(m.total_flete) || 0,
+        parseFloat(m.precio_total) || 0
+      ]);
+    });
+    const wsMovs = XLSX.utils.aoa_to_sheet(movRows);
+    XLSX.utils.book_append_sheet(wb, wsMovs, 'Detalle_Movimientos');
+
+    const fileName = `Magaretto_Dashboard_Finca_${temporada}_${new Date().toISOString().split('T')[0]}.xlsx`;
+    XLSX.writeFile(wb, fileName);
+    showToast('Reporte Excel generado y descargado con éxito.', 'success');
+  },
+
+  // Exportar PDF Formateado del Dashboard
+  exportDashboardPDF() {
+    const list = this.getFilteredDashboardMovements();
+    if (list.length === 0) {
+      showToast('No hay datos filtrados para imprimir.', 'info');
+      return;
+    }
+
+    const temporada = document.getElementById('dashFincaFilterTemporada')?.value || '2026';
+    const totalKilosNetos = list.reduce((a, b) => a + (parseFloat(b.kilos_netos_finca) || 0), 0);
+    const totalKilosLiq = list.reduce((a, b) => a + (parseFloat(b.kilos_liquidados) || 0), 0);
+    const totalDescuentoKg = Math.max(0, totalKilosNetos - totalKilosLiq);
+    const descPromedio = totalKilosNetos > 0 ? (totalDescuentoKg / totalKilosNetos) * 100 : 0;
+    const totalViajes = list.length;
+    const totalPesos = list.reduce((a, b) => a + (parseFloat(b.precio_total) || 0), 0);
+
+    const modal = document.getElementById('modalFincaRecibo');
+    const printArea = document.getElementById('fincaReciboPrintArea');
+    const modalTitle = document.getElementById('fincaReciboModalTitle');
+
+    if (modalTitle) modalTitle.textContent = `Informe Ejecutivo de Finca · Temporada ${temporada}`;
+
+    // Desglose Productores
+    const prodMap = {};
+    list.forEach(m => {
+      const name = m.productor_nombre || 'Sin Productor';
+      if (!prodMap[name]) prodMap[name] = { nombre: name, viajes: 0, neto: 0, liq: 0, total$: 0, descSum: 0 };
+      const net = parseFloat(m.kilos_netos_finca) || 0;
+      const desc = parseFloat(m.porcentaje_descuento_finca) || 0;
+      const liq = parseFloat(m.kilos_liquidados) || Math.round(net * (1 - desc / 100) * 100) / 100;
+      const tot = parseFloat(m.precio_total) || 0;
+      prodMap[name].viajes += 1;
+      prodMap[name].neto += net;
+      prodMap[name].liq += liq;
+      prodMap[name].total$ += tot;
+      prodMap[name].descSum += desc;
+    });
+    const prodList = Object.values(prodMap).sort((a, b) => b.neto - a.neto);
+
+    printArea.innerHTML = `
+      <div class="finca-receipt-container" style="max-width:850px; margin:0 auto; font-family:'Inter',sans-serif;">
+        <div class="finca-receipt-header" style="border-bottom:2px solid #0B1C30; padding-bottom:1rem; margin-bottom:1.5rem; display:flex; justify-content:space-between; align-items:center;">
+          <div>
+            <div style="font-size:1.6rem; font-weight:800; color:#0B1C30; letter-spacing:-0.5px;">MAGARETTO</div>
+            <div style="font-size:1.1rem; font-weight:700; color:#4F46E5;">INFORME EJECUTIVO Y ESTADÍSTICO DE FINCA</div>
+            <div style="font-size:0.85rem; color:#64748B;">Control General de Cosecha, Rendimiento y Logística de Ajo</div>
+          </div>
+          <div style="text-align:right;">
+            <div style="display:inline-block; padding:0.4rem 0.8rem; background:#EFF4FF; border-radius:8px; font-weight:700; color:#1E3A8A; font-size:0.95rem;">Temporada ${escapeHtml(temporada)}</div>
+            <div style="font-size:0.8rem; color:#64748B; margin-top:0.35rem;">Fecha Emisión: ${new Date().toLocaleDateString('es-AR')}</div>
+          </div>
+        </div>
+
+        <div style="display:grid; grid-template-columns:repeat(4, 1fr); gap:0.75rem; margin-bottom:1.5rem;">
+          <div style="background:#F8F9FF; border:1px solid #D5E0F8; border-radius:8px; padding:0.75rem;">
+            <div style="font-size:0.75rem; color:#64748B; font-weight:600;">Kilos Netos</div>
+            <div style="font-size:1.25rem; font-weight:800; color:#0B1C30;">${Math.round(totalKilosNetos).toLocaleString('es-AR')} kg</div>
+          </div>
+          <div style="background:#F8F9FF; border:1px solid #D5E0F8; border-radius:8px; padding:0.75rem;">
+            <div style="font-size:0.75rem; color:#64748B; font-weight:600;">Kilos Liquidados</div>
+            <div style="font-size:1.25rem; font-weight:800; color:#10B981;">${Math.round(totalKilosLiq).toLocaleString('es-AR')} kg</div>
+          </div>
+          <div style="background:#F8F9FF; border:1px solid #D5E0F8; border-radius:8px; padding:0.75rem;">
+            <div style="font-size:0.75rem; color:#64748B; font-weight:600;">Descuento Promedio</div>
+            <div style="font-size:1.25rem; font-weight:800; color:#EF4444;">${descPromedio.toFixed(1)}%</div>
+          </div>
+          <div style="background:#F8F9FF; border:1px solid #D5E0F8; border-radius:8px; padding:0.75rem;">
+            <div style="font-size:0.75rem; color:#64748B; font-weight:600;">Total Viajes</div>
+            <div style="font-size:1.25rem; font-weight:800; color:#6366F1;">${totalViajes}</div>
+          </div>
+        </div>
+
+        <h4 style="font-size:0.95rem; font-weight:700; color:#0B1C30; margin-bottom:0.6rem; text-transform:uppercase;">1. Desglose Consolidado por Productor</h4>
+        <table style="width:100%; border-collapse:collapse; margin-bottom:1.5rem; font-size:0.85rem;">
+          <thead>
+            <tr style="background:#EFF4FF; border-bottom:2px solid #D5E0F8;">
+              <th style="padding:0.5rem; text-align:left;">#</th>
+              <th style="padding:0.5rem; text-align:left;">Productor</th>
+              <th style="padding:0.5rem; text-align:center;">Viajes</th>
+              <th style="padding:0.5rem; text-align:right;">Kilos Netos</th>
+              <th style="padding:0.5rem; text-align:center;">% Desc.</th>
+              <th style="padding:0.5rem; text-align:right;">Kilos Liq.</th>
+              <th style="padding:0.5rem; text-align:right;">% Cosecha</th>
+              <th style="padding:0.5rem; text-align:right;">Total $</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${prodList.map((p, i) => `
+              <tr style="border-bottom:1px solid #E2E8F0;">
+                <td style="padding:0.45rem;">${i + 1}</td>
+                <td style="padding:0.45rem; font-weight:600;">${escapeHtml(p.nombre)}</td>
+                <td style="padding:0.45rem; text-align:center;">${p.viajes}</td>
+                <td style="padding:0.45rem; text-align:right; font-weight:600;">${Math.round(p.neto).toLocaleString('es-AR')} kg</td>
+                <td style="padding:0.45rem; text-align:center; color:#EF4444;">-${(p.descSum / (p.viajes || 1)).toFixed(1)}%</td>
+                <td style="padding:0.45rem; text-align:right; font-weight:700; color:#10B981;">${Math.round(p.liq).toLocaleString('es-AR')} kg</td>
+                <td style="padding:0.45rem; text-align:right;">${totalKilosNetos > 0 ? ((p.neto / totalKilosNetos) * 100).toFixed(1) : 0}%</td>
+                <td style="padding:0.45rem; text-align:right; font-weight:700;">$ ${p.total$.toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
+              </tr>
+            `).join('')}
+            <tr style="background:#F1F5F9; font-weight:800; border-top:2px solid #0B1C30;">
+              <td colspan="2" style="padding:0.5rem;">TOTALES GENERALES</td>
+              <td style="padding:0.5rem; text-align:center;">${totalViajes}</td>
+              <td style="padding:0.5rem; text-align:right;">${Math.round(totalKilosNetos).toLocaleString('es-AR')} kg</td>
+              <td style="padding:0.5rem; text-align:center; color:#EF4444;">-${descPromedio.toFixed(1)}%</td>
+              <td style="padding:0.5rem; text-align:right; color:#10B981;">${Math.round(totalKilosLiq).toLocaleString('es-AR')} kg</td>
+              <td style="padding:0.5rem; text-align:right;">100%</td>
+              <td style="padding:0.5rem; text-align:right; color:#4F46E5;">$ ${totalPesos.toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
+            </tr>
+          </tbody>
+        </table>
+
+        <div style="display:flex; justify-content:space-between; margin-top:3rem; padding-top:1.5rem; border-top:1px dashed #CBD5E1;">
+          <div style="text-align:center; width:220px;">
+            <div style="border-top:1px solid #64748B; margin-bottom:0.35rem;"></div>
+            <div style="font-size:0.8rem; font-weight:700;">Firma Encargado de Finca</div>
+            <div style="font-size:0.75rem; color:#64748B;">Operaciones y Control de Calidad</div>
+          </div>
+          <div style="text-align:center; width:220px;">
+            <div style="border-top:1px solid #64748B; margin-bottom:0.35rem;"></div>
+            <div style="font-size:0.8rem; font-weight:700;">Firma Administración</div>
+            <div style="font-size:0.75rem; color:#64748B;">Magaretto - Planta Empaque</div>
+          </div>
+        </div>
+      </div>
+    `;
+
+    if (modal) {
+      modal.style.display = 'flex';
+      modal.classList.add('open');
+    }
+  },
+
+  // Exportar Excel general de Movimientos (Soporta .xlsx nativo o .csv compatible con Excel)
+  exportMovimientosExcel() {
+    const items = AppState.finca.movimientos || [];
+    if (items.length === 0) {
+      showToast('No hay movimientos registrados para exportar.', 'info');
+      return;
+    }
+
+    const data = [
+      ['MAGARETTO - REPORTE GENERAL DE COSECHA EN FINCA'],
+      ['FECHA DE REPORTE:', new Date().toLocaleString('es-AR')],
+      [],
+      ['Fecha', 'Mes', 'N° Remito', 'Operación', 'Origen', 'Productor', 'Variedad', 'Tipo Ajo', 'Estado', 'Problemas', 'Mercadería', 'Cant. Cajas', 'Peso Caja (kg)', 'Kilos Netos', '% Descuento', 'Kilos Liquidados', 'Precio $/kg', 'Total $', 'Fletero', 'Patente', 'Tipo Camión', 'Total Flete', 'Temporada', 'Observaciones']
+    ];
+
+    items.forEach(m => {
+      data.push([
+        m.fecha_movimiento || '',
+        m.mes_del_anio || '',
+        m.numero_remito || '',
+        m.tipo_operacion || '',
+        m.origen || '',
+        m.productor_nombre || '',
+        m.variedad || '',
+        m.tipo_ajo || '',
+        m.estado_ajo || '',
+        Array.isArray(m.tipo_problema) ? m.tipo_problema.join(', ') : (m.tipo_problema || ''),
+        m.tipo_mercaderia || '',
+        m.cantidad_cajas || '',
+        m.peso_cajas || '',
+        m.kilos_netos_finca || 0,
+        m.porcentaje_descuento_finca || 0,
+        m.kilos_liquidados || 0,
+        m.precio_por_kilo || 0,
+        m.precio_total || 0,
+        m.fletero_nombre || '',
+        m.patente_camion || '',
+        m.tipo_camion || '',
+        m.total_flete || 0,
+        m.temporada || '2026',
+        m.observaciones || ''
+      ]);
+    });
+
+    const filename = `Magaretto_Movimientos_Finca_${new Date().toISOString().split('T')[0]}`;
+
+    if (typeof XLSX !== 'undefined') {
+      const ws = XLSX.utils.aoa_to_sheet(data);
+      const wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, ws, 'Movimientos_Finca');
+      XLSX.writeFile(wb, `${filename}.xlsx`);
+      showToast('Reporte Excel (.xlsx) descargado exitosamente.', 'success');
+    } else {
+      // Fallback robusto a CSV con BOM UTF-8 para apertura directa en Excel
+      const csvRows = data.map(row => 
+        row.map(val => {
+          const str = String(val === null || val === undefined ? '' : val).replace(/"/g, '""');
+          return `"${str}"`;
+        }).join(';')
+      );
+      const csvContent = '\uFEFF' + csvRows.join('\r\n');
+      const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+      const link = document.createElement('a');
+      link.href = URL.createObjectURL(blob);
+      link.download = `${filename}.csv`;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      showToast('Reporte Excel (.csv) descargado exitosamente.', 'success');
+    }
+  },
+
+  // Imprimir Recibo Oficial de Liquidación Productor
+  imprimirLiquidacionProductor() {
+    const prodId = document.getElementById('liqProdSelect')?.value;
+    if (!prodId) {
+      showToast('Selecciona un productor primero.', 'warning');
+      return;
+    }
+    const prodObj = AppState.finca.productores.find(p => p.id === prodId || p.nombre === prodId);
+    const prodNombre = prodObj ? prodObj.nombre : prodId;
+    const temporada = document.getElementById('liqProdTemporada')?.value || '2026';
+
+    const items = AppState.finca.movimientos.filter(m => 
+      (m.productor_id === prodId || m.productor_nombre === prodNombre) &&
+      (m.temporada || '2026') === temporada
+    );
+
+    if (items.length === 0) {
+      showToast('No hay partidas registradas.', 'info');
+      return;
+    }
+
+    const modal = document.getElementById('modalFincaRecibo');
+    const printArea = document.getElementById('fincaReciboPrintArea');
+    const modalTitle = document.getElementById('fincaReciboModalTitle');
+
+    if (modalTitle) modalTitle.textContent = `Liquidación Oficial: ${prodNombre}`;
+
+    const totalNeto = items.reduce((acc, m) => acc + (parseFloat(m.kilos_netos_finca) || 0), 0);
+    const totalLiq = items.reduce((acc, m) => acc + (parseFloat(m.kilos_liquidados) || 0), 0);
+    const total$ = items.reduce((acc, m) => acc + (parseFloat(m.precio_total) || 0), 0);
+
+    printArea.innerHTML = `
+      <div class="finca-receipt-container">
+        <div class="finca-receipt-header">
+          <div>
+            <div class="finca-receipt-title">MAGARETTO</div>
+            <div style="font-size:0.95rem; font-weight:700; color:#374151;">LIQUIDACIÓN DE COSECHA DE AJO EN FINCA</div>
+            <div style="font-size:0.8rem; color:#6B7280;">Control de Producción y Pagos a Productores</div>
+          </div>
+          <div style="text-align:right;">
+            <div style="font-size:0.85rem; font-weight:700; color:#111827;">TEMPORADA ${escapeHtml(temporada)}</div>
+            <div style="font-size:0.8rem; color:#6B7280;">Fecha de Emisión: ${new Date().toLocaleDateString('es-AR')}</div>
+          </div>
+        </div>
+
+        <div class="finca-receipt-meta-grid">
+          <div>
+            <div style="font-size:0.75rem; text-transform:uppercase; color:#6B7280; font-weight:700;">PRODUCTOR / PROVEEDOR</div>
+            <div style="font-size:1.1rem; font-weight:800; color:#111827;">${escapeHtml(prodNombre)}</div>
+            <div style="font-size:0.85rem; color:#4B5563;">CUIT / DNI: ${escapeHtml(prodObj?.cuit_dni || 'Sin registrar')}</div>
+          </div>
+          <div>
+            <div style="font-size:0.75rem; text-transform:uppercase; color:#6B7280; font-weight:700;">UBICACIÓN / FINCA</div>
+            <div style="font-size:0.95rem; font-weight:700; color:#111827;">${escapeHtml(prodObj?.ubicacion || 'Mendoza')}</div>
+            <div style="font-size:0.85rem; color:#4B5563;">Tel: ${escapeHtml(prodObj?.telefono || '-')}</div>
+          </div>
+        </div>
+
+        <table class="finca-receipt-table">
+          <thead>
+            <tr>
+              <th>Fecha</th>
+              <th>N° Remito</th>
+              <th>Operación</th>
+              <th>Variedad / Tipo</th>
+              <th style="text-align:right;">Kilos Netos</th>
+              <th style="text-align:center;">% Desc.</th>
+              <th style="text-align:right;">Kilos Liq.</th>
+              <th style="text-align:right;">$/kg</th>
+              <th style="text-align:right;">Subtotal ($)</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${items.map(m => {
+              const net = parseFloat(m.kilos_netos_finca) || 0;
+              const desc = parseFloat(m.porcentaje_descuento_finca) || 0;
+              const liq = parseFloat(m.kilos_liquidados) || (net * (1 - desc/100));
+              const pk = parseFloat(m.precio_por_kilo) || 0;
+              const tot = parseFloat(m.precio_total) || (liq * pk);
+              return `
+                <tr>
+                  <td>${escapeHtml(m.fecha_movimiento)}</td>
+                  <td>${escapeHtml(m.numero_remito)}</td>
+                  <td>${escapeHtml(m.tipo_operacion)}</td>
+                  <td>${escapeHtml(m.variedad)} · ${escapeHtml(m.tipo_ajo)}</td>
+                  <td style="text-align:right; font-family:var(--font-mono);">${net.toLocaleString('es-AR')} kg</td>
+                  <td style="text-align:center; font-family:var(--font-mono); color:#DC2626;">-${desc}%</td>
+                  <td style="text-align:right; font-family:var(--font-mono); font-weight:700;">${liq.toLocaleString('es-AR')} kg</td>
+                  <td style="text-align:right; font-family:var(--font-mono);">$ ${pk.toFixed(2)}</td>
+                  <td style="text-align:right; font-family:var(--font-mono); font-weight:800;">$ ${tot.toLocaleString('es-AR', { minimumFractionDigits: 2 })}</td>
+                </tr>
+              `;
+            }).join('')}
+          </tbody>
+        </table>
+
+        <div class="finca-receipt-total-box">
+          <div>
+            <div style="font-size:0.85rem; color:#4B5563; font-weight:600;">RESUMEN DE KILOS COSECHADOS:</div>
+            <div style="font-size:1rem; font-weight:700; color:#111827;">${Math.round(totalNeto).toLocaleString('es-AR')} kg brutos · ${Math.round(totalLiq).toLocaleString('es-AR')} kg liquidados</div>
+          </div>
+          <div style="text-align:right;">
+            <div style="font-size:0.8rem; text-transform:uppercase; color:#6B7280; font-weight:700;">TOTAL A LIQUIDAR AL PRODUCTOR</div>
+            <div style="font-size:1.6rem; font-weight:900; color:#059669; font-family:var(--font-mono);">$ ${total$.toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</div>
+          </div>
+        </div>
+
+        <div class="finca-receipt-signatures">
+          <div class="finca-receipt-sig-line">
+            Firma y Aclaración Productor
+          </div>
+          <div class="finca-receipt-sig-line">
+            Firma y Sello Administración Magaretto
+          </div>
+        </div>
+      </div>
+    `;
+
+    if (modal) { modal.style.display = 'flex'; modal.classList.add('open'); }
+  },
+
+  // Imprimir Recibo Oficial de Liquidación Fletero
+  imprimirLiquidacionFletero() {
+    const fletId = document.getElementById('liqFletSelect')?.value;
+    if (!fletId) {
+      showToast('Selecciona un fletero primero.', 'warning');
+      return;
+    }
+    const fletObj = AppState.finca.fleteros.find(f => f.id === fletId || f.nombre === fletId);
+    const fletNombre = fletObj ? fletObj.nombre : fletId;
+    const temporada = document.getElementById('liqFletTemporada')?.value || '2026';
+
+    const items = AppState.finca.movimientos.filter(m => 
+      (m.fletero_id === fletId || m.fletero_nombre === fletNombre) &&
+      (m.temporada || '2026') === temporada
+    );
+
+    if (items.length === 0) {
+      showToast('No hay viajes registrados.', 'info');
+      return;
+    }
+
+    const modal = document.getElementById('modalFincaRecibo');
+    const printArea = document.getElementById('fincaReciboPrintArea');
+    const modalTitle = document.getElementById('fincaReciboModalTitle');
+
+    if (modalTitle) modalTitle.textContent = `Liquidación de Fletes: ${fletNombre}`;
+
+    const totalKg = items.reduce((acc, m) => acc + (parseFloat(m.kilos_netos_finca) || 0), 0);
+    const totalFlete$ = items.reduce((acc, m) => acc + (parseFloat(m.total_flete) || 0), 0);
+
+    printArea.innerHTML = `
+      <div class="finca-receipt-container">
+        <div class="finca-receipt-header">
+          <div>
+            <div class="finca-receipt-title">MAGARETTO</div>
+            <div style="font-size:0.95rem; font-weight:700; color:#374151;">LIQUIDACIÓN DE TRANSPORTE Y FLETES</div>
+            <div style="font-size:0.8rem; color:#6B7280;">Logística de Ajo desde Fincas a Planta</div>
+          </div>
+          <div style="text-align:right;">
+            <div style="font-size:0.85rem; font-weight:700; color:#111827;">TEMPORADA ${escapeHtml(temporada)}</div>
+            <div style="font-size:0.8rem; color:#6B7280;">Fecha de Emisión: ${new Date().toLocaleDateString('es-AR')}</div>
+          </div>
+        </div>
+
+        <div class="finca-receipt-meta-grid">
+          <div>
+            <div style="font-size:0.75rem; text-transform:uppercase; color:#6B7280; font-weight:700;">FLETERO / EMPRESA DE TRANSPORTE</div>
+            <div style="font-size:1.1rem; font-weight:800; color:#111827;">${escapeHtml(fletNombre)}</div>
+            <div style="font-size:0.85rem; color:#4B5563;">CUIT: ${escapeHtml(fletObj?.cuit || 'Sin registrar')}</div>
+          </div>
+          <div>
+            <div style="font-size:0.75rem; text-transform:uppercase; color:#6B7280; font-weight:700;">UNIDAD HABITUAL</div>
+            <div style="font-size:0.95rem; font-weight:700; color:#111827;">Patente: ${escapeHtml(fletObj?.patente_habitual || '-')}</div>
+            <div style="font-size:0.85rem; color:#4B5563;">Tipo Camión: ${escapeHtml(fletObj?.tipo_camion_habitual || 'Batea')}</div>
+          </div>
+        </div>
+
+        <table class="finca-receipt-table">
+          <thead>
+            <tr>
+              <th>Fecha</th>
+              <th>N° Remito</th>
+              <th>Operación</th>
+              <th>Origen</th>
+              <th>Patente</th>
+              <th>Tipo</th>
+              <th style="text-align:right;">Kilos Transportados</th>
+              <th style="text-align:right;">Tarifa Flete</th>
+              <th style="text-align:right;">Total Flete ($)</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${items.map(m => {
+              const kg = parseFloat(m.kilos_netos_finca) || 0;
+              const tf = parseFloat(m.tarifa_flete) || 0;
+              const sub = parseFloat(m.total_flete) || 0;
+              return `
+                <tr>
+                  <td>${escapeHtml(m.fecha_movimiento)}</td>
+                  <td>${escapeHtml(m.numero_remito)}</td>
+                  <td>${escapeHtml(m.tipo_operacion)}</td>
+                  <td>${escapeHtml(m.origen)}</td>
+                  <td>${escapeHtml(m.patente_camion || '-')}</td>
+                  <td>${escapeHtml(m.tipo_camion || 'Batea')}</td>
+                  <td style="text-align:right; font-family:var(--font-mono); font-weight:700;">${kg.toLocaleString('es-AR')} kg</td>
+                  <td style="text-align:right; font-family:var(--font-mono);">$ ${tf.toFixed(2)}</td>
+                  <td style="text-align:right; font-family:var(--font-mono); font-weight:800;">$ ${sub.toLocaleString('es-AR', { minimumFractionDigits: 2 })}</td>
+                </tr>
+              `;
+            }).join('')}
+          </tbody>
+        </table>
+
+        <div class="finca-receipt-total-box">
+          <div>
+            <div style="font-size:0.85rem; color:#4B5563; font-weight:600;">RESUMEN DE LOGÍSTICA:</div>
+            <div style="font-size:1rem; font-weight:700; color:#111827;">${items.length} viajes realizados · ${Math.round(totalKg).toLocaleString('es-AR')} kg transportados</div>
+          </div>
+          <div style="text-align:right;">
+            <div style="font-size:0.8rem; text-transform:uppercase; color:#6B7280; font-weight:700;">TOTAL A PAGAR AL TRANSPORTISTA</div>
+            <div style="font-size:1.6rem; font-weight:900; color:#2563EB; font-family:var(--font-mono);">$ ${totalFlete$.toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</div>
+          </div>
+        </div>
+
+        <div class="finca-receipt-signatures">
+          <div class="finca-receipt-sig-line">
+            Firma y Aclaración Fletero
+          </div>
+          <div class="finca-receipt-sig-line">
+            Firma y Sello Administración Magaretto
+          </div>
+        </div>
+      </div>
+    `;
+
+    if (modal) { modal.style.display = 'flex'; modal.classList.add('open'); }
+  },
+
+  // ============================================================================
+  // GESTIÓN DE CATÁLOGOS / MAESTROS (PRODUCTORES, FLETEROS, ORÍGENES)
+  // ============================================================================
+  renderProductoresTable() {
+    const tbody = document.getElementById('tableProductoresBody');
+    const badge = document.getElementById('badgeTotalProductores');
+    if (!tbody) return;
+
+    const items = AppState.finca.productores || [];
+    const activeCount = items.filter(p => p.activo !== false).length;
+    if (badge) badge.textContent = `${activeCount} Activos`;
+
+    if (items.length === 0) {
+      tbody.innerHTML = `<tr><td colspan="7" style="text-align:center; padding:2rem; color:var(--text-muted);">No hay productores registrados.</td></tr>`;
+      return;
+    }
+
+    tbody.innerHTML = items.map(p => `
+      <tr>
+        <td><strong style="color:var(--text-primary);">${escapeHtml(p.nombre)}</strong></td>
+        <td><span class="ui-kbd">${escapeHtml(p.cuit_dni || '-')}</span></td>
+        <td>${escapeHtml(p.telefono || '-')}</td>
+        <td>${escapeHtml(p.ubicacion || '-')}</td>
+        <td class="text-right" style="font-family:var(--font-mono); font-weight:700;">$ ${(parseFloat(p.tarifa_referencia_kilo) || 0).toFixed(2)}</td>
+        <td>
+          <span class="status-chip ${p.activo !== false ? 'active' : 'inactive'}">
+            <span class="dot"></span> ${p.activo !== false ? 'Activo' : 'Inactivo'}
+          </span>
+        </td>
+        <td class="text-right">
+          <div style="display:inline-flex; gap:0.35rem;">
+            <button class="btn-action-sm btn-edit-user" onclick="FincaManager.openProductorModal('${p.id}')" title="Editar">
+              <i class="fa-solid fa-pen-to-square"></i>
+            </button>
+            <button class="btn-action-sm btn-delete-user" onclick="FincaManager.deleteProductor('${p.id}')" title="Eliminar">
+              <i class="fa-solid fa-trash-can"></i>
+            </button>
+          </div>
+        </td>
+      </tr>
+    `).join('');
+  },
+
+  openProductorModal(prodId = null) {
+    const modal = document.getElementById('modalFincaProductor');
+    const title = document.getElementById('modalProductorTitle');
+    const hiddenId = document.getElementById('prodFormId');
+    const form = document.getElementById('formProductor');
+    if (form) form.reset();
+
+    if (prodId) {
+      const p = AppState.finca.productores.find(x => x.id === prodId);
+      if (!p) return;
+      if (title) title.innerHTML = '<span class="card-icon-badge"><i class="fa-solid fa-pen-to-square"></i></span><span>Editar Productor</span>';
+      if (hiddenId) hiddenId.value = p.id;
+      document.getElementById('prodFormNombre').value = p.nombre || '';
+      document.getElementById('prodFormCuit').value = p.cuit_dni || '';
+      document.getElementById('prodFormTel').value = p.telefono || '';
+      document.getElementById('prodFormUbicacion').value = p.ubicacion || '';
+      document.getElementById('prodFormTarifa').value = p.tarifa_referencia_kilo || 0;
+    } else {
+      if (title) title.innerHTML = '<span class="card-icon-badge"><i class="fa-solid fa-user-plus"></i></span><span>Nuevo Productor</span>';
+      if (hiddenId) hiddenId.value = '';
+    }
+
+    if (modal) { modal.style.display = 'flex'; modal.classList.add('open'); }
+  },
+
+  async saveProductor() {
+    const prodId = document.getElementById('prodFormId')?.value;
+    const nombre = document.getElementById('prodFormNombre')?.value?.trim();
+    if (!nombre) {
+      showToast('Ingresa el nombre del productor.', 'error');
+      return;
+    }
+
+    const record = {
+      id: prodId || ('prod_' + Date.now()),
+      nombre: nombre,
+      cuit_dni: document.getElementById('prodFormCuit')?.value?.trim() || '',
+      telefono: document.getElementById('prodFormTel')?.value?.trim() || '',
+      ubicacion: document.getElementById('prodFormUbicacion')?.value?.trim() || '',
+      tarifa_referencia_kilo: parseFloat(document.getElementById('prodFormTarifa')?.value) || 0,
+      activo: true,
+      created_at: new Date().toISOString()
+    };
+
+    if (prodId) {
+      const idx = AppState.finca.productores.findIndex(p => p.id === prodId);
+      if (idx !== -1) AppState.finca.productores[idx] = { ...AppState.finca.productores[idx], ...record };
+    } else {
+      AppState.finca.productores.push(record);
+    }
+
+    this.saveToLocalStorage();
+    this.populateSelects();
+    this.renderProductoresTable();
+    document.getElementById('modalFincaProductor')?.classList.remove('open');
+
+    if (AppState.supabaseClient && AppState.supabaseConnected) {
+      try {
+        const payload = { ...record };
+        if (String(payload.id).startsWith('prod_')) delete payload.id;
+        await AppState.supabaseClient.from('finca_productores').upsert([payload]);
+      } catch (e) {}
+    }
+
+    showToast(`Productor "${nombre}" guardado.`, 'success');
+  },
+
+  async deleteProductor(prodId) {
+    const p = AppState.finca.productores.find(x => x.id === prodId);
+    if (!p) return;
+    if (!confirm(`¿Eliminar al productor "${p.nombre}"?`)) return;
+
+    AppState.finca.productores = AppState.finca.productores.filter(x => x.id !== prodId);
+    this.saveToLocalStorage();
+    this.populateSelects();
+    this.renderProductoresTable();
+
+    if (AppState.supabaseClient && AppState.supabaseConnected && !String(prodId).startsWith('prod_')) {
+      try {
+        await AppState.supabaseClient.from('finca_productores').delete().eq('id', prodId);
+      } catch (e) {}
+    }
+    showToast('Productor eliminado.', 'info');
+  },
+
+  // Fleteros
+  renderFleterosTable() {
+    const tbody = document.getElementById('tableFleterosBody');
+    const badge = document.getElementById('badgeTotalFleteros');
+    if (!tbody) return;
+
+    const items = AppState.finca.fleteros || [];
+    const activeCount = items.filter(f => f.activo !== false).length;
+    if (badge) badge.textContent = `${activeCount} Activos`;
+
+    if (items.length === 0) {
+      tbody.innerHTML = `<tr><td colspan="8" style="text-align:center; padding:2rem; color:var(--text-muted);">No hay fleteros registrados.</td></tr>`;
+      return;
+    }
+
+    tbody.innerHTML = items.map(f => `
+      <tr>
+        <td><strong style="color:var(--text-primary);">${escapeHtml(f.nombre)}</strong></td>
+        <td><span class="ui-kbd">${escapeHtml(f.cuit || '-')}</span></td>
+        <td>${escapeHtml(f.telefono || '-')}</td>
+        <td><span class="ui-kbd" style="font-weight:700;">${escapeHtml(f.patente_habitual || '-')}</span></td>
+        <td><span class="ui-badge ui-badge-info">${escapeHtml(f.tipo_camion_habitual || 'Batea')}</span></td>
+        <td class="text-right" style="font-family:var(--font-mono); font-weight:700;">$ ${(parseFloat(f.tarifa_referencia) || 0).toFixed(2)}</td>
+        <td>
+          <span class="status-chip ${f.activo !== false ? 'active' : 'inactive'}">
+            <span class="dot"></span> ${f.activo !== false ? 'Activo' : 'Inactivo'}
+          </span>
+        </td>
+        <td class="text-right">
+          <div style="display:inline-flex; gap:0.35rem;">
+            <button class="btn-action-sm btn-edit-user" onclick="FincaManager.openFleteroModal('${f.id}')" title="Editar">
+              <i class="fa-solid fa-pen-to-square"></i>
+            </button>
+            <button class="btn-action-sm btn-delete-user" onclick="FincaManager.deleteFletero('${f.id}')" title="Eliminar">
+              <i class="fa-solid fa-trash-can"></i>
+            </button>
+          </div>
+        </td>
+      </tr>
+    `).join('');
+  },
+
+  openFleteroModal(fletId = null) {
+    const modal = document.getElementById('modalFincaFletero');
+    const title = document.getElementById('modalFleteroTitle');
+    const hiddenId = document.getElementById('fletFormId');
+    const form = document.getElementById('formFletero');
+    if (form) form.reset();
+
+    if (fletId) {
+      const f = AppState.finca.fleteros.find(x => x.id === fletId);
+      if (!f) return;
+      if (title) title.innerHTML = '<span class="card-icon-badge"><i class="fa-solid fa-pen-to-square"></i></span><span>Editar Fletero</span>';
+      if (hiddenId) hiddenId.value = f.id;
+      document.getElementById('fletFormNombre').value = f.nombre || '';
+      document.getElementById('fletFormCuit').value = f.cuit || '';
+      document.getElementById('fletFormTel').value = f.telefono || '';
+      document.getElementById('fletFormPatente').value = f.patente_habitual || '';
+      document.getElementById('fletFormTipoCamion').value = f.tipo_camion_habitual || 'Batea';
+      document.getElementById('fletFormTarifa').value = f.tarifa_referencia || 0;
+    } else {
+      if (title) title.innerHTML = '<span class="card-icon-badge"><i class="fa-solid fa-truck-front"></i></span><span>Nuevo Fletero</span>';
+      if (hiddenId) hiddenId.value = '';
+    }
+
+    if (modal) { modal.style.display = 'flex'; modal.classList.add('open'); }
+  },
+
+  async saveFletero() {
+    const fletId = document.getElementById('fletFormId')?.value;
+    const nombre = document.getElementById('fletFormNombre')?.value?.trim();
+    if (!nombre) {
+      showToast('Ingresa el nombre del fletero.', 'error');
+      return;
+    }
+
+    const record = {
+      id: fletId || ('flet_' + Date.now()),
+      nombre: nombre,
+      cuit: document.getElementById('fletFormCuit')?.value?.trim() || '',
+      telefono: document.getElementById('fletFormTel')?.value?.trim() || '',
+      patente_habitual: document.getElementById('fletFormPatente')?.value?.trim() || '',
+      tipo_camion_habitual: document.getElementById('fletFormTipoCamion')?.value || 'Batea',
+      tarifa_referencia: parseFloat(document.getElementById('fletFormTarifa')?.value) || 0,
+      activo: true,
+      created_at: new Date().toISOString()
+    };
+
+    if (fletId) {
+      const idx = AppState.finca.fleteros.findIndex(f => f.id === fletId);
+      if (idx !== -1) AppState.finca.fleteros[idx] = { ...AppState.finca.fleteros[idx], ...record };
+    } else {
+      AppState.finca.fleteros.push(record);
+    }
+
+    this.saveToLocalStorage();
+    this.populateSelects();
+    this.renderFleterosTable();
+    document.getElementById('modalFincaFletero')?.classList.remove('open');
+
+    if (AppState.supabaseClient && AppState.supabaseConnected) {
+      try {
+        const payload = { ...record };
+        if (String(payload.id).startsWith('flet_')) delete payload.id;
+        await AppState.supabaseClient.from('finca_fleteros').upsert([payload]);
+      } catch (e) {}
+    }
+
+    showToast(`Fletero "${nombre}" guardado.`, 'success');
+  },
+
+  async deleteFletero(fletId) {
+    const f = AppState.finca.fleteros.find(x => x.id === fletId);
+    if (!f) return;
+    if (!confirm(`¿Eliminar al fletero "${f.nombre}"?`)) return;
+
+    AppState.finca.fleteros = AppState.finca.fleteros.filter(x => x.id !== fletId);
+    this.saveToLocalStorage();
+    this.populateSelects();
+    this.renderFleterosTable();
+
+    if (AppState.supabaseClient && AppState.supabaseConnected && !String(fletId).startsWith('flet_')) {
+      try {
+        await AppState.supabaseClient.from('finca_fleteros').delete().eq('id', fletId);
+      } catch (e) {}
+    }
+    showToast('Fletero eliminado.', 'info');
+  },
+
+  // Orígenes / Fincas
+  renderOrigenesTable() {
+    const tbody = document.getElementById('tableOrigenesBody');
+    if (!tbody) return;
+
+    const items = AppState.finca.origenes || [];
+    if (items.length === 0) {
+      tbody.innerHTML = `<tr><td colspan="4" style="text-align:center; padding:2rem; color:var(--text-muted);">No hay orígenes registrados.</td></tr>`;
+      return;
+    }
+
+    tbody.innerHTML = items.map(o => `
+      <tr>
+        <td><strong style="color:var(--text-primary);"><i class="fa-solid fa-location-dot" style="color:var(--status-danger); margin-right:0.4rem;"></i>${escapeHtml(o.nombre)}</strong></td>
+        <td>${escapeHtml(o.descripcion || '-')}</td>
+        <td>
+          <span class="status-chip ${o.activo !== false ? 'active' : 'inactive'}">
+            <span class="dot"></span> ${o.activo !== false ? 'Activo' : 'Inactivo'}
+          </span>
+        </td>
+        <td class="text-right">
+          <div style="display:inline-flex; gap:0.35rem;">
+            <button class="btn-action-sm btn-edit-user" onclick="FincaManager.openOrigenModal('${o.id}')" title="Editar">
+              <i class="fa-solid fa-pen-to-square"></i>
+            </button>
+            <button class="btn-action-sm btn-delete-user" onclick="FincaManager.deleteOrigen('${o.id}')" title="Eliminar">
+              <i class="fa-solid fa-trash-can"></i>
+            </button>
+          </div>
+        </td>
+      </tr>
+    `).join('');
+  },
+
+  openOrigenModal(origId = null) {
+    const modal = document.getElementById('modalFincaOrigen');
+    const title = document.getElementById('modalOrigenTitle');
+    const hiddenId = document.getElementById('origenFormId');
+    const form = document.getElementById('formOrigen');
+    if (form) form.reset();
+
+    if (origId) {
+      const o = AppState.finca.origenes.find(x => x.id === origId);
+      if (!o) return;
+      if (title) title.innerHTML = '<span class="card-icon-badge"><i class="fa-solid fa-pen-to-square"></i></span><span>Editar Origen</span>';
+      if (hiddenId) hiddenId.value = o.id;
+      document.getElementById('origenFormNombre').value = o.nombre || '';
+      document.getElementById('origenFormDesc').value = o.descripcion || '';
+    } else {
+      if (title) title.innerHTML = '<span class="card-icon-badge"><i class="fa-solid fa-location-dot"></i></span><span>Nuevo Origen / Finca</span>';
+      if (hiddenId) hiddenId.value = '';
+    }
+
+    if (modal) { modal.style.display = 'flex'; modal.classList.add('open'); }
+  },
+
+  async saveOrigen() {
+    const origId = document.getElementById('origenFormId')?.value;
+    const nombre = document.getElementById('origenFormNombre')?.value?.trim().toUpperCase();
+    if (!nombre) {
+      showToast('Ingresa el nombre del origen o finca.', 'error');
+      return;
+    }
+
+    const record = {
+      id: origId || ('orig_' + Date.now()),
+      nombre: nombre,
+      descripcion: document.getElementById('origenFormDesc')?.value?.trim() || '',
+      activo: true,
+      created_at: new Date().toISOString()
+    };
+
+    if (origId) {
+      const idx = AppState.finca.origenes.findIndex(o => o.id === origId);
+      if (idx !== -1) AppState.finca.origenes[idx] = { ...AppState.finca.origenes[idx], ...record };
+    } else {
+      AppState.finca.origenes.push(record);
+    }
+
+    this.saveToLocalStorage();
+    this.populateSelects();
+    this.renderOrigenesTable();
+    document.getElementById('modalFincaOrigen')?.classList.remove('open');
+
+    if (AppState.supabaseClient && AppState.supabaseConnected) {
+      try {
+        const payload = { ...record };
+        if (String(payload.id).startsWith('orig_')) delete payload.id;
+        await AppState.supabaseClient.from('finca_origenes').upsert([payload]);
+      } catch (e) {}
+    }
+
+    showToast(`Origen "${nombre}" guardado.`, 'success');
+  },
+
+  async deleteOrigen(origId) {
+    const o = AppState.finca.origenes.find(x => x.id === origId);
+    if (!o) return;
+    if (!confirm(`¿Eliminar el origen "${o.nombre}"?`)) return;
+
+    AppState.finca.origenes = AppState.finca.origenes.filter(x => x.id !== origId);
+    this.saveToLocalStorage();
+    this.populateSelects();
+    this.renderOrigenesTable();
+
+    if (AppState.supabaseClient && AppState.supabaseConnected && !String(origId).startsWith('orig_')) {
+      try {
+        await AppState.supabaseClient.from('finca_origenes').delete().eq('id', origId);
+      } catch (e) {}
+    }
+    showToast('Origen eliminado.', 'info');
+  }
+};
+
+
+
+// ==============================================================================
+// ASIGNACIÓN GLOBAL EXPLÍCITA EN WINDOW
+// ==============================================================================
+window.FincaManager = FincaManager;
+window.DashboardManager = DashboardManager;
+window.DescarteManager = DescarteManager;
+window.SearchPaletteManager = SearchPaletteManager;
+window.PwaInstallManager = PwaInstallManager;
+
+
+// ==============================================================================
+// 10. INICIALIZACIÓN DE EVENTOS Y FORMULARIOS
+// ==============================================================================
+function initializeApp() {
+  // 0. Inicializar Autenticación y Control de Roles (RBAC)
+  AuthManager.init();
+
+  // 0B. Inicializar Controlador de Barra Lateral (AGENTS.md)
+  initSidebarController();
+
+  // 0C. Inicializar Selector de Tema Claro / Oscuro
+  ThemeManager.init();
+
+  // 0D. Inicializar Paleta de Búsqueda Rápida (⌘K / Ctrl+K) y Atajos
+  SearchPaletteManager.init();
+
+  // 0E. Inicializar Gestor Multi-Zona (3 Zonas de Marcado x 2 Escáneres)
+  MultiZoneScannerManager.init();
+  syncSettingsInputs();
+
+  // 0F. Inicializar Módulo Finca (Cosecha, Pesadas, Liquidaciones y Productores)
+  if (typeof FincaManager !== 'undefined') {
+    FincaManager.init();
+  }
+
+  // 1. Inicializar Pestañas con switchTab
+  document.querySelectorAll('.nav-tab').forEach(tabBtn => {
+    tabBtn.addEventListener('click', () => {
+      const targetTabId = tabBtn.dataset.tab;
+      switchTab(targetTabId);
+    });
+  });
+
+  // Asegurar que la pantalla inicial sea únicamente Estación Escáner
+  switchTab('tab-scanner');
+
+  // 1B. Configuración de Cámara para Celulares y Pistola Lectora para PC
+  const barcodeInput = document.getElementById('barcodeInput');
+  if (barcodeInput) {
+    // En celular: al ubicarse o tocar el campo de escaneo, abrir la cámara automáticamente
+    barcodeInput.addEventListener('focus', (e) => {
+      if (MobileCameraScanner.isMobile()) {
+        e.preventDefault();
+        barcodeInput.blur(); // Evita el teclado virtual táctil que cubre la pantalla
+        MobileCameraScanner.open();
+      }
+    });
+
+    barcodeInput.addEventListener('click', (e) => {
+      if (MobileCameraScanner.isMobile()) {
+        e.preventDefault();
+        barcodeInput.blur();
+        MobileCameraScanner.open();
+      }
+    });
+  }
+
+  // Botón manual de cámara en la barra de escaneo
+  const btnOpenCam = document.getElementById('btnOpenMobileCamera');
+  if (btnOpenCam) {
+    btnOpenCam.addEventListener('click', () => {
+      MobileCameraScanner.open();
+    });
+  }
+
+  // Controles del modal de cámara
+  const btnCloseCam = document.getElementById('btnCloseCameraModal');
+  const btnCancelCam = document.getElementById('btnCancelCamera');
+  if (btnCloseCam) btnCloseCam.addEventListener('click', () => MobileCameraScanner.close());
+  if (btnCancelCam) btnCancelCam.addEventListener('click', () => MobileCameraScanner.close());
+
+  const btnToggleTorch = document.getElementById('btnToggleTorch');
+  if (btnToggleTorch) btnToggleTorch.addEventListener('click', () => MobileCameraScanner.toggleTorch());
+
+  const btnSwitchCam = document.getElementById('btnSwitchCamera');
+  if (btnSwitchCam) btnSwitchCam.addEventListener('click', () => MobileCameraScanner.switchCamera());
+
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && MobileCameraScanner.isScanning) {
+      MobileCameraScanner.close();
+    }
+  });
+
+  // Modal y Gestión de Usuarios (Exclusivo Administrador)
+  const userForm = document.getElementById('userForm');
+  const modalUser = document.getElementById('modalUser');
+  const btnCloseUserModal = document.getElementById('btnCloseUserModal');
+  const btnCancelUserModal = document.getElementById('btnCancelUserModal');
+  const btnNewUserModal = document.getElementById('btnNewUserModal');
+
+  if (btnNewUserModal) {
+    btnNewUserModal.addEventListener('click', () => openEditUserModal(null));
+  }
+
+  [btnCloseUserModal, btnCancelUserModal].forEach(b => {
+    if (b) b.addEventListener('click', () => modalUser && modalUser.classList.remove('open'));
+  });
+
+  if (userForm) {
+    userForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const userId = document.getElementById('userFormId').value;
+      const fullName = document.getElementById('userFormFullName').value.trim();
+      const username = document.getElementById('userFormUsername').value.trim();
+      const role = document.getElementById('userFormRole').value;
+      const password = document.getElementById('userFormPassword').value;
+      const active = document.getElementById('userFormActive').checked;
+
+      if (!username || !fullName) {
+        showToast('Nombre completo y usuario son obligatorios.', 'error');
+        return;
+      }
+
+      if (!userId && (!password || password.length < 4)) {
+        showToast('Ingrese una contraseña de al menos 4 caracteres.', 'error');
+        return;
+      }
+
+      const userData = {
+        id: userId || undefined,
+        username: username,
+        nombre_completo: fullName,
+        rol: role,
+        activo: active
+      };
+
+      if (password && password.trim().length > 0) {
+        userData.password_hash = await hashPassword(password);
+      }
+
+      await DB.saveUser(userData);
+      modalUser.classList.remove('open');
+      showToast(`Usuario ${username} guardado correctamente.`, 'success');
+    });
+  }
+
+  // Alternador de Pestañas en el Panel Lateral (Acumulado vs En Vivo)
+  const btnTabEmpAccum = document.getElementById('btnTabEmpAccum');
+  const btnTabLiveFeed = document.getElementById('btnTabLiveFeed');
+  const empAccumList = document.getElementById('empAccumulatedList');
+  const liveScansList = document.getElementById('liveScansList');
+
+  if (btnTabEmpAccum && btnTabLiveFeed && empAccumList && liveScansList) {
+    btnTabEmpAccum.addEventListener('click', () => {
+      btnTabEmpAccum.classList.add('active');
+      btnTabLiveFeed.classList.remove('active');
+      empAccumList.style.display = 'block';
+      liveScansList.style.display = 'none';
+    });
+
+    btnTabLiveFeed.addEventListener('click', () => {
+      btnTabLiveFeed.classList.add('active');
+      btnTabEmpAccum.classList.remove('active');
+      liveScansList.style.display = 'block';
+      empAccumList.style.display = 'none';
+    });
+  }
+
+  // 2. Control de Volumen y Sonido Beep
+  const volumeSlider = document.getElementById('volumeSlider');
+  if (volumeSlider) {
+    volumeSlider.value = APP_CONFIG.AUDIO_VOLUME;
+    volumeSlider.addEventListener('input', (e) => {
+      APP_CONFIG.AUDIO_VOLUME = parseFloat(e.target.value);
+      localStorage.setItem('vete_audio_vol', APP_CONFIG.AUDIO_VOLUME);
+    });
+  }
+
+  const btnTestBeep = document.getElementById('btnTestBeep');
+  if (btnTestBeep) {
+    btnTestBeep.addEventListener('click', () => {
+      AudioPlayer.playSuccessBeep();
+      showToast('🔊 Sonido de lectura correcto (1200Hz)', 'success');
+    });
+  }
+
+  // 3. Formulario de Escaneo Manual / Enter
+  const barcodeForm = document.getElementById('barcodeScanForm');
+  if (barcodeForm && barcodeInput) {
+    barcodeForm.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const code = barcodeInput.value.trim();
+      if (code) {
+        dispatchBarcodeBurst(code);
+        barcodeInput.value = '';
+      }
+    });
+  }
+
+  // 4. Modal de Empleado
+  const btnNewEmployee = document.getElementById('btnNewEmployeeModal');
+  if (btnNewEmployee) {
+    btnNewEmployee.addEventListener('click', () => openEditEmployeeModal(null));
+  }
+
+  const btnCloseEmpModal = document.getElementById('btnCloseEmployeeModal');
+  const btnCancelEmpModal = document.getElementById('btnCancelEmployeeModal');
+  const modalEmp = document.getElementById('modalEmployee');
+  [btnCloseEmpModal, btnCancelEmpModal].forEach(b => {
+    if (b) b.addEventListener('click', () => modalEmp.classList.remove('open'));
+  });
+
+  const empForm = document.getElementById('employeeForm');
+  if (empForm) {
+    empForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const newEmpData = {
+        id: document.getElementById('empFormId').value || undefined,
+        codigo_empleado: document.getElementById('empFormCode').value.trim().toUpperCase(),
+        nombre_completo: document.getElementById('empFormName').value.trim(),
+        dni_rut: document.getElementById('empFormDni').value.trim(),
+        telefono: document.getElementById('empFormPhone').value.trim(),
+        tarifa_personalizada: parseFloat(document.getElementById('empFormRate').value) || null,
+        activo: document.getElementById('empFormActive').checked
+      };
+
+      await DB.saveEmployee(newEmpData);
+      modalEmp.classList.remove('open');
+      showToast(`Empacador ${newEmpData.nombre_completo} guardado.`, 'success');
+    });
+  }
+
+  // 5. Modal de Registro Manual
+  const btnManualModal = document.getElementById('btnManualRegisterModal');
+  const modalManual = document.getElementById('modalManualScan');
+  const btnCloseManual = document.getElementById('btnCloseManualModal');
+  const btnCancelManual = document.getElementById('btnCancelManualModal');
+  const manualForm = document.getElementById('manualScanForm');
+
+  if (btnManualModal && modalManual) {
+    btnManualModal.addEventListener('click', () => {
+      populateEmployeeSelects();
+      modalManual.classList.add('open');
+    });
+  }
+
+  [btnCloseManual, btnCancelManual].forEach(b => {
+    if (b) b.addEventListener('click', () => modalManual.classList.remove('open'));
+  });
+
+  if (manualForm) {
+    manualForm.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const empSelectVal = document.getElementById('manualSelectEmployee').value;
+      const zoneIdVal = document.getElementById('manualSelectZone')?.value || MultiZoneScannerManager.config.activeZoneId || 'zona_1';
+      const calVal = document.getElementById('manualSelectCalidad')?.value || '000';
+      const count = parseInt(document.getElementById('manualBoxCount').value) || 1;
+      const reason = document.getElementById('manualReason').value;
+
+      const emp = AppState.employees.find(e => e.id === empSelectVal || e.codigo_empleado === empSelectVal);
+      if (!emp) {
+        showToast('Seleccione un empacador válido.', 'error');
+        return;
+      }
+
+      const zoneMeta = MultiZoneScannerManager.getZoneMeta(zoneIdVal) || MultiZoneScannerManager.ZONES[0];
+      const empCode4 = String(emp.codigo_empleado || '').replace(/\D/g, '').padStart(4, '0').substring(0, 4);
+      const reasonText = reason || 'Etiqueta ilegible / manual';
+      for (let i = 0; i < count; i++) {
+        // Generar código de 7 dígitos VETE [3d Calidad 000/002/003][4d Emp]
+        const manualBarcode = `${calVal}${empCode4}`;
+        handleBarcodeScanned(manualBarcode, {
+          isManual: true,
+          zoneId: zoneMeta.id,
+          scannerId: zoneMeta.scanners[0],
+          origenDispositivo: `Manual · ${zoneMeta.name} (${reasonText})`,
+          ignoreDuplicate: true
+        });
+      }
+
+      modalManual.classList.remove('open');
+      showToast(`Colocadas ${count} cajas manualmente en ${zoneMeta.name} para ${emp.nombre_completo}.`, 'success');
+    });
+  }
+
+  // 6. Recibo de Pago Modal Print
+  const btnCloseReceipt = document.getElementById('btnCloseReceiptModal');
+  const btnCancelReceipt = document.getElementById('btnCancelReceiptModal');
+  const modalReceipt = document.getElementById('modalReceipt');
+  const btnPrintReceipt = document.getElementById('btnPrintReceiptBtn');
+
+  [btnCloseReceipt, btnCancelReceipt].forEach(b => {
+    if (b) b.addEventListener('click', () => modalReceipt.classList.remove('open'));
+  });
+
+  if (btnPrintReceipt) {
+    btnPrintReceipt.addEventListener('click', () => {
+      window.print();
+    });
+  }
+
+  // 7. Filtros de Liquidación
+  const payrollPeriodSelect = document.getElementById('payrollPeriodSelect');
+  if (payrollPeriodSelect) {
+    payrollPeriodSelect.addEventListener('change', (e) => calculatePayroll(e.target.value));
+  }
+
+  const btnApplyPayroll = document.getElementById('btnApplyPayrollFilter');
+  if (btnApplyPayroll) {
+    btnApplyPayroll.addEventListener('click', () => calculatePayroll('personalizado'));
+  }
+
+  const btnExportCSV = document.getElementById('btnExportPayrollCSV');
+  if (btnExportCSV) {
+    btnExportCSV.addEventListener('click', exportPayrollToCSV);
+  }
+
+  const btnPrintPayroll = document.getElementById('btnPrintPayrollReport');
+  if (btnPrintPayroll) {
+    btnPrintPayroll.addEventListener('click', () => window.print());
+  }
+
+  // 7B. Filtros de Monitor de Producción
+  ['prodFilterPeriod', 'prodFilterTurno', 'prodSortBy'].forEach(id => {
+    const el = document.getElementById(id);
+    if (el) el.addEventListener('change', () => renderProductionCharts());
+  });
+
+  // 8. Búsqueda de Empleados
+  const searchInput = document.getElementById('employeeSearchInput');
+  if (searchInput) {
+    searchInput.addEventListener('input', renderEmployeesTable);
+  }
+
+  // 9. Configuración de Parámetros
+  const btnSaveParams = document.getElementById('btnSaveParamsConfig');
+  if (btnSaveParams) {
+    btnSaveParams.addEventListener('click', () => {
+      const tarifaVal = parseFloat(document.getElementById('cfgTarifaBase')?.value);
+      if (!isNaN(tarifaVal) && tarifaVal >= 0) {
+        APP_CONFIG.TARIFA_BASE = tarifaVal;
+      }
+      const tolInput = document.getElementById('cfgToleranciaDuplicado')?.value;
+      const tolVal = parseInt(tolInput, 10);
+      if (!isNaN(tolVal) && tolVal >= 50) {
+        // Si el usuario ingresó un valor <= 60 (ej: 2 por 2 segundos), convertir a ms (2000 ms)
+        APP_CONFIG.TOLERANCIA_DUPLICADO_MS = tolVal <= 60 ? tolVal * 1000 : tolVal;
+      }
+      const lineaVal = document.getElementById('cfgLineaEmpaque')?.value?.trim();
+      if (lineaVal) {
+        APP_CONFIG.LINEA_EMPAQUE = lineaVal;
+      }
+
+      localStorage.setItem('magaretto_tarifa_base', APP_CONFIG.TARIFA_BASE);
+      localStorage.setItem('magaretto_tolerancia_dup', APP_CONFIG.TOLERANCIA_DUPLICADO_MS);
+      localStorage.setItem('magaretto_linea', APP_CONFIG.LINEA_EMPAQUE);
+      localStorage.setItem('vete_tarifa_base', APP_CONFIG.TARIFA_BASE);
+      localStorage.setItem('vete_tolerancia_dup', APP_CONFIG.TOLERANCIA_DUPLICADO_MS);
+      localStorage.setItem('vete_linea', APP_CONFIG.LINEA_EMPAQUE);
+
+      const chkModoPrueba = document.getElementById('cfgModoPrueba');
+      if (chkModoPrueba) {
+        setTestMode(chkModoPrueba.checked);
+      }
+
+      syncSettingsInputs();
+      updateAllDashboardStats();
+      const tolDisplay = APP_CONFIG.TOLERANCIA_DUPLICADO_MS < 1000 
+        ? `${APP_CONFIG.TOLERANCIA_DUPLICADO_MS} ms` 
+        : `${(APP_CONFIG.TOLERANCIA_DUPLICADO_MS / 1000).toFixed(1)} s`;
+      showToast(`Parámetros guardados: Tolerancia ${tolDisplay}, Tarifa $${APP_CONFIG.TARIFA_BASE}.`, 'success');
+    });
+  }
+
+  // Previsualización dinámica de milisegundos en tiempo real
+  const elTolInput = document.getElementById('cfgToleranciaDuplicado');
+  if (elTolInput) {
+    elTolInput.addEventListener('input', () => {
+      const elTolPreview = document.getElementById('cfgToleranciaPreview');
+      if (elTolPreview) {
+        let val = parseInt(elTolInput.value, 10);
+        if (isNaN(val) || val <= 0) {
+          elTolPreview.textContent = '-';
+        } else {
+          if (val <= 60) val = val * 1000;
+          elTolPreview.textContent = val < 1000 ? `${val} ms` : `${(val / 1000).toFixed(1)} s`;
+        }
+      }
+    });
+  }
+
+  // 10. Diagnóstico y Pruebas en Configuración
+  const btnTestSupabase = document.getElementById('btnTestSupabaseConnection');
+  if (btnTestSupabase) {
+    btnTestSupabase.addEventListener('click', async () => {
+      showToast('Probando conexión con la base de datos...', 'warning');
+      const ok = await DB.testConnection();
+      if (ok) showToast('✅ Base de datos conectada en tiempo real.', 'success');
+    });
+  }
+
+  const btnTestBeepSettings = document.getElementById('btnTestBeepSettings');
+  if (btnTestBeepSettings) {
+    btnTestBeepSettings.addEventListener('click', () => {
+      SoundSynth.playSuccessBeep();
+      showToast('🔊 Beep emitido con éxito.', 'success');
+    });
+  }
+
+  // 11. Control del Cartel Modal de Alerta de Duplicado
+  const btnDismissDup = document.getElementById('btnDismissDuplicateAlert');
+  const modalDup = document.getElementById('duplicateAlertModal');
+  if (btnDismissDup) {
+    btnDismissDup.addEventListener('click', () => dismissDuplicateAlertModal());
+  }
+  if (modalDup) {
+    modalDup.addEventListener('click', (e) => {
+      if (e.target === modalDup) dismissDuplicateAlertModal();
+    });
+  }
+  document.addEventListener('keydown', (e) => {
+    if ((e.key === 'Escape' || e.key === 'Enter') && modalDup && modalDup.style.display === 'flex') {
+      e.preventDefault();
+      dismissDuplicateAlertModal();
+    }
+  });
+
+  // 12. Inicializar Opciones de Envase de Jornada (Primera y Segunda)
+  PackingOptions.init();
+
+  // 12B. Inicializar Gestor de Descarte Manual
+  if (typeof DescarteManager !== 'undefined') {
+    DescarteManager.init();
+  }
+
+  // 12C. Inicializar Tablero / Dashboard
+  if (typeof DashboardManager !== 'undefined') {
+    DashboardManager.init();
+  }
+
+  // 12D. Inicializar MODO DE PRUEBA (Aceptar cualquier código de barra)
+  initTestModeControls();
+
+  // Cargar escaneos del día
+  DB.loadTodayScans();
+
+  // Inicializar Gestor de Instalación PWA (Botón flotante en Celular y PC)
+  PwaInstallManager.init();
+
+  // Registro de Service Worker para PWA (Instalación en Celulares Android / iOS)
+  if ('serviceWorker' in navigator && (window.location.protocol === 'https:' || window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1')) {
+    navigator.serviceWorker.register('./sw.js')
+      .then((reg) => {
+        console.log('PWA Service Worker registrado correctamente.');
+        reg.update();
+      })
+      .catch((err) => console.warn('Error registrando Service Worker:', err));
+  }
+}
+
+// Inicialización segura garantizada (si el DOM ya cargó, iniciar de inmediato)
+if (document.readyState === 'loading') {
+  document.addEventListener('DOMContentLoaded', initializeApp);
+} else {
+  initializeApp();
+}

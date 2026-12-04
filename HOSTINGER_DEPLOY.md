@@ -1,4 +1,4 @@
-# 🚀 Guía de Despliegue en Hostinger - VETE Picking
+# 🚀 Guía de Despliegue en Hostinger - MAGARETTO Picking
 
 Este proyecto ha sido compilado y empaquetado para ser alojado directamente en cualquier plan de **Hostinger** (Hosting Compartido, Cloud Hosting o VPS).
 
@@ -7,14 +7,14 @@ Este proyecto ha sido compilado y empaquetado para ser alojado directamente en c
 ## 📦 Archivo de Producción Generado
 
 En la raíz del proyecto encontrarás el paquete listo para producción:
-👉 **`vete-picking-hostinger.zip`** (o el contenido de la carpeta [`dist/`](dist/))
+👉 **`magaretto-picking-hostinger.zip`** (o el contenido de la carpeta [`dist/`](dist/))
 
 El paquete incluye:
-- `index.html`: Interfaz SPA con marca **VETE**.
+- `index.html`: Interfaz SPA con marca **MAGARETTO**.
 - `app.js`: Motor de base de datos Supabase, driver de pistola lectora USB, lector de cámara móvil y audio synth.
 - `styles.css`: Estilos visuales industriales de alto contraste.
 - `sw.js` & `manifest.json`: Soporte PWA para instalar la app en teléfonos Android/iOS y PCs en la planta.
-- Iconos y recursos gráficos actualizados con la identidad de **VETE**.
+- Iconos y recursos gráficos actualizados con la identidad de **MAGARETTO**.
 - **`.htaccess` optimizado para Hostinger**:
   - Redirección automática a **HTTPS**.
   - Tipos MIME correctos para PWA (`.webmanifest`, `.json`, `.svg`).
@@ -37,8 +37,8 @@ El paquete incluye:
 
 ### Paso 3: Subir y Extraer
 1. En la barra superior del File Manager, haz clic en el botón **Subir** (ícono de flecha hacia arriba) y selecciona **Archivo**.
-2. Selecciona el archivo **`vete-picking-hostinger.zip`** de tu computadora y espera que termine de subir.
-3. Haz **clic derecho** sobre `vete-picking-hostinger.zip` y selecciona **Extraer** (*Extract*).
+2. Selecciona el archivo **`magaretto-picking-hostinger.zip`** de tu computadora y espera que termine de subir.
+3. Haz **clic derecho** sobre `magaretto-picking-hostinger.zip` y selecciona **Extraer** (*Extract*).
 4. Elige como destino la misma carpeta `public_html` (o deja el punto `.`).
 5. Todos los archivos (`index.html`, `app.js`, `.htaccess`, etc.) quedarán en la raíz de `public_html`.
 6. *(Opcional)* Puedes borrar el archivo `.zip` para no ocupar espacio.
@@ -47,10 +47,10 @@ El paquete incluye:
 
 ### Paso 4: ¡Probar tu Sistema!
 Abre tu navegador e ingresa a tu dominio (ejemplo: `https://tudominio.com`):
-1. Verás la pantalla de inicio de sesión de **VETE**.
+1. Verás la pantalla de inicio de sesión de **MAGARETTO**.
 2. Inicia sesión con:
-   - **Usuario**: `admin`
-   - **Contraseña**: `vete2026` *(o `admin2026`)*
+   - **Usuario**: `admin` / **Contraseña**: `magaretto2026` *(también acepta `vete2026` o `admin2026`)*
+   - O los usuarios registrados en Supabase: `nico` o `maxi`.
 3. Verifica el indicador superior: debe decir **"Base de Datos En Línea"** con punto verde.
 4. Conecta tu pistola lectora o utiliza el lector de cámara / botón de colocación manual y ¡comienza a registrar empaques!
 
@@ -63,4 +63,4 @@ Si en el futuro haces cambios en el código y quieres volver a generar el paquet
 ```bash
 node build.js
 ```
-Esto regenerará automáticamente la carpeta `dist/` y el archivo `vete-picking-hostinger.zip`.
+Esto regenerará automáticamente la carpeta `dist/` y el archivo `magaretto-picking-hostinger.zip`.
