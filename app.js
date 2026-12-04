@@ -1301,6 +1301,589 @@ function parseVeteBarcode(rawBarcode) {
 // Alias para mantener compatibilidad en todo el código
 const parseAgroBarcode = parseVeteBarcode;
 
+// ==============================================================================
+// 1C. CONTROL DE PESO Y DEVOLUCIÓN DE CAJAS (SOLO ADMINISTRATIVOS)
+//     Permite escanear una caja con bajo peso en balanza, ver de quién es,
+//     borrar el escaneo si ya estaba registrada y marcar la devolución hasta
+//     que vuelva a pasar por la línea (reingreso automático o manual).
+// ==============================================================================
+const BoxReturnManager = window.BoxReturnManager = {
+  storageKey: 'magaretto_devoluciones_v1',
+  returns: [],
+  currentLookup: null,
+  filterMode: 'pendiente', // 'pendiente' | 'todas'
+
+  isOpen() {
+    const modal = document.getElementById('modalReturnBox');
+    return !!(modal && modal.classList.contains('open'));
+  },
+
+  loadFromLocalStorage() {
+    try {
+      const raw = localStorage.getItem(this.storageKey);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) this.returns = parsed;
+      }
+    } catch (e) {
+      console.warn('Error leyendo devoluciones locales:', e);
+    }
+  },
+
+  saveToLocalStorage() {
+    try {
+      const capped = (this.returns || []).slice(0, 200);
+      localStorage.setItem(this.storageKey, JSON.stringify(capped));
+    } catch (e) {
+      console.warn('Error guardando devoluciones locales:', e);
+    }
+  },
+
+  handleRemoteUpdate(rawVal) {
+    if (!rawVal) return;
+    try {
+      const parsed = typeof rawVal === 'string' ? JSON.parse(rawVal) : rawVal;
+      if (Array.isArray(parsed)) {
+        this.returns = parsed;
+        this.saveToLocalStorage();
+        this.updatePendingBadge();
+        this.renderHistoryList();
+      }
+    } catch (e) {
+      console.warn('Error procesando devoluciones remotas:', e);
+    }
+  },
+
+  async loadFromSupabase() {
+    if (!AppState.supabaseClient || !AppState.supabaseConnected) return;
+    try {
+      const { data, error } = await AppState.supabaseClient
+        .from('configuracion')
+        .select('id, nombre_empresa')
+        .eq('id', 'devoluciones_log')
+        .maybeSingle();
+
+      if (!error && data && data.nombre_empresa) {
+        this.handleRemoteUpdate(data.nombre_empresa);
+      }
+    } catch (e) {
+      console.warn('Error leyendo devoluciones desde Supabase:', e);
+    }
+  },
+
+  async saveToSupabase() {
+    if (!AppState.supabaseClient || !AppState.supabaseConnected) return;
+    try {
+      const capped = (this.returns || []).slice(0, 200);
+      await AppState.supabaseClient
+        .from('configuracion')
+        .upsert({
+          id: 'devoluciones_log',
+          nombre_empresa: JSON.stringify(capped),
+          updated_at: new Date().toISOString()
+        });
+    } catch (e) {
+      console.warn('Error guardando devoluciones en Supabase:', e);
+    }
+  },
+
+  getPendingCount() {
+    return (this.returns || []).filter(r => r.status === 'pendiente').length;
+  },
+
+  updatePendingBadge() {
+    const count = this.getPendingCount();
+    ['returnPendingBadgeTop', 'returnPendingBadgeScanner', 'returnPendingCountHeader'].forEach(id => {
+      const el = document.getElementById(id);
+      if (el) {
+        el.textContent = count;
+        if (id !== 'returnPendingCountHeader') {
+          el.style.display = count > 0 ? 'inline-flex' : 'none';
+        }
+      }
+    });
+  },
+
+  openModal() {
+    const modal = document.getElementById('modalReturnBox');
+    if (!modal) return;
+    this.currentLookup = null;
+    const input = document.getElementById('returnBoxBarcodeInput');
+    const weightInput = document.getElementById('returnBoxWeightInput');
+    const noteInput = document.getElementById('returnBoxNoteInput');
+    if (input) input.value = '';
+    if (weightInput) weightInput.value = '';
+    if (noteInput) noteInput.value = '';
+    this.renderLookupPlaceholder();
+    this.renderHistoryList();
+    this.updatePendingBadge();
+    modal.classList.add('open');
+    setTimeout(() => {
+      if (input) input.focus();
+    }, 80);
+  },
+
+  closeModal() {
+    const modal = document.getElementById('modalReturnBox');
+    if (modal) modal.classList.remove('open');
+    this.currentLookup = null;
+  },
+
+  renderLookupPlaceholder() {
+    const box = document.getElementById('returnBoxLookupResult');
+    const btnConfirm = document.getElementById('btnConfirmReturnBox');
+    if (btnConfirm) btnConfirm.disabled = true;
+    if (!box) return;
+    box.innerHTML = `
+      <div style="text-align:center; padding:1.5rem 1rem; color:var(--text-muted); border:1px dashed var(--border-color, rgba(255,255,255,0.15)); border-radius:10px;">
+        <i class="fa-solid fa-barcode" style="font-size:1.8rem; opacity:0.5; margin-bottom:0.45rem; display:block;"></i>
+        <div style="font-weight:600; color:var(--text-secondary);">Escaneá o ingresá el código de barras de la caja</div>
+        <div style="font-size:0.8rem; margin-top:4px;">El sistema mostrará el empacador, calidad, calibre, correlativo y verificará si ya fue escaneada para descontarla.</div>
+      </div>
+    `;
+  },
+
+  findMatchingLocalScans(cleanCode, empCode, correlativo) {
+    const poolMap = new Map();
+    const allSources = [
+      ...(AppState.todayScans || []),
+      ...(AppState.recentScans || []),
+      ...(AppState.historicalScansMeta || [])
+    ];
+    const normCode = String(cleanCode || '').trim().toUpperCase();
+    const normEmp = String(empCode || '').replace(/\D/g, '').padStart(4, '0');
+    const normCorr = String(correlativo || '').trim().toUpperCase();
+
+    allSources.forEach(s => {
+      if (!s || !s.id) return;
+      const sBarcode = String(s.codigo_barra_leido || '').trim().toUpperCase();
+      const det = PickingCatalogConfig.extractRecordDetails(s);
+      const sEmp = String(det.empCode || '').replace(/\D/g, '').padStart(4, '0');
+      const sCorr = String(det.correlativo || '').trim().toUpperCase();
+
+      const exactBarcodeMatch = sBarcode && sBarcode === normCode;
+      const empCorrMatch = normCorr && normEmp && sEmp === normEmp && sCorr === normCorr;
+      if (exactBarcodeMatch || empCorrMatch) {
+        poolMap.set(s.id, s);
+      }
+    });
+    return Array.from(poolMap.values()).sort((a, b) => new Date(b.fecha_hora) - new Date(a.fecha_hora));
+  },
+
+  async lookupBarcode(rawCode) {
+    const cleanCode = String(rawCode || '').trim().replace(/[^0-9a-zA-Z]/g, '').toUpperCase();
+    if (!cleanCode) return;
+
+    const input = document.getElementById('returnBoxBarcodeInput');
+    if (input) input.value = cleanCode;
+
+    const parsed = parseVeteBarcode(cleanCode);
+    const normEmp = String(parsed.empCode || '').replace(/\D/g, '').padStart(4, '0');
+    const emp = (AppState.employees || []).find(e =>
+      String(e.codigo_empleado || '').replace(/\D/g, '').padStart(4, '0') === normEmp ||
+      String(e.codigo_empleado || '').trim().toUpperCase() === String(parsed.empCode || '').toUpperCase()
+    );
+
+    let matchedScans = this.findMatchingLocalScans(cleanCode, parsed.empCode, parsed.correlativo);
+
+    // Verificar también en vivo en Supabase por si otra PC/escáner la registró recién
+    if (AppState.supabaseConnected && AppState.supabaseClient) {
+      try {
+        const { data } = await AppState.supabaseClient
+          .from('registros_cajas')
+          .select('*')
+          .eq('codigo_barra_leido', cleanCode)
+          .order('fecha_hora', { ascending: false })
+          .limit(10);
+        if (Array.isArray(data) && data.length > 0) {
+          const merged = new Map();
+          matchedScans.forEach(s => merged.set(s.id, s));
+          data.forEach(d => merged.set(d.id, d));
+          matchedScans = Array.from(merged.values()).sort((a, b) => new Date(b.fecha_hora) - new Date(a.fecha_hora));
+        }
+      } catch (e) {
+        console.warn('Error consultando caja en Supabase:', e);
+      }
+    }
+
+    const existingPendingReturn = (this.returns || []).find(r =>
+      r.status === 'pendiente' &&
+      ((r.codigo_barra && r.codigo_barra === cleanCode) ||
+       (parsed.correlativo && r.emp_code === parsed.empCode && r.correlativo === parsed.correlativo))
+    );
+
+    this.currentLookup = {
+      cleanCode,
+      parsed,
+      employee: emp || null,
+      empName: emp ? emp.nombre_completo : (matchedScans[0]?.empleado_nombre_snapshot || `Operario ${parsed.empCode}`),
+      empDni: emp?.dni_rut || '-',
+      matchedScans,
+      existingPendingReturn
+    };
+
+    this.renderLookupResult();
+  },
+
+  renderLookupResult() {
+    const box = document.getElementById('returnBoxLookupResult');
+    const btnConfirm = document.getElementById('btnConfirmReturnBox');
+    if (!box) return;
+
+    if (!this.currentLookup) {
+      this.renderLookupPlaceholder();
+      return;
+    }
+
+    const { cleanCode, parsed, empName, empDni, matchedScans, existingPendingReturn } = this.currentLookup;
+    const hasScan = matchedScans.length > 0;
+    const firstScan = matchedScans[0] || null;
+    const scanDateStr = firstScan && firstScan.fecha_hora
+      ? `${new Date(firstScan.fecha_hora).toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit', second: '2-digit' })} (${new Date(firstScan.fecha_hora).toLocaleDateString('es-AR')})`
+      : '';
+
+    const statusBanner = hasScan
+      ? `<div style="padding:10px 12px; border-radius:8px; background:rgba(245,158,11,0.14); border:1px solid rgba(245,158,11,0.45); color:#fbbf24; font-size:0.86rem; display:flex; align-items:flex-start; gap:10px;">
+           <i class="fa-solid fa-triangle-exclamation" style="margin-top:2px;"></i>
+           <div>
+             <strong>YA ESCANEADA EN PRODUCCIÓN (${matchedScans.length} ${matchedScans.length === 1 ? 'registro' : 'registros'}):</strong>
+             Escaneada el ${escapeHtml(scanDateStr)} en <strong>${escapeHtml(firstScan.linea_empaque || 'Zona 1')}</strong>.
+             Al confirmar devolución <strong>se borrará ese escaneo</strong> para descontarla y permitir que vuelva a pasar.
+           </div>
+         </div>`
+      : `<div style="padding:10px 12px; border-radius:8px; background:rgba(59,130,246,0.12); border:1px solid rgba(59,130,246,0.35); color:#93c5fd; font-size:0.86rem; display:flex; align-items:flex-start; gap:10px;">
+           <i class="fa-solid fa-circle-info" style="margin-top:2px;"></i>
+           <div>
+             <strong>NO FIGURA ESCANEADA EN PRODUCCIÓN ACTUALMENTE</strong> (o ya fue eliminada).
+             Podés igual marcar la devolución para avisar/registrar al empacador y controlar su reingreso.
+           </div>
+         </div>`;
+
+    const pendingWarn = existingPendingReturn
+      ? `<div style="padding:8px 12px; border-radius:8px; background:rgba(239,68,68,0.14); border:1px solid rgba(239,68,68,0.4); color:#fca5a5; font-size:0.82rem;">
+           <i class="fa-solid fa-clock-rotate-left"></i> <strong>Aviso:</strong> Esta caja ya tiene una devolución marcada como <em>Pendiente</em> desde ${new Date(existingPendingReturn.returned_at).toLocaleTimeString('es-AR')}.
+         </div>`
+      : '';
+
+    box.innerHTML = `
+      <div style="display:flex; flex-direction:column; gap:10px; padding:12px; border-radius:10px; background:var(--bg-elevated, rgba(255,255,255,0.03)); border:1px solid var(--border-color, rgba(255,255,255,0.1));">
+        ${statusBanner}
+        ${pendingWarn}
+        <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(170px, 1fr)); gap:8px;">
+          <div style="padding:8px 10px; border-radius:8px; background:rgba(0,0,0,0.18);">
+            <div style="font-size:0.7rem; color:var(--text-muted); text-transform:uppercase; font-weight:700;">Empacador</div>
+            <div style="font-weight:800; font-size:1rem; color:var(--text-primary);">${escapeHtml(empName)}</div>
+            <div style="font-size:0.75rem; color:var(--accent-primary); font-family:var(--font-mono); font-weight:700;">Cód: ${escapeHtml(parsed.empCode)} · DNI: ${escapeHtml(empDni)}</div>
+          </div>
+          <div style="padding:8px 10px; border-radius:8px; background:rgba(0,0,0,0.18);">
+            <div style="font-size:0.7rem; color:var(--text-muted); text-transform:uppercase; font-weight:700;">Calidad y Calibre</div>
+            <div style="font-weight:800; font-size:0.95rem; color:var(--text-primary);">${escapeHtml(parsed.calidadNombre)} (${escapeHtml(parsed.qualityCode)})</div>
+            <div style="font-size:0.8rem; color:var(--status-success); font-weight:700;">${escapeHtml(parsed.calibreLabel || 'Sin Calibre')} · ${escapeHtml(parsed.tipoCajaNombre)}</div>
+          </div>
+          <div style="padding:8px 10px; border-radius:8px; background:rgba(0,0,0,0.18);">
+            <div style="font-size:0.7rem; color:var(--text-muted); text-transform:uppercase; font-weight:700;">Correlativo y Barra</div>
+            <div style="font-weight:800; font-size:1rem; color:var(--accent-primary); font-family:var(--font-mono);">#${escapeHtml(parsed.correlativo || '----')}</div>
+            <div style="font-size:0.75rem; color:var(--text-muted); font-family:var(--font-mono);">${escapeHtml(cleanCode)}</div>
+          </div>
+        </div>
+      </div>
+    `;
+
+    if (btnConfirm) {
+      btnConfirm.disabled = false;
+      btnConfirm.innerHTML = hasScan
+        ? `<i class="fa-solid fa-rotate-left"></i> Confirmar Devolución y Borrar Escaneo (${matchedScans.length})`
+        : `<i class="fa-solid fa-rotate-left"></i> Marcar Caja como Devuelta`;
+    }
+  },
+
+  async confirmReturn() {
+    if (!this.currentLookup) {
+      showToast('Escaneá primero el código de barra de la caja.', 'warning');
+      return;
+    }
+
+    const { cleanCode, parsed, empName, matchedScans } = this.currentLookup;
+    const weightVal = (document.getElementById('returnBoxWeightInput')?.value || '').trim();
+    const reasonVal = document.getElementById('returnBoxReasonSelect')?.value || 'Bajo peso en balanza';
+    const noteVal = (document.getElementById('returnBoxNoteInput')?.value || '').trim();
+    const fullMotivo = noteVal ? `${reasonVal} · ${noteVal}` : reasonVal;
+
+    // 1. Borrar los registros existentes de esta caja en memoria, IndexedDB, cooldown y Supabase
+    if (matchedScans.length > 0) {
+      const idsToDelete = new Set(matchedScans.map(s => s.id).filter(Boolean));
+      const normCode = cleanCode.toUpperCase();
+
+      AppState.todayScans = (AppState.todayScans || []).filter(s => !idsToDelete.has(s.id) && String(s.codigo_barra_leido || '').toUpperCase() !== normCode);
+      AppState.recentScans = (AppState.recentScans || []).filter(s => !idsToDelete.has(s.id) && String(s.codigo_barra_leido || '').toUpperCase() !== normCode);
+      AppState.historicalScansMeta = (AppState.historicalScansMeta || []).filter(s => !idsToDelete.has(s.id) && String(s.codigo_barra_leido || '').toUpperCase() !== normCode);
+
+      if (typeof MultiZoneScannerManager !== 'undefined' && MultiZoneScannerManager.lastTimeByScopeKey) {
+        Object.keys(MultiZoneScannerManager.lastTimeByScopeKey).forEach(k => {
+          if (k.endsWith(`__${cleanCode}`) || k.endsWith(`__${normCode}`)) {
+            delete MultiZoneScannerManager.lastTimeByScopeKey[k];
+          }
+        });
+      }
+
+      if (DB && DB.db) {
+        try {
+          const tx = DB.db.transaction(['scans_queue'], 'readwrite');
+          const store = tx.objectStore('scans_queue');
+          const req = store.getAll();
+          req.onsuccess = () => {
+            (req.result || []).forEach(item => {
+              if (idsToDelete.has(item.id) || String(item.codigo_barra_leido || '').toUpperCase() === normCode) {
+                if (item.local_id) store.delete(item.local_id);
+              }
+            });
+          };
+        } catch (_) {}
+      }
+
+      if (AppState.supabaseConnected && AppState.supabaseClient) {
+        try {
+          const remoteIds = Array.from(idsToDelete).filter(id => !String(id).startsWith('scan_') && !String(id).startsWith('waste_'));
+          if (remoteIds.length > 0) {
+            await AppState.supabaseClient.from('registros_cajas').delete().in('id', remoteIds);
+          }
+          // Respaldo adicional por código exacto de barra hoy por si el ID local difería
+          const todayIso = new Date().toISOString().split('T')[0];
+          await AppState.supabaseClient.from('registros_cajas').delete().eq('codigo_barra_leido', cleanCode).eq('fecha_dia', todayIso);
+        } catch (err) {
+          console.warn('Error borrando registro devuelto en Supabase:', err);
+        }
+      }
+    }
+
+    // 2. Registrar la devolución marcada por el administrativo
+    const returnEntry = {
+      id: 'ret_' + Date.now() + '_' + Math.random().toString(36).substr(2, 4),
+      codigo_barra: cleanCode,
+      emp_code: parsed.empCode,
+      emp_name: empName,
+      calidad: parsed.calidadNombre,
+      calibre: parsed.calibreLabel || parsed.calibreCode || '',
+      correlativo: parsed.correlativo || '',
+      envase: parsed.tipoCajaNombre || '',
+      peso_observado: weightVal,
+      motivo: fullMotivo,
+      had_existing_scan: matchedScans.length > 0,
+      deleted_count: matchedScans.length,
+      returned_by: AppState.currentUser?.nombre_completo || AppState.currentUser?.username || 'Administrativo',
+      returned_at: new Date().toISOString(),
+      status: 'pendiente',
+      reentered_at: null
+    };
+
+    this.returns.unshift(returnEntry);
+    this.saveToLocalStorage();
+    this.saveToSupabase();
+    this.updatePendingBadge();
+    this.renderHistoryList();
+    updateAllDashboardStats();
+    renderLiveScansList();
+
+    SoundSynth.playSuccessBeep();
+    const deletedMsg = matchedScans.length > 0
+      ? `Escaneo eliminado (${matchedScans.length}) para permitir su reingreso.`
+      : 'Registrada en control de devoluciones.';
+    showToast(`↩️ Caja #${parsed.correlativo || cleanCode} devuelta a ${empName}. ${deletedMsg}`, 'warning');
+
+    // Resetear input listo para escanear otra caja
+    this.currentLookup = null;
+    const input = document.getElementById('returnBoxBarcodeInput');
+    const weightIn = document.getElementById('returnBoxWeightInput');
+    const noteIn = document.getElementById('returnBoxNoteInput');
+    if (input) { input.value = ''; input.focus(); }
+    if (weightIn) weightIn.value = '';
+    if (noteIn) noteIn.value = '';
+    this.renderLookupPlaceholder();
+  },
+
+  markReenteredIfPending(empCode, correlativo, cleanCode, timestampIso) {
+    const normEmp = String(empCode || '').replace(/\D/g, '').padStart(4, '0');
+    const normCorr = String(correlativo || '').trim().toUpperCase();
+    const normCode = String(cleanCode || '').trim().toUpperCase();
+
+    let updated = false;
+    (this.returns || []).forEach(r => {
+      if (r.status !== 'pendiente') return;
+      const rEmp = String(r.emp_code || '').replace(/\D/g, '').padStart(4, '0');
+      const rCorr = String(r.correlativo || '').trim().toUpperCase();
+      const rCode = String(r.codigo_barra || '').trim().toUpperCase();
+      if ((normCode && rCode === normCode) || (normCorr && normEmp && rEmp === normEmp && rCorr === normCorr)) {
+        r.status = 'reingresada';
+        r.reentered_at = timestampIso || new Date().toISOString();
+        updated = true;
+      }
+    });
+
+    if (updated) {
+      this.saveToLocalStorage();
+      this.saveToSupabase();
+      this.updatePendingBadge();
+      if (this.isOpen()) this.renderHistoryList();
+      showToast(`🔄 Caja devuelta #${normCorr || normCode} volvió a pasar y quedó marcada como Reingresada.`, 'success');
+    }
+    return updated;
+  },
+
+  markManualReentered(returnId) {
+    const item = (this.returns || []).find(r => r.id === returnId);
+    if (!item) return;
+    item.status = 'reingresada';
+    item.reentered_at = new Date().toISOString();
+    this.saveToLocalStorage();
+    this.saveToSupabase();
+    this.updatePendingBadge();
+    this.renderHistoryList();
+    showToast(`✅ Devolución #${item.correlativo || item.codigo_barra} marcada como reingresada.`, 'success');
+  },
+
+  deleteReturnEntry(returnId) {
+    this.returns = (this.returns || []).filter(r => r.id !== returnId);
+    this.saveToLocalStorage();
+    this.saveToSupabase();
+    this.updatePendingBadge();
+    this.renderHistoryList();
+  },
+
+  setFilterMode(mode) {
+    this.filterMode = mode;
+    const btnPend = document.getElementById('btnFilterReturnsPending');
+    const btnAll = document.getElementById('btnFilterReturnsAll');
+    if (btnPend) btnPend.classList.toggle('btn-primary', mode === 'pendiente');
+    if (btnPend) btnPend.classList.toggle('btn-secondary', mode !== 'pendiente');
+    if (btnAll) btnAll.classList.toggle('btn-primary', mode === 'todas');
+    if (btnAll) btnAll.classList.toggle('btn-secondary', mode !== 'todas');
+    this.renderHistoryList();
+  },
+
+  renderHistoryList() {
+    const tbody = document.getElementById('returnBoxHistoryBody');
+    if (!tbody) return;
+
+    const list = this.filterMode === 'pendiente'
+      ? (this.returns || []).filter(r => r.status === 'pendiente')
+      : (this.returns || []);
+
+    if (list.length === 0) {
+      tbody.innerHTML = `
+        <tr>
+          <td colspan="6" style="text-align:center; padding:1.4rem; color:var(--text-muted);">
+            ${this.filterMode === 'pendiente' ? 'No hay cajas devueltas pendientes de reingreso.' : 'No hay devoluciones registradas aún.'}
+          </td>
+        </tr>
+      `;
+      return;
+    }
+
+    tbody.innerHTML = list.slice(0, 40).map(r => {
+      const retDate = new Date(r.returned_at);
+      const timeStr = isNaN(retDate.getTime()) ? '-' : retDate.toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit' });
+      const isPending = r.status === 'pendiente';
+      const reTimeStr = r.reentered_at ? new Date(r.reentered_at).toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit' }) : '';
+      const statusBadge = isPending
+        ? `<span class="ui-badge ui-badge-warning"><i class="fa-solid fa-clock"></i> Pendiente</span>`
+        : `<span class="ui-badge ui-badge-success"><i class="fa-solid fa-check"></i> Reingresada ${reTimeStr}</span>`;
+
+      return `
+        <tr>
+          <td style="font-family:var(--font-mono); font-size:0.8rem;">
+            <div><strong>#${escapeHtml(r.correlativo || '-')}</strong></div>
+            <div style="color:var(--text-muted); font-size:0.72rem;">${escapeHtml(r.codigo_barra)}</div>
+          </td>
+          <td>
+            <div style="font-weight:700; font-size:0.85rem;">${escapeHtml(r.emp_name)}</div>
+            <div style="font-size:0.72rem; color:var(--accent-primary); font-family:var(--font-mono);">Cód: ${escapeHtml(r.emp_code)}</div>
+          </td>
+          <td style="font-size:0.8rem;">
+            <div>${escapeHtml(r.calidad)} · <strong>${escapeHtml(r.calibre || '-')}</strong></div>
+            <div style="font-size:0.72rem; color:var(--text-muted);">${escapeHtml(r.motivo)}${r.peso_observado ? ` (${escapeHtml(r.peso_observado)})` : ''}</div>
+          </td>
+          <td style="font-size:0.78rem; color:var(--text-secondary);">
+            <div>${timeStr}</div>
+            <div style="font-size:0.7rem; color:var(--text-muted);">${r.had_existing_scan ? 'Escaneo borrado ✓' : 'Sin escaneo previo'}</div>
+          </td>
+          <td>${statusBadge}</td>
+          <td style="text-align:right; white-space:nowrap;">
+            ${isPending ? `<button type="button" class="btn-secondary btn-sm" style="padding:3px 8px; font-size:0.74rem;" onclick="BoxReturnManager.markManualReentered('${r.id}')" title="Marcar manualmente que la caja volvió a pasar"><i class="fa-solid fa-check"></i> Reingresó</button>` : ''}
+            <button type="button" class="btn-action-sm btn-delete-user" onclick="BoxReturnManager.deleteReturnEntry('${r.id}')" title="Eliminar del historial">
+              <i class="fa-solid fa-trash"></i>
+            </button>
+          </td>
+        </tr>
+      `;
+    }).join('');
+  },
+
+  init() {
+    this.loadFromLocalStorage();
+    this.updatePendingBadge();
+
+    ['btnTopbarReturnBox', 'btnScannerReturnBox'].forEach(id => {
+      const btn = document.getElementById(id);
+      if (btn) btn.addEventListener('click', () => this.openModal());
+    });
+
+    const btnClose = document.getElementById('btnCloseReturnBoxModal');
+    const btnCancel = document.getElementById('btnCancelReturnBoxModal');
+    [btnClose, btnCancel].forEach(b => {
+      if (b) b.addEventListener('click', () => this.closeModal());
+    });
+
+    const modal = document.getElementById('modalReturnBox');
+    if (modal) {
+      modal.addEventListener('click', (e) => {
+        if (e.target === modal) this.closeModal();
+      });
+    }
+
+    const input = document.getElementById('returnBoxBarcodeInput');
+    if (input) {
+      let autoLookupTimer = null;
+      input.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          e.stopPropagation();
+          clearTimeout(autoLookupTimer);
+          this.lookupBarcode(input.value);
+        }
+      });
+      input.addEventListener('input', () => {
+        clearTimeout(autoLookupTimer);
+        const clean = String(input.value || '').trim().replace(/[^0-9a-zA-Z]/g, '');
+        if (clean.length >= (PickingCatalogConfig.getExpectedLength() || 11)) {
+          autoLookupTimer = setTimeout(() => this.lookupBarcode(clean), 160);
+        }
+      });
+    }
+
+    const btnLookup = document.getElementById('btnLookupReturnBox');
+    if (btnLookup && input) {
+      btnLookup.addEventListener('click', () => this.lookupBarcode(input.value));
+    }
+
+    const btnCam = document.getElementById('btnCameraReturnBox');
+    if (btnCam) {
+      btnCam.addEventListener('click', () => MobileCameraScanner.open());
+    }
+
+    const btnConfirm = document.getElementById('btnConfirmReturnBox');
+    if (btnConfirm) {
+      btnConfirm.addEventListener('click', () => this.confirmReturn());
+    }
+
+    const btnPend = document.getElementById('btnFilterReturnsPending');
+    const btnAll = document.getElementById('btnFilterReturnsAll');
+    if (btnPend) btnPend.addEventListener('click', () => this.setFilterMode('pendiente'));
+    if (btnAll) btnAll.addEventListener('click', () => this.setFilterMode('todas'));
+
+    this.loadFromSupabase();
+  }
+};
+
 // Empleados iniciales de respaldo con códigos de 4 dígitos (con IDs exactos sincronizados con Supabase)
 const INITIAL_FALLBACK_EMPLOYEES = [
   { id: '49280d93-4242-465b-91c3-bca5c911dfa8', codigo_empleado: '0101', nombre_completo: 'Juan Carlos Mendoza', dni_rut: '28.450.123', telefono: '+54 9 261 455-1122', tarifa_personalizada: 150.00, activo: true },
@@ -2619,9 +3202,9 @@ const MobileCameraScanner = {
     // Procesar código leído por cámara
     handleBarcodeScanned(clean, { origenDispositivo: 'Cámara Celular' });
 
-    // Si NO está activado el modo de escaneo continuo, cerrar la cámara
+    // Si está abierto el modal de devolución por peso o NO está activado escaneo continuo, cerrar cámara
     const chkCont = document.getElementById('chkContinuousScan');
-    if (chkCont && !chkCont.checked) {
+    if ((typeof BoxReturnManager !== 'undefined' && BoxReturnManager.isOpen()) || (chkCont && !chkCont.checked)) {
       this.close();
     }
   },
@@ -2730,6 +3313,7 @@ class DatabaseEngine {
       await this.loadLocalEmployees();
       await PickingCatalogConfig.loadFromSupabase();
       await PackingOptions.loadFromSupabase();
+      if (typeof BoxReturnManager !== 'undefined') await BoxReturnManager.loadFromSupabase();
       await this.loadTodayScans();
       if (typeof window !== 'undefined' && window.FincaManager) {
         await window.FincaManager.loadAllFromSupabase();
@@ -3227,6 +3811,8 @@ class DatabaseEngine {
               PackingOptions.handleRemoteUpdate(payload.new.nombre_empresa);
             } else if (payload.new && payload.new.id === 'picking_catalog') {
               PickingCatalogConfig.handleRemoteUpdate(payload.new.nombre_empresa);
+            } else if (payload.new && payload.new.id === 'devoluciones_log') {
+              if (typeof BoxReturnManager !== 'undefined') BoxReturnManager.handleRemoteUpdate(payload.new.nombre_empresa);
             }
           }
         )
@@ -3445,6 +4031,12 @@ function handleBarcodeScanned(barcode, options = {}) {
   const cleanCode = String(rawToken ? rawToken.cleanCode : (barcode || '')).trim().replace(/[^0-9a-zA-Z]/g, '');
   if (!cleanCode) return;
 
+  // Si el administrativo tiene abierto el modal de Control de Peso / Devolución, derivar ahí el escaneo
+  if (!options.isManual && typeof BoxReturnManager !== 'undefined' && BoxReturnManager.isOpen()) {
+    BoxReturnManager.lookupBarcode(cleanCode);
+    return;
+  }
+
   // Resolver Zona de Marcado (Zona 1/2/3), Escáner (1..6) y Clave Anti-Duplicado por Zona
   const resolved = (typeof MultiZoneScannerManager !== 'undefined')
     ? MultiZoneScannerManager.resolveZoneForScan(rawToken, cleanCode, now, options)
@@ -3616,6 +4208,11 @@ function handleBarcodeScanned(barcode, options = {}) {
 
   // Guardar en la base de datos (Supabase + IndexedDB) y actualizar estado
   DB.recordScan(newRecord);
+
+  // Si la caja había sido devuelta por bajo peso, marcar automáticamente su reingreso al volver a pasar
+  if (!APP_CONFIG.MODO_PRUEBA && typeof BoxReturnManager !== 'undefined') {
+    BoxReturnManager.markReenteredIfPending(parsed.empCode, parsed.correlativo, cleanCode, newRecord.fecha_hora);
+  }
 
   // Calcular conteo y acumulado exacto del día de este empleado
   const empTodayScans = getEmployeeScansToday(matchedEmployee);
@@ -5428,6 +6025,12 @@ const AuthManager = {
         tabScannerBtn.innerHTML = `<span class="nav-tab-main"><i class="fa-solid fa-barcode"></i><span class="nav-tab-label">Estación Escáner</span></span><span class="nav-tab-side"><span class="nav-tab-badge" id="navScannerBadge">${escapeHtml(currentCount)}</span><kbd class="ui-kbd">⌘1</kbd></span>`;
       }
     }
+
+    // Ocultar o mostrar acciones exclusivas por rol (ej: Devolución de Caja solo Administrativos)
+    document.querySelectorAll('[data-roles-action]').forEach(el => {
+      const allowed = (el.dataset.rolesAction || '').split(',').map(r => r.trim());
+      el.style.display = allowed.includes(role) ? '' : 'none';
+    });
 
     // Ocultar grupos de la barra lateral que no tengan ítems visibles
     document.querySelectorAll('.sidebar-group').forEach(group => {
@@ -11991,6 +12594,9 @@ function initializeApp() {
   // 12. Inicializar Catálogo Configurable (Calidades, Calibres, Formato de Barra) y Envases de Jornada
   PickingCatalogConfig.init();
   PackingOptions.init();
+  if (typeof BoxReturnManager !== 'undefined') {
+    BoxReturnManager.init();
+  }
 
   // 12B. Inicializar Gestor de Descarte Manual
   if (typeof DescarteManager !== 'undefined') {

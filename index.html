@@ -26,7 +26,7 @@
     (function() {
       try {
         const isSecureOrLocal = window.location.protocol === 'https:' || window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
-        const TARGET_VERSION = 'v3.9.0';
+        const TARGET_VERSION = 'v3.10.0';
         if (localStorage.getItem('magaretto_ui_version') !== TARGET_VERSION) {
           localStorage.setItem('magaretto_ui_version', TARGET_VERSION);
           localStorage.setItem('magaretto_theme', 'dark');
@@ -427,7 +427,7 @@
 
         <!-- Versión Opcional -->
         <div class="sidebar-version">
-          <span>v3.9.0</span>
+          <span>v3.10.0</span>
         </div>
 
         <!-- Botón de Cerrar Sesión -->
@@ -461,6 +461,13 @@
         </div>
 
         <div class="topbar-right">
+          <!-- Botón Devolución / Control de Peso (Solo Administrativos) -->
+          <button type="button" class="btn-topbar-test-mode" id="btnTopbarReturnBox" data-roles-action="Administrador,Ejecutivo,RRHH" style="display:none; background:rgba(245,158,11,0.16); color:#fbbf24; border:1px solid rgba(245,158,11,0.45); gap:6px;" title="Control de Peso: Escanear caja con bajo peso, ver empacador, borrar escaneo y marcar devolución">
+            <i class="fa-solid fa-scale-unbalanced"></i>
+            <span class="hide-mobile">Devolver Caja</span>
+            <span id="returnPendingBadgeTop" class="ui-badge ui-badge-warning" style="display:none; padding:1px 6px; font-size:11px; font-weight:800;">0</span>
+          </button>
+
           <!-- Botón de Búsqueda Rápida -->
           <button type="button" class="btn-topbar-search" id="btnTopbarSearch" title="Búsqueda rápida (⌘K)" aria-label="Abrir búsqueda rápida">
             <i class="fa-solid fa-magnifying-glass"></i>
@@ -574,6 +581,10 @@
                 </button>
                 <button type="button" class="btn-manual-scan-compact" id="btnManualRegisterModal" title="Colocar caja manualmente si la etiqueta está rota">
                   <i class="fa-solid fa-hand"></i> Colocar manualmente
+                </button>
+                <button type="button" class="btn-manual-scan-compact" id="btnScannerReturnBox" data-roles-action="Administrador,Ejecutivo,RRHH" style="display:none; background:rgba(245,158,11,0.18); color:#fbbf24; border-color:rgba(245,158,11,0.45);" title="Escanear caja por bajo peso para ver empacador, borrar escaneo y devolverla">
+                  <i class="fa-solid fa-scale-unbalanced"></i> Devolver Caja
+                  <span id="returnPendingBadgeScanner" class="ui-badge ui-badge-warning" style="display:none; padding:1px 6px; font-size:11px; font-weight:800; margin-left:4px;">0</span>
                 </button>
               </form>
               <button type="button" class="btn-test-mode-toggle" id="btnToggleTestMode" onclick="toggleTestMode(event)" title="Modo Prueba: Acepta cualquier código de barra de cualquier producto o formato (Alt+T)">
@@ -3248,6 +3259,97 @@
         <button type="button" class="btn-ack-duplicate" id="btnDismissDuplicateAlert" autofocus>
           <i class="fa-solid fa-check"></i> Entendido (ENTER o Escanear Siguiente)
         </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ========================================================================
+       MODAL: CONTROL DE PESO / DEVOLUCIÓN DE CAJA (SOLO ADMINISTRATIVOS)
+       ======================================================================== -->
+  <div class="modal-backdrop" id="modalReturnBox" role="dialog" aria-modal="true">
+    <div class="modal-card modal-card-wide" style="max-width: 860px; max-height: 92vh; overflow-y: auto;">
+      <div class="modal-header">
+        <h3 class="modal-title-group">
+          <span class="card-icon-badge" style="background:rgba(245,158,11,0.18); color:#fbbf24;"><i class="fa-solid fa-scale-unbalanced"></i></span>
+          <span>Control de Peso y Devolución de Caja</span>
+          <span class="ui-badge ui-badge-warning" style="margin-left:6px;">Pendientes: <strong id="returnPendingCountHeader">0</strong></span>
+        </h3>
+        <button type="button" class="btn-close-modal" id="btnCloseReturnBoxModal" aria-label="Cerrar modal">&times;</button>
+      </div>
+
+      <div class="modal-body" style="padding: 1.25rem; display:flex; flex-direction:column; gap:1rem;">
+        <!-- Buscador / Lector de caja a devolver -->
+        <div style="display:flex; flex-wrap:wrap; gap:8px; align-items:center;">
+          <input type="text" id="returnBoxBarcodeInput" class="form-control input-mono-lg" placeholder="Escanear código de barra de la caja aquí..." autocomplete="off" style="flex:1 1 260px; font-weight:700; letter-spacing:0.05em;">
+          <button type="button" class="btn-primary" id="btnLookupReturnBox">
+            <i class="fa-solid fa-magnifying-glass"></i> Ver Info
+          </button>
+          <button type="button" class="btn-secondary" id="btnCameraReturnBox" title="Escanear con cámara">
+            <i class="fa-solid fa-camera"></i> Cámara
+          </button>
+        </div>
+
+        <!-- Resultado de búsqueda + datos de la caja y estado en DB -->
+        <div id="returnBoxLookupResult"></div>
+
+        <!-- Datos de devolución (opcionales) -->
+        <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(180px, 1fr)); gap:10px;">
+          <div class="form-group" style="margin-bottom:0;">
+            <label class="form-label" for="returnBoxReasonSelect">Motivo de Devolución</label>
+            <select id="returnBoxReasonSelect" class="form-control">
+              <option value="Bajo peso en balanza" selected>Bajo peso en balanza</option>
+              <option value="Exceso de peso">Exceso de peso</option>
+              <option value="Calidad / Selección incorrecta">Calidad / Selección incorrecta</option>
+              <option value="Calibre incorrecto">Calibre incorrecto</option>
+              <option value="Etiqueta mal pegada / dañada">Etiqueta mal pegada / dañada</option>
+            </select>
+          </div>
+          <div class="form-group" style="margin-bottom:0;">
+            <label class="form-label" for="returnBoxWeightInput">Peso Observado (Opcional)</label>
+            <input type="text" id="returnBoxWeightInput" class="form-control" placeholder="Ej: 9.4 kg">
+          </div>
+          <div class="form-group" style="margin-bottom:0;">
+            <label class="form-label" for="returnBoxNoteInput">Observación (Opcional)</label>
+            <input type="text" id="returnBoxNoteInput" class="form-control" placeholder="Ej: Faltan 2 cabezas...">
+          </div>
+        </div>
+
+        <div style="display:flex; justify-content:flex-end; gap:10px; flex-wrap:wrap;">
+          <button type="button" class="btn-secondary" id="btnCancelReturnBoxModal">Cerrar</button>
+          <button type="button" class="btn-primary" id="btnConfirmReturnBox" style="background:#d97706; border-color:#f59e0b;" disabled>
+            <i class="fa-solid fa-rotate-left"></i> Confirmar Devolución y Borrar Escaneo
+          </button>
+        </div>
+
+        <!-- Historial de cajas devueltas -->
+        <div style="border-top:1px solid var(--border-color, rgba(255,255,255,0.1)); padding-top:1rem;">
+          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:0.65rem;">
+            <div style="font-weight:700; font-size:0.9rem; color:var(--text-primary);">
+              <i class="fa-solid fa-clock-rotate-left"></i> Registro de Cajas Devueltas (Control de Reingreso)
+            </div>
+            <div style="display:flex; gap:6px;">
+              <button type="button" class="btn-primary btn-sm" id="btnFilterReturnsPending">Solo Pendientes</button>
+              <button type="button" class="btn-secondary btn-sm" id="btnFilterReturnsAll">Todas</button>
+            </div>
+          </div>
+          <div class="table-responsive" style="max-height:240px; overflow-y:auto;">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Correlativo / Barra</th>
+                  <th>Empacador</th>
+                  <th>Detalle / Motivo</th>
+                  <th>Devuelta</th>
+                  <th>Estado</th>
+                  <th style="text-align:right;">Acciones</th>
+                </tr>
+              </thead>
+              <tbody id="returnBoxHistoryBody">
+                <!-- Filas dinámicas -->
+              </tbody>
+            </table>
+          </div>
+        </div>
       </div>
     </div>
   </div>
