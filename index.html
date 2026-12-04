@@ -26,7 +26,7 @@
     (function() {
       try {
         const isSecureOrLocal = window.location.protocol === 'https:' || window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
-        const TARGET_VERSION = 'v3.8.0';
+        const TARGET_VERSION = 'v3.9.0';
         if (localStorage.getItem('magaretto_ui_version') !== TARGET_VERSION) {
           localStorage.setItem('magaretto_ui_version', TARGET_VERSION);
           localStorage.setItem('magaretto_theme', 'dark');
@@ -427,7 +427,7 @@
 
         <!-- Versión Opcional -->
         <div class="sidebar-version">
-          <span>v3.4.9</span>
+          <span>v3.9.0</span>
         </div>
 
         <!-- Botón de Cerrar Sesión -->
@@ -1094,26 +1094,29 @@
                       <button type="button" class="dash-multiselect-action-btn" id="btnQualityClear">Limpiar</button>
                     </div>
                     <div class="dash-multiselect-list" id="listDashQuality">
-                      <label class="dash-multiselect-item">
-                        <input type="checkbox" value="000" checked>
-                        <span class="dash-multiselect-item-badge ui-badge-info">000</span>
-                        <span>Primera</span>
-                      </label>
-                      <label class="dash-multiselect-item">
-                        <input type="checkbox" value="002" checked>
-                        <span class="dash-multiselect-item-badge ui-badge-success">002</span>
-                        <span>Segunda</span>
-                      </label>
-                      <label class="dash-multiselect-item">
-                        <input type="checkbox" value="003" checked>
-                        <span class="dash-multiselect-item-badge ui-badge-violet">003</span>
-                        <span>Araña</span>
-                      </label>
-                      <label class="dash-multiselect-item">
-                        <input type="checkbox" value="DESCARTE" checked>
-                        <span class="dash-multiselect-item-badge ui-badge-danger">DESC</span>
-                        <span>Descarte</span>
-                      </label>
+                      <!-- Generado dinámicamente desde PickingCatalogConfig -->
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Calibre 3 al 10 (Multi-Selección) -->
+              <div class="dash-filter-item">
+                <label class="dash-filter-label">
+                  <i class="fa-solid fa-ruler-horizontal"></i> Calibre (3 al 10)
+                </label>
+                <div class="dash-multiselect-wrap" id="wrapDashFilterCalibre">
+                  <button type="button" class="dash-multiselect-btn" id="btnDashFilterCalibre">
+                    <span class="dash-multiselect-label-text" id="labelDashFilterCalibre">Todos (3 al 10)</span>
+                    <i class="fa-solid fa-chevron-down dash-multiselect-chevron"></i>
+                  </button>
+                  <div class="dash-multiselect-dropdown" id="dropdownDashCalibre">
+                    <div class="dash-multiselect-actions">
+                      <button type="button" class="dash-multiselect-action-btn" id="btnCalibreSelectAll">Seleccionar Todos</button>
+                      <button type="button" class="dash-multiselect-action-btn" id="btnCalibreClear">Limpiar</button>
+                    </div>
+                    <div class="dash-multiselect-list" id="listDashCalibre">
+                      <!-- Generado dinámicamente desde PickingCatalogConfig -->
                     </div>
                   </div>
                 </div>
@@ -1215,7 +1218,7 @@
             <div class="dash-filters-row-actions">
               <div class="dash-search-wrap">
                 <i class="fa-solid fa-magnifying-glass dash-search-icon"></i>
-                <input type="text" id="dashSearchInput" class="dash-input dash-search-input-field" placeholder="Filtrar en vivo por código 7 dígitos, empacador, DNI o envase...">
+                <input type="text" id="dashSearchInput" class="dash-input dash-search-input-field" placeholder="Buscar por correlativo (#0002), código completo, calibre (3-10), empacador o envase...">
               </div>
               <button type="button" class="btn-secondary dash-btn-reset-filters" id="btnResetDashboardFilters">
                 <i class="fa-solid fa-rotate-left"></i> Restablecer Filtros
@@ -1297,7 +1300,7 @@
                 </div>
                 <div class="bento-kv-list">
                   <div class="bento-kv-row is-primary">
-                    <span class="bento-kv-label mono"><span class="bento-dot red"></span> Araña (03)</span>
+                    <span class="bento-kv-label mono"><span class="bento-dot red"></span> Arañadita (3)</span>
                     <span class="bento-kv-val" id="dashKpiAranaBoxes">0</span>
                   </div>
                   <div class="bento-kv-row">
@@ -1305,7 +1308,7 @@
                     <span class="bento-kv-val" id="dashBentoWasteManual">0</span>
                   </div>
                   <div class="bento-kv-row">
-                    <span class="bento-kv-label mono"><span class="bento-dot dim"></span> % Araña</span>
+                    <span class="bento-kv-label mono"><span class="bento-dot dim"></span> % Arañadita</span>
                     <span class="bento-kv-val" id="dashKpiAranaPct">0%</span>
                   </div>
                 </div>
@@ -1330,24 +1333,24 @@
               <div class="bento-card">
                 <div class="bento-card-header">
                   <span class="bento-title">ÍNDICE DE CALIDAD</span>
-                  <span class="bento-meta-right">calidad 1ª</span>
+                  <span class="bento-meta-right">categorías</span>
                 </div>
                 <div class="bento-hero-row">
                   <span class="bento-hero-val" id="dashBentoQualityIndex">0.00</span>
                   <span class="bento-delta up" id="dashKpiPrimeraPct">0%</span>
                 </div>
-                <div class="bento-kv-list">
+                <div class="bento-kv-list" id="dashBentoQualityKvList">
                   <div class="bento-kv-row is-primary">
-                    <span class="bento-kv-label">Primera (01)</span>
+                    <span class="bento-kv-label">Categoría 1 (1)</span>
                     <span class="bento-kv-val" id="dashKpiPrimeraBoxes">0</span>
                   </div>
                   <div class="bento-kv-row">
-                    <span class="bento-kv-label">Segunda (02)</span>
+                    <span class="bento-kv-label">Cat 2 (2)</span>
                     <span class="bento-kv-val" id="dashKpiSegundaBoxes">0</span>
                   </div>
                   <div class="bento-kv-row">
-                    <span class="bento-kv-label">Part. Segunda</span>
-                    <span class="bento-kv-val"><span id="dashKpiSegundaPct">0%</span> · <span id="dashBentoFidelityVal">0.00</span></span>
+                    <span class="bento-kv-label">Arañadita (3) · Industria (4)</span>
+                    <span class="bento-kv-val">0 · 0</span>
                   </div>
                 </div>
               </div>
@@ -1394,6 +1397,22 @@
 
           </div>
 
+          <!-- Distribución por Calibre (3 al 10) -->
+          <div class="dash-card bento-card dash-section-gap">
+            <div class="dash-card-header">
+              <div class="dash-card-title">
+                <div class="card-icon-badge"><i class="fa-solid fa-ruler-horizontal"></i></div>
+                <span class="bento-title">PRODUCCIÓN POR CALIBRE (3 AL 10)</span>
+              </div>
+              <span class="bento-meta-right" id="dashCalibreTotalBadge">0 con calibre</span>
+            </div>
+            <div class="card-body" style="padding:1rem;">
+              <div id="dashCalibreBreakdown" style="display:grid; grid-template-columns:repeat(auto-fit, minmax(130px, 1fr)); gap:10px;">
+                <!-- Inyectado dinámicamente vía JS -->
+              </div>
+            </div>
+          </div>
+
           <!-- Tabla Detallada de Cantidad de Cajas por Empleado -->
           <div class="dash-card bento-card dash-section-gap">
             <div class="dash-card-header">
@@ -1407,17 +1426,18 @@
               <div class="table-responsive table-flush">
                 <table class="data-table" id="dashEmployeesTable">
                   <thead>
-                    <tr>
+                    <tr id="dashEmployeesTableHeadRow">
                       <th class="text-center" style="width: 5%;">#</th>
                       <th>Empacador</th>
                       <th>Identificación</th>
                       <th class="text-center">Total Cajas</th>
-                      <th class="text-center">Primera (01)</th>
-                      <th class="text-center">Segunda (02)</th>
-                      <th class="text-center">Araña (03)</th>
+                      <th class="text-center">Cat 1 (1)</th>
+                      <th class="text-center">Cat 2 (2)</th>
+                      <th class="text-center">Arañadita (3)</th>
+                      <th class="text-center">Industria (4)</th>
                       <th class="text-center">Descarte</th>
-                      <th>Envases Utilizados</th>
-                      <th class="text-center" style="width: 11%;">% Planta</th>
+                      <th>Calibres y Envases</th>
+                      <th class="text-center" style="width: 10%;">% Planta</th>
                       <th class="text-right">Subtotal Est.</th>
                     </tr>
                   </thead>
@@ -1443,11 +1463,12 @@
                 <table class="data-table" id="dashAuditTable">
                   <thead>
                     <tr>
-                      <th>Código de Barra (6 Dígitos)</th>
+                      <th>Código de Barra</th>
                       <th>Correlativo</th>
                       <th>Fecha y Hora</th>
                       <th>Empacador</th>
                       <th>Calidad</th>
+                      <th>Calibre</th>
                       <th>Envase Registrado</th>
                       <th>Línea / Origen</th>
                     </tr>
@@ -1666,10 +1687,10 @@
               <span>Envases de la Jornada:</span>
             </div>
             <div class="config-h-controls">
-              <!-- Selector Calidad Primera (000 / 01) -->
+              <!-- Selector Calidad Categoría 1 (1) -->
               <div class="config-h-item">
                 <label for="selectEnvasePrimera" class="envase-label-primera">
-                  <i class="fa-solid fa-medal"></i> 1ª (Primera):
+                  <i class="fa-solid fa-medal"></i> Categoría 1 (1):
                 </label>
                 <select id="selectEnvasePrimera" class="form-control config-h-select">
                   <option value="Caja 10 kgs." selected>Caja 10 kgs.</option>
@@ -1677,10 +1698,10 @@
                 </select>
               </div>
 
-              <!-- Selector Calidad Segunda (002 / 02) -->
+              <!-- Selector Calidad Cat 2 (2) -->
               <div class="config-h-item">
                 <label for="selectEnvaseSegunda" class="envase-label-segunda">
-                  <i class="fa-solid fa-tags"></i> 2ª (Segunda):
+                  <i class="fa-solid fa-tags"></i> Cat 2 (2):
                 </label>
                 <select id="selectEnvaseSegunda" class="form-control config-h-select">
                   <option value="Caja 10 kgs." selected>Caja 10 kgs.</option>
@@ -1776,6 +1797,151 @@
               </div>
             </div>
 
+          </div>
+
+          <!-- CONFIGURACIÓN DE ESTRUCTURA DE BARRAS, CALIDADES Y CALIBRES (3 AL 10) -->
+          <div class="side-card side-card-auto" style="margin-bottom: 1.5rem;">
+            <div class="card-header">
+              <div class="card-title section-title-group">
+                <div class="card-icon-badge"><i class="fa-solid fa-barcode"></i></div>
+                <span>Formato de Código de Barras, Calidades y Calibres (Configurable)</span>
+              </div>
+              <span class="ui-badge ui-badge-info" id="cfgBarcodeTotalLenBadge">11 dígitos</span>
+            </div>
+
+            <div class="card-body settings-card-body" style="display:flex; flex-direction:column; gap:1.4rem;">
+
+              <!-- 1. Estructura y longitudes del código de barras -->
+              <div style="padding:1rem; border-radius:12px; background:var(--bg-elevated, rgba(255,255,255,0.03)); border:1px solid var(--border-color, rgba(255,255,255,0.08));">
+                <div style="font-weight:700; font-size:0.92rem; margin-bottom:0.75rem; color:var(--text-primary); display:flex; align-items:center; gap:8px;">
+                  <i class="fa-solid fa-sliders"></i>
+                  <span>1. Estructura del Código de Barras y Regla Anti-Duplicidad</span>
+                </div>
+
+                <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(150px, 1fr)); gap:12px;">
+                  <div class="form-group" style="margin-bottom:0;">
+                    <label class="form-label" for="cfgBarcodeOrderPreset">Orden de los Campos</label>
+                    <select id="cfgBarcodeOrderPreset" class="form-control">
+                      <option value="calidad,calibre,empacador,correlativo" selected>Calidad → Calibre → Empacador → Correlativo</option>
+                      <option value="empacador,calidad,calibre,correlativo">Empacador → Calidad → Calibre → Correlativo</option>
+                      <option value="calibre,calidad,empacador,correlativo">Calibre → Calidad → Empacador → Correlativo</option>
+                      <option value="correlativo,calidad,calibre,empacador">Correlativo → Calidad → Calibre → Empacador</option>
+                    </select>
+                  </div>
+
+                  <div class="form-group" style="margin-bottom:0;">
+                    <label class="form-label" for="cfgSegLenCalidad">Dígitos Calidad</label>
+                    <input type="number" id="cfgSegLenCalidad" class="form-control" value="1" min="1" max="4">
+                  </div>
+
+                  <div class="form-group" style="margin-bottom:0;">
+                    <label class="form-label" for="cfgSegLenCalibre">Dígitos Calibre</label>
+                    <input type="number" id="cfgSegLenCalibre" class="form-control" value="2" min="0" max="4">
+                  </div>
+
+                  <div class="form-group" style="margin-bottom:0;">
+                    <label class="form-label" for="cfgSegLenEmpacador">Dígitos Empacador</label>
+                    <input type="number" id="cfgSegLenEmpacador" class="form-control" value="4" min="1" max="6">
+                  </div>
+
+                  <div class="form-group" style="margin-bottom:0;">
+                    <label class="form-label" for="cfgSegLenCorrelativo">Dígitos Correlativo</label>
+                    <input type="number" id="cfgSegLenCorrelativo" class="form-control" value="4" min="0" max="8">
+                  </div>
+
+                  <div class="form-group" style="margin-bottom:0;">
+                    <label class="form-label" for="cfgCorrelativoDupScope">Control de Correlativo Duplicado</label>
+                    <select id="cfgCorrelativoDupScope" class="form-control">
+                      <option value="dia" selected>Bloquear por Empacador en la Jornada (Hoy)</option>
+                      <option value="historico">Bloquear por Empacador en Todo el Histórico</option>
+                      <option value="ms_only">Solo Anti-Rebote (Milisegundos)</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div style="display:flex; flex-wrap:wrap; gap:18px; margin-top:0.85rem;">
+                  <label class="form-label" style="display:flex; align-items:center; gap:8px; cursor:pointer; margin:0;">
+                    <input type="checkbox" id="cfgValidateCalibre" class="ui-checkbox" checked style="width:17px; height:17px;">
+                    <span>Validar Calibre contra catálogo activo (3 al 10)</span>
+                  </label>
+                  <label class="form-label" style="display:flex; align-items:center; gap:8px; cursor:pointer; margin:0;">
+                    <input type="checkbox" id="cfgLegacyBarcodeFallback" class="ui-checkbox" checked style="width:17px; height:17px;">
+                    <span>Mantener compatibilidad con etiquetas viejas (7 / 10 dígitos)</span>
+                  </label>
+                </div>
+
+                <div style="margin-top:0.85rem; padding-top:0.75rem; border-top:1px dashed var(--border-color, rgba(255,255,255,0.12));">
+                  <div style="font-size:0.78rem; color:var(--text-muted); margin-bottom:6px; font-weight:600;">Vista previa de decodificación con el formato actual:</div>
+                  <div id="cfgBarcodeSchemaPreview"></div>
+                </div>
+              </div>
+
+              <!-- 2. Catálogo Configurable de Calidades -->
+              <div>
+                <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:0.65rem; flex-wrap:wrap; gap:8px;">
+                  <div>
+                    <div style="font-weight:700; font-size:0.92rem; color:var(--text-primary);">
+                      <i class="fa-solid fa-award"></i> 2. Catálogo de Calidades (Código en Barra y Envase)
+                    </div>
+                    <div class="form-hint" style="margin:0;">Configurá el código numérico de 1 dígito (ej: 1, 2, 3, 4), nombre y envase asignado.</div>
+                  </div>
+                  <button type="button" class="btn-secondary btn-sm" id="btnAddQualityRow">
+                    <i class="fa-solid fa-plus"></i> Agregar Calidad
+                  </button>
+                </div>
+
+                <div class="table-responsive">
+                  <table class="data-table">
+                    <thead>
+                      <tr>
+                        <th style="width:90px; text-align:center;">Cód. Barra</th>
+                        <th>Nombre Calidad</th>
+                        <th style="width:130px;">Abreviatura</th>
+                        <th>Envase Asignado</th>
+                        <th style="width:80px; text-align:center;">Activa</th>
+                        <th style="width:60px; text-align:right;">Quitar</th>
+                      </tr>
+                    </thead>
+                    <tbody id="cfgQualitiesTableBody">
+                      <!-- Generado dinámicamente por PickingCatalogConfig -->
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+
+              <!-- 3. Catálogo Configurable de Calibres (3 al 10) -->
+              <div>
+                <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:0.65rem; flex-wrap:wrap; gap:8px;">
+                  <div>
+                    <div style="font-weight:700; font-size:0.92rem; color:var(--text-primary);">
+                      <i class="fa-solid fa-ruler-horizontal"></i> 3. Catálogo de Calibres Habilitados (3 al 10)
+                    </div>
+                    <div class="form-hint" style="margin:0;">Definí los códigos de 2 dígitos permitidos (ej: 03 al 10) y su etiqueta en reportes.</div>
+                  </div>
+                  <div style="display:flex; align-items:center; gap:6px;">
+                    <input type="text" id="cfgNewCalibreCode" class="form-control" placeholder="Cód (ej: 11)" maxlength="4" style="width:100px; font-family:var(--font-mono);">
+                    <input type="text" id="cfgNewCalibreLabel" class="form-control" placeholder="Nombre (ej: Calibre 11)" style="width:160px;">
+                    <button type="button" class="btn-secondary btn-sm" id="btnAddCalibreRow">
+                      <i class="fa-solid fa-plus"></i> Agregar
+                    </button>
+                  </div>
+                </div>
+
+                <div id="cfgCalibresGrid" style="display:flex; flex-wrap:wrap; gap:8px;">
+                  <!-- Generado dinámicamente por PickingCatalogConfig -->
+                </div>
+              </div>
+
+              <!-- Acciones Guardar / Restablecer -->
+              <div style="display:flex; flex-wrap:wrap; gap:10px; justify-content:flex-end; padding-top:0.5rem; border-top:1px solid var(--border-color, rgba(255,255,255,0.08));">
+                <button type="button" class="btn-secondary" id="btnResetCatalogConfig">
+                  <i class="fa-solid fa-rotate-left"></i> Restablecer Predeterminados
+                </button>
+                <button type="button" class="btn-primary" id="btnSaveCatalogConfig">
+                  <i class="fa-solid fa-floppy-disk"></i> Guardar Formato, Calidades y Calibres
+                </button>
+              </div>
+            </div>
           </div>
 
           <!-- Configuración de 3 Zonas de Marcado y 6 Escáneres en 1 PC -->
@@ -2805,11 +2971,27 @@
           <div class="form-group">
             <label class="form-label" for="manualSelectCalidad">Calidad de la Caja</label>
             <select id="manualSelectCalidad" class="form-control">
-              <option value="000" selected>000 - Primera</option>
-              <option value="002">002 - Segunda</option>
-              <option value="003">003 - Araña</option>
+              <option value="1" selected>1 - Categoría 1 (Caja 10 kgs.)</option>
+              <option value="2">2 - Cat 2 (Caja 10 kgs.)</option>
+              <option value="3">3 - Arañadita (Caja Araña)</option>
+              <option value="4">4 - Industria (Industria / Granel)</option>
             </select>
-            <div class="form-hint" id="manualEnvaseHint">Se asignará el envase configurado para la jornada.</div>
+            <div class="form-hint" id="manualEnvaseHint">Se asignará el envase configurado para esta calidad.</div>
+          </div>
+
+          <div class="form-group">
+            <label class="form-label" for="manualSelectCalibre">Calibre (3 al 10)</label>
+            <select id="manualSelectCalibre" class="form-control">
+              <option value="03">Calibre 3 (03)</option>
+              <option value="04">Calibre 4 (04)</option>
+              <option value="05" selected>Calibre 5 (05)</option>
+              <option value="06">Calibre 6 (06)</option>
+              <option value="07">Calibre 7 (07)</option>
+              <option value="08">Calibre 8 (08)</option>
+              <option value="09">Calibre 9 (09)</option>
+              <option value="10">Calibre 10 (10)</option>
+              <option value="00">Sin calibre (00)</option>
+            </select>
           </div>
 
           <div class="form-group">
@@ -3025,19 +3207,19 @@
         <div class="duplicate-alert-icon-wrap">
           <i class="fa-solid fa-triangle-exclamation"></i>
         </div>
-        <h2>¡ALERTA DE CAJA DUPLICADA!</h2>
-        <p class="duplicate-alert-subtitle">Este código de barra de 10 dígitos ya fue registrado previamente en el sistema hoy.</p>
+        <h2>¡ALERTA DE CORRELATIVO DUPLICADO!</h2>
+        <p class="duplicate-alert-subtitle">Este empacador ya registró este número de correlativo previamente.</p>
       </div>
 
       <div class="duplicate-alert-body">
         <div class="duplicate-correlativo-highlight">
-          <span class="dup-label">CÓDIGO DE BARRA DUPLICADO (10 DÍGITOS)</span>
-          <span class="dup-number" id="dupAlertBarcode">0000000000</span>
+          <span class="dup-label">CÓDIGO DE BARRA DUPLICADO</span>
+          <span class="dup-number" id="dupAlertBarcode">00000000000</span>
         </div>
 
         <div class="duplicate-details-grid">
           <div class="dup-detail-item">
-            <span class="dup-detail-label">N° Correlativo Digital:</span>
+            <span class="dup-detail-label">N° Correlativo:</span>
             <span class="dup-detail-val" id="dupAlertCorrelativo">#0000</span>
           </div>
           <div class="dup-detail-item">
@@ -3049,7 +3231,7 @@
             <span class="dup-detail-val" id="dupAlertTimestamp">--:--:--</span>
           </div>
           <div class="dup-detail-item">
-            <span class="dup-detail-label">Calidad y Envase Original:</span>
+            <span class="dup-detail-label">Calidad, Calibre y Envase:</span>
             <span class="dup-detail-val" id="dupAlertProduct">-</span>
           </div>
         </div>

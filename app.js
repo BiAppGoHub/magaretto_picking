@@ -61,6 +61,7 @@ const AppState = {
   employees: [], // Lista en caché de empleados
   todayScans: [], // Escaneos del día de hoy
   recentScans: [], // Últimos escaneos para el stream en vivo y anti-duplicados
+  historicalScansMeta: [], // Metadatos ligeros históricos para búsqueda y control de correlativo duplicado
   totalHistoricalScans: 0, // Total acumulado histórico de cajas registradas en Supabase
   employeeBoxTotals: {}, // Mapa de cajas históricas por empleado { [id/codigo]: count }
   lastScannedTimeByCode: {}, // Para anti-duplicados por tiempo
@@ -246,15 +247,44 @@ async function hashPassword(plainText) {
 }
 
 // ==============================================================================
-// GESTOR DE ENVASES ACTIVOS DE JORNADA (PRIMERA Y SEGUNDA)
-// El operador selecciona un envase para Primera y un envase para Segunda:
-// - Para PRIMERA (000): 'Caja 10 kgs.' o 'Caja 14 kgs.'
-// - Para SEGUNDA (002): 'Caja 10 kgs.' o 'Caja 14 kgs.'
-// Al escanear un código de barras de 7 dígitos [3d Calidad: 000, 002, 003][4d Personal]:
-// - Si la calidad es '000' (Primera) -> asigna el tipo de envase configurado para Primera.
-// - Si la calidad es '002' (Segunda) -> asigna el tipo de envase configurado para Segunda.
-// Ambos se sincronizan en la nube (Supabase) en tiempo real para todos los dispositivos.
+// 1B. CATÁLOGO CONFIGURABLE DE CALIDADES, CALIBRES Y ESTRUCTURA DE CÓDIGO DE BARRAS
 // ==============================================================================
+// Esquema por defecto (11 dígitos): [Calidad 1d][Calibre 2d][Empacador 4d][Correlativo 4d]
+// Calidades por defecto: 1 = Categoría 1, 2 = Cat 2, 3 = Arañadita, 4 = Industria
+// Calibres por defecto: 03 al 10
+// Totalmente editable en Configuración y sincronizado con Supabase + localStorage.
+// ==============================================================================
+const DEFAULT_BARCODE_SCHEMA = {
+  order: ['calidad', 'calibre', 'empacador', 'correlativo'],
+  lengths: {
+    calidad: 1,
+    calibre: 2,
+    empacador: 4,
+    correlativo: 4
+  },
+  validateCalibre: true,
+  correlativoDupScope: 'dia', // 'dia' | 'historico' | 'ms_only'
+  legacyFallback: true
+};
+
+const DEFAULT_QUALITY_CATALOG = [
+  { id: 'cat1', code: '1', name: 'Categoría 1', shortName: 'Cat 1', defaultBox: 'Caja 10 kgs.', color: '#60A5FA', badgeClass: 'info', active: true, legacyCodes: ['000', '00', '01'] },
+  { id: 'cat2', code: '2', name: 'Cat 2', shortName: 'Cat 2', defaultBox: 'Caja 10 kgs.', color: '#22C55E', badgeClass: 'success', active: true, legacyCodes: ['002', '02'] },
+  { id: 'arana', code: '3', name: 'Arañadita', shortName: 'Arañadita', defaultBox: 'Caja Araña', color: '#A78BFA', badgeClass: 'violet', active: true, legacyCodes: ['003', '03'] },
+  { id: 'industria', code: '4', name: 'Industria', shortName: 'Industria', defaultBox: 'Industria / Granel', color: '#F59E0B', badgeClass: 'warning', active: true, legacyCodes: ['004', '04'] }
+];
+
+const DEFAULT_CALIBRE_CATALOG = [
+  { code: '03', label: 'Calibre 3', numeric: '3', active: true },
+  { code: '04', label: 'Calibre 4', numeric: '4', active: true },
+  { code: '05', label: 'Calibre 5', numeric: '5', active: true },
+  { code: '06', label: 'Calibre 6', numeric: '6', active: true },
+  { code: '07', label: 'Calibre 7', numeric: '7', active: true },
+  { code: '08', label: 'Calibre 8', numeric: '8', active: true },
+  { code: '09', label: 'Calibre 9', numeric: '9', active: true },
+  { code: '10', label: 'Calibre 10', numeric: '10', active: true }
+];
+
 const VALID_PRIMERA_OPTIONS = [
   'Caja 10 kgs.',
   'Caja 14 kgs.'
@@ -265,40 +295,679 @@ const VALID_SEGUNDA_OPTIONS = [
   'Caja 14 kgs.'
 ];
 
+const VALID_BOX_PRESETS = [
+  'Caja 10 kgs.',
+  'Caja 14 kgs.',
+  'Caja Araña',
+  'Industria / Granel',
+  'Bolsa 20 kgs.'
+];
+
+function boxNameToCode(boxName) {
+  const upper = String(boxName || '').toUpperCase();
+  if (upper.includes('DESCARTE')) return 'DESC';
+  if (upper.includes('14')) return '14KG';
+  if (upper.includes('13')) return '13LB';
+  if (upper.includes('20') || upper.includes('BOLSA')) return 'BOLSA20';
+  if (upper.includes('ARAÑ') || upper.includes('ARAN')) return 'ARANA';
+  if (upper.includes('INDUST') || upper.includes('GRANEL')) return 'IND';
+  if (upper.includes('10')) return '10KG';
+  return upper.replace(/[^A-Z0-9]/g, '').substring(0, 12) || '10KG';
+}
+
+const PickingCatalogConfig = window.PickingCatalogConfig = {
+  storageKey: 'magaretto_picking_catalog_v1',
+  schema: JSON.parse(JSON.stringify(DEFAULT_BARCODE_SCHEMA)),
+  qualities: JSON.parse(JSON.stringify(DEFAULT_QUALITY_CATALOG)),
+  calibres: JSON.parse(JSON.stringify(DEFAULT_CALIBRE_CATALOG)),
+
+  loadFromLocalStorage() {
+    try {
+      const raw = localStorage.getItem(this.storageKey);
+      if (raw) {
+        this.applyConfigObject(JSON.parse(raw), false);
+      }
+    } catch (e) {
+      console.warn('Error leyendo catálogo de picking local:', e);
+    }
+  },
+
+  saveToLocalStorage() {
+    try {
+      localStorage.setItem(this.storageKey, JSON.stringify(this.exportConfigObject()));
+    } catch (e) {
+      console.warn('Error guardando catálogo de picking local:', e);
+    }
+  },
+
+  exportConfigObject() {
+    return {
+      schema: this.schema,
+      qualities: this.qualities,
+      calibres: this.calibres,
+      updatedAt: new Date().toISOString()
+    };
+  },
+
+  applyConfigObject(cfg, persistLocal = true) {
+    if (!cfg || typeof cfg !== 'object') return;
+    if (cfg.schema && typeof cfg.schema === 'object') {
+      const validSegments = ['calidad', 'calibre', 'empacador', 'correlativo'];
+      const order = Array.isArray(cfg.schema.order) && cfg.schema.order.length === 4 && validSegments.every(s => cfg.schema.order.includes(s))
+        ? cfg.schema.order
+        : DEFAULT_BARCODE_SCHEMA.order;
+      const rawLens = cfg.schema.lengths || {};
+      this.schema = {
+        order: [...order],
+        lengths: {
+          calidad: Math.max(1, Math.min(4, parseInt(rawLens.calidad, 10) || 1)),
+          calibre: Math.max(0, Math.min(4, isNaN(parseInt(rawLens.calibre, 10)) ? 2 : parseInt(rawLens.calibre, 10))),
+          empacador: Math.max(1, Math.min(6, parseInt(rawLens.empacador, 10) || 4)),
+          correlativo: Math.max(0, Math.min(8, isNaN(parseInt(rawLens.correlativo, 10)) ? 4 : parseInt(rawLens.correlativo, 10)))
+        },
+        validateCalibre: cfg.schema.validateCalibre !== false,
+        correlativoDupScope: ['dia', 'historico', 'ms_only'].includes(cfg.schema.correlativoDupScope)
+          ? cfg.schema.correlativoDupScope
+          : 'dia',
+        legacyFallback: cfg.schema.legacyFallback !== false
+      };
+    }
+
+    if (Array.isArray(cfg.qualities) && cfg.qualities.length > 0) {
+      this.qualities = cfg.qualities
+        .filter(q => q && q.code !== undefined && q.name)
+        .map((q, idx) => ({
+          id: String(q.id || `q_${idx + 1}`),
+          code: String(q.code).trim().toUpperCase(),
+          name: String(q.name).trim(),
+          shortName: String(q.shortName || q.name).trim(),
+          defaultBox: String(q.defaultBox || 'Caja 10 kgs.').trim(),
+          color: q.color || DEFAULT_QUALITY_CATALOG[idx % DEFAULT_QUALITY_CATALOG.length].color,
+          badgeClass: q.badgeClass || DEFAULT_QUALITY_CATALOG[idx % DEFAULT_QUALITY_CATALOG.length].badgeClass,
+          active: q.active !== false,
+          legacyCodes: Array.isArray(q.legacyCodes) ? q.legacyCodes : []
+        }));
+    }
+
+    if (Array.isArray(cfg.calibres) && cfg.calibres.length > 0) {
+      this.calibres = cfg.calibres
+        .filter(c => c && c.code !== undefined)
+        .map(c => {
+          const codeStr = String(c.code).trim().toUpperCase();
+          const numStr = String(c.numeric !== undefined ? c.numeric : (parseInt(codeStr, 10) || codeStr));
+          return {
+            code: codeStr,
+            label: String(c.label || `Calibre ${numStr}`).trim(),
+            numeric: numStr,
+            active: c.active !== false
+          };
+        });
+    }
+
+    if (persistLocal) {
+      this.saveToLocalStorage();
+    }
+  },
+
+  handleRemoteUpdate(rawVal) {
+    if (!rawVal) return;
+    try {
+      const parsed = typeof rawVal === 'string' ? JSON.parse(rawVal) : rawVal;
+      this.applyConfigObject(parsed, true);
+      this.syncAllDependentUI();
+    } catch (e) {
+      console.warn('Error procesando catálogo remoto:', e);
+    }
+  },
+
+  async loadFromSupabase() {
+    if (!AppState.supabaseClient || !AppState.supabaseConnected) return;
+    try {
+      const { data, error } = await AppState.supabaseClient
+        .from('configuracion')
+        .select('id, nombre_empresa')
+        .eq('id', 'picking_catalog')
+        .maybeSingle();
+
+      if (!error && data && data.nombre_empresa) {
+        this.handleRemoteUpdate(data.nombre_empresa);
+      }
+    } catch (e) {
+      console.warn('Error leyendo catálogo desde Supabase:', e);
+    }
+  },
+
+  async saveToSupabase() {
+    if (!AppState.supabaseClient || !AppState.supabaseConnected) return;
+    const payloadStr = JSON.stringify(this.exportConfigObject());
+    try {
+      await AppState.supabaseClient
+        .from('configuracion')
+        .upsert({
+          id: 'picking_catalog',
+          nombre_empresa: payloadStr,
+          updated_at: new Date().toISOString()
+        });
+
+      const qualRows = this.qualities.map(q => ({
+        codigo: q.code,
+        nombre: q.name,
+        descripcion: `${q.name} (${q.defaultBox})`,
+        activo: q.active !== false
+      }));
+      try {
+        await AppState.supabaseClient.from('calidades_producto').upsert(qualRows, { onConflict: 'codigo' });
+      } catch (_) {}
+
+      const calRows = this.calibres.map((c, idx) => ({
+        codigo: c.code,
+        nombre: c.label,
+        orden: parseInt(c.numeric, 10) || idx + 1,
+        activo: c.active !== false
+      }));
+      try {
+        await AppState.supabaseClient.from('calibres_producto').upsert(calRows, { onConflict: 'codigo' });
+      } catch (_) {}
+    } catch (e) {
+      console.warn('Error guardando catálogo en Supabase:', e);
+    }
+  },
+
+  getExpectedLength() {
+    const L = this.schema.lengths;
+    return (L.calidad || 0) + (L.calibre || 0) + (L.empacador || 0) + (L.correlativo || 0);
+  },
+
+  getActiveQualities() {
+    return this.qualities.filter(q => q.active !== false);
+  },
+
+  getActiveCalibres() {
+    return this.calibres.filter(c => c.active !== false);
+  },
+
+  getQualityByCode(rawCode, allowLegacy = true) {
+    const clean = String(rawCode || '').trim().toUpperCase();
+    if (!clean) return null;
+
+    if (clean === 'DESCARTE' || clean === 'DS') {
+      return { id: 'descarte', code: 'DESCARTE', name: 'Descarte', shortName: 'Descarte', defaultBox: 'Descarte', color: '#EF4444', badgeClass: 'danger', active: true, isWaste: true };
+    }
+
+    const activeMatch = this.qualities.find(q => q.active !== false && q.code.toUpperCase() === clean);
+    if (activeMatch) return activeMatch;
+
+    if (allowLegacy) {
+      const legacyMatch = this.qualities.find(q =>
+        Array.isArray(q.legacyCodes) && q.legacyCodes.some(lc => String(lc).toUpperCase() === clean)
+      );
+      if (legacyMatch) return legacyMatch;
+    }
+
+    return null;
+  },
+
+  getCalibreByCode(rawCode) {
+    const clean = String(rawCode || '').trim().toUpperCase();
+    if (!clean) return null;
+    const exact = this.calibres.find(c => c.active !== false && c.code.toUpperCase() === clean);
+    if (exact) return exact;
+    const stripped = clean.replace(/^0+/, '') || '0';
+    return this.calibres.find(c => c.active !== false && (c.numeric === stripped || c.code.replace(/^0+/, '') === stripped)) || null;
+  },
+
+  extractRecordDetails(record) {
+    if (!record) return { empCode: '0000', qualityId: 'cat1', qualityCode: '1', qualityName: 'Categoría 1', qualityShort: 'Cat 1', calibreCode: '', calibreLabel: '', correlativo: '', boxName: 'Caja 10 kgs.' };
+    const barcode = String(record.codigo_barra_leido || '').trim();
+    const parsed = barcode ? parseVeteBarcode(barcode) : null;
+
+    const calCode = String(record.codigo_calidad || parsed?.qualityCode || '').trim().toUpperCase();
+    const calNameRaw = String(record.nombre_calidad || '').trim();
+    const boxRaw = String(record.nombre_tipo_caja || '').trim();
+
+    let qualObj = null;
+    if (calCode === 'DESCARTE' || calCode === 'DS' || calNameRaw.toLowerCase().includes('descarte') || boxRaw.toLowerCase().includes('descarte')) {
+      qualObj = { id: 'descarte', code: 'DESCARTE', name: 'Descarte', shortName: 'Descarte', badgeClass: 'danger', color: '#EF4444', isWaste: true };
+    } else {
+      qualObj = this.getQualityByCode(calCode, true);
+      if (!qualObj && calNameRaw) {
+        const lower = calNameRaw.toLowerCase();
+        qualObj = this.qualities.find(q =>
+          q.name.toLowerCase() === lower ||
+          q.shortName.toLowerCase() === lower ||
+          (q.id === 'cat1' && (lower.includes('primera') || lower.includes('cat 1') || lower.includes('categ'))) ||
+          (q.id === 'cat2' && (lower.includes('segunda') || lower.includes('cat 2'))) ||
+          (q.id === 'arana' && (lower.includes('arañ') || lower.includes('aran'))) ||
+          (q.id === 'industria' && lower.includes('indust'))
+        );
+      }
+      if (!qualObj) {
+        qualObj = this.qualities[0] || DEFAULT_QUALITY_CATALOG[0];
+      }
+    }
+
+    const rawCalibre = String(record.calibre || parsed?.calibreCode || '').trim();
+    const calObj = rawCalibre ? this.getCalibreByCode(rawCalibre) : null;
+    const calibreCode = calObj ? calObj.code : rawCalibre;
+    const calibreLabel = calObj ? calObj.label : (rawCalibre === '00' ? 'Sin Calibre' : (rawCalibre ? `Calibre ${rawCalibre.replace(/^0+/, '') || rawCalibre}` : ''));
+
+    const empCode = String(record.codigo_empleado_extraido || parsed?.empCode || extractEmpCodeFromRecord(record) || '0000').trim();
+    const correlativo = String(record.numero_correlativo || parsed?.correlativo || '').trim();
+
+    return {
+      empCode,
+      quality: qualObj,
+      qualityId: qualObj.id,
+      qualityCode: calCode || qualObj.code,
+      qualityName: calNameRaw || qualObj.name,
+      qualityShort: qualObj.shortName || qualObj.name,
+      calibreCode,
+      calibreLabel,
+      correlativo,
+      boxName: boxRaw || qualObj.defaultBox || 'Caja 10 kgs.'
+    };
+  },
+
+  findDuplicateCorrelativo(empCode, correlativo) {
+    const scope = this.schema.correlativoDupScope || 'dia';
+    if (scope === 'ms_only') return null;
+
+    const normEmp = String(empCode || '').replace(/\D/g, '').padStart(4, '0');
+    const normCorr = String(correlativo || '').trim().toUpperCase();
+    if (!normEmp || !normCorr) return null;
+
+    const pool = scope === 'historico'
+      ? [...(AppState.todayScans || []), ...(AppState.historicalScansMeta || [])]
+      : [...(AppState.todayScans || [])];
+
+    for (const rec of pool) {
+      if (!rec || rec.es_prueba) continue;
+      const details = this.extractRecordDetails(rec);
+      if (details.qualityId === 'descarte') continue;
+      const recEmp = String(details.empCode || '').replace(/\D/g, '').padStart(4, '0');
+      const recCorr = String(details.correlativo || '').trim().toUpperCase();
+      if (recEmp === normEmp && recCorr && recCorr === normCorr) {
+        return rec;
+      }
+    }
+    return null;
+  },
+
+  getSampleBarcode() {
+    const q = (this.qualities.find(x => x.active !== false)?.code || '1').padStart(this.schema.lengths.calidad, '0').slice(0, this.schema.lengths.calidad);
+    const cal = (this.calibres.find(x => x.active !== false)?.code || '05').padStart(this.schema.lengths.calibre, '0').slice(0, this.schema.lengths.calibre);
+    const emp = '2010'.padStart(this.schema.lengths.empacador, '0').slice(-this.schema.lengths.empacador);
+    const corr = '0002'.padStart(this.schema.lengths.correlativo, '0').slice(-this.schema.lengths.correlativo);
+    const map = { calidad: q, calibre: cal, empacador: emp, correlativo: corr };
+    return this.schema.order.map(seg => this.schema.lengths[seg] > 0 ? map[seg] : '').join('');
+  },
+
+  renderSettingsUI() {
+    this.renderSchemaControls();
+    this.renderQualitiesTable();
+    this.renderCalibresGrid();
+    this.renderSchemaPreview();
+  },
+
+  renderSchemaControls() {
+    const L = this.schema.lengths;
+    const setVal = (id, val) => { const el = document.getElementById(id); if (el) el.value = val; };
+    setVal('cfgSegLenCalidad', L.calidad);
+    setVal('cfgSegLenCalibre', L.calibre);
+    setVal('cfgSegLenEmpacador', L.empacador);
+    setVal('cfgSegLenCorrelativo', L.correlativo);
+    setVal('cfgBarcodeOrderPreset', this.schema.order.join(','));
+    setVal('cfgCorrelativoDupScope', this.schema.correlativoDupScope || 'dia');
+
+    const chkValCal = document.getElementById('cfgValidateCalibre');
+    if (chkValCal) chkValCal.checked = this.schema.validateCalibre !== false;
+
+    const chkLegacy = document.getElementById('cfgLegacyBarcodeFallback');
+    if (chkLegacy) chkLegacy.checked = this.schema.legacyFallback !== false;
+  },
+
+  renderSchemaPreview() {
+    const previewEl = document.getElementById('cfgBarcodeSchemaPreview');
+    const lenEl = document.getElementById('cfgBarcodeTotalLenBadge');
+    const totalLen = this.getExpectedLength();
+    if (lenEl) lenEl.textContent = `${totalLen} dígitos`;
+    if (!previewEl) return;
+
+    const sample = this.getSampleBarcode();
+    const parsed = parseVeteBarcode(sample);
+    previewEl.innerHTML = `
+      <div style="display:flex; flex-wrap:wrap; align-items:center; gap:8px;">
+        <code style="font-size:0.95rem; font-weight:800; padding:4px 10px; border-radius:6px; background:rgba(59,130,246,0.14); color:var(--accent-primary); letter-spacing:0.08em;">${escapeHtml(sample)}</code>
+        <span class="ui-badge ui-badge-info">Calidad: <strong>${escapeHtml(parsed.calidadNombre)} (${escapeHtml(parsed.barcodeQualityCode)})</strong></span>
+        ${this.schema.lengths.calibre > 0 ? `<span class="ui-badge ui-badge-success">Calibre: <strong>${escapeHtml(parsed.calibreLabel || parsed.calibreCode)}</strong></span>` : ''}
+        <span class="ui-badge ui-badge-neutral">Emp: <strong>${escapeHtml(parsed.empCode)}</strong></span>
+        ${this.schema.lengths.correlativo > 0 ? `<span class="ui-badge ui-badge-violet">Corr: <strong>#${escapeHtml(parsed.correlativo)}</strong></span>` : ''}
+      </div>
+    `;
+  },
+
+  renderQualitiesTable() {
+    const tbody = document.getElementById('cfgQualitiesTableBody');
+    if (!tbody) return;
+
+    tbody.innerHTML = this.qualities.map((q, idx) => {
+      const boxOptions = Array.from(new Set([...VALID_BOX_PRESETS, q.defaultBox])).map(b =>
+        `<option value="${escapeHtml(b)}" ${q.defaultBox === b ? 'selected' : ''}>${escapeHtml(b)}</option>`
+      ).join('');
+      return `
+        <tr data-qual-idx="${idx}">
+          <td>
+            <input type="text" class="form-control cfg-qual-code" value="${escapeHtml(q.code)}" maxlength="6" style="width:72px; font-family:var(--font-mono); font-weight:700; text-align:center;">
+          </td>
+          <td>
+            <input type="text" class="form-control cfg-qual-name" value="${escapeHtml(q.name)}" placeholder="Ej: Categoría 1">
+          </td>
+          <td>
+            <input type="text" class="form-control cfg-qual-short" value="${escapeHtml(q.shortName || q.name)}" placeholder="Ej: Cat 1" style="width:110px;">
+          </td>
+          <td>
+            <select class="form-control cfg-qual-box">${boxOptions}</select>
+          </td>
+          <td style="text-align:center;">
+            <input type="checkbox" class="ui-checkbox cfg-qual-active" ${q.active !== false ? 'checked' : ''} style="width:18px; height:18px;">
+          </td>
+          <td style="text-align:right;">
+            <button type="button" class="btn-action-sm btn-delete-user" onclick="PickingCatalogConfig.removeQualityRow(${idx})" title="Eliminar calidad" ${this.qualities.length <= 1 ? 'disabled' : ''}>
+              <i class="fa-solid fa-trash"></i>
+            </button>
+          </td>
+        </tr>
+      `;
+    }).join('');
+  },
+
+  addQualityRow() {
+    const nextNum = String(this.qualities.length + 1);
+    this.qualities.push({
+      id: 'q_' + Date.now(),
+      code: nextNum,
+      name: `Calidad ${nextNum}`,
+      shortName: `C${nextNum}`,
+      defaultBox: 'Caja 10 kgs.',
+      color: '#38BDF8',
+      badgeClass: 'info',
+      active: true,
+      legacyCodes: []
+    });
+    this.renderQualitiesTable();
+    this.renderSchemaPreview();
+  },
+
+  removeQualityRow(idx) {
+    if (this.qualities.length <= 1) return;
+    this.qualities.splice(idx, 1);
+    this.renderQualitiesTable();
+    this.renderSchemaPreview();
+  },
+
+  renderCalibresGrid() {
+    const container = document.getElementById('cfgCalibresGrid');
+    if (!container) return;
+
+    container.innerHTML = this.calibres.map((c, idx) => `
+      <div class="cfg-calibre-chip" data-cal-idx="${idx}" style="display:flex; align-items:center; gap:6px; padding:6px 10px; border-radius:8px; background:var(--bg-elevated, rgba(255,255,255,0.04)); border:1px solid var(--border-color, rgba(255,255,255,0.1));">
+        <input type="checkbox" class="ui-checkbox cfg-cal-active" ${c.active !== false ? 'checked' : ''} title="Activo">
+        <input type="text" class="form-control cfg-cal-code" value="${escapeHtml(c.code)}" maxlength="4" style="width:52px; padding:4px 6px; font-family:var(--font-mono); font-weight:700; text-align:center;" title="Código en barra">
+        <input type="text" class="form-control cfg-cal-label" value="${escapeHtml(c.label)}" style="width:105px; padding:4px 8px;" title="Nombre visible">
+        <button type="button" class="btn-action-sm btn-delete-user" onclick="PickingCatalogConfig.removeCalibre(${idx})" title="Quitar calibre" ${this.calibres.length <= 1 ? 'disabled' : ''}>
+          <i class="fa-solid fa-xmark"></i>
+        </button>
+      </div>
+    `).join('');
+  },
+
+  addCalibreRow() {
+    const codeInput = document.getElementById('cfgNewCalibreCode');
+    const labelInput = document.getElementById('cfgNewCalibreLabel');
+    let rawCode = (codeInput?.value || '').trim().toUpperCase();
+    if (!rawCode) {
+      const maxNum = this.calibres.reduce((mx, c) => Math.max(mx, parseInt(c.numeric || c.code, 10) || 0), 10);
+      rawCode = String(maxNum + 1).padStart(this.schema.lengths.calibre || 2, '0');
+    }
+    if (this.calibres.some(c => c.code.toUpperCase() === rawCode)) {
+      showToast(`El calibre "${rawCode}" ya existe en la lista.`, 'warning');
+      return;
+    }
+    const numStr = rawCode.replace(/^0+/, '') || rawCode;
+    const label = (labelInput?.value || '').trim() || `Calibre ${numStr}`;
+    this.calibres.push({ code: rawCode, label, numeric: numStr, active: true });
+    if (codeInput) codeInput.value = '';
+    if (labelInput) labelInput.value = '';
+    this.renderCalibresGrid();
+    this.renderSchemaPreview();
+  },
+
+  removeCalibre(idx) {
+    if (this.calibres.length <= 1) return;
+    this.calibres.splice(idx, 1);
+    this.renderCalibresGrid();
+    this.renderSchemaPreview();
+  },
+
+  saveFromSettingsUI() {
+    const orderStr = document.getElementById('cfgBarcodeOrderPreset')?.value || 'calidad,calibre,empacador,correlativo';
+    const lenCalidad = Math.max(1, Math.min(4, parseInt(document.getElementById('cfgSegLenCalidad')?.value, 10) || 1));
+    const lenCalibre = Math.max(0, Math.min(4, parseInt(document.getElementById('cfgSegLenCalibre')?.value, 10) ?? 2));
+    const lenEmp = Math.max(1, Math.min(6, parseInt(document.getElementById('cfgSegLenEmpacador')?.value, 10) || 4));
+    const lenCorr = Math.max(0, Math.min(8, parseInt(document.getElementById('cfgSegLenCorrelativo')?.value, 10) ?? 4));
+    const dupScope = document.getElementById('cfgCorrelativoDupScope')?.value || 'dia';
+    const validateCalibre = document.getElementById('cfgValidateCalibre')?.checked !== false;
+    const legacyFallback = document.getElementById('cfgLegacyBarcodeFallback')?.checked !== false;
+
+    this.schema = {
+      order: orderStr.split(','),
+      lengths: {
+        calidad: lenCalidad,
+        calibre: lenCalibre,
+        empacador: lenEmp,
+        correlativo: lenCorr
+      },
+      validateCalibre,
+      correlativoDupScope: dupScope,
+      legacyFallback
+    };
+
+    const qRows = document.querySelectorAll('#cfgQualitiesTableBody tr');
+    if (qRows.length > 0) {
+      const updatedQuals = [];
+      qRows.forEach((tr, idx) => {
+        const old = this.qualities[idx] || {};
+        const code = (tr.querySelector('.cfg-qual-code')?.value || '').trim().toUpperCase();
+        const name = (tr.querySelector('.cfg-qual-name')?.value || '').trim();
+        const shortName = (tr.querySelector('.cfg-qual-short')?.value || '').trim() || name;
+        const defaultBox = (tr.querySelector('.cfg-qual-box')?.value || 'Caja 10 kgs.').trim();
+        const active = tr.querySelector('.cfg-qual-active')?.checked !== false;
+        if (code && name) {
+          updatedQuals.push({
+            id: old.id || `q_${idx + 1}`,
+            code,
+            name,
+            shortName,
+            defaultBox,
+            color: old.color || DEFAULT_QUALITY_CATALOG[idx % DEFAULT_QUALITY_CATALOG.length].color,
+            badgeClass: old.badgeClass || DEFAULT_QUALITY_CATALOG[idx % DEFAULT_QUALITY_CATALOG.length].badgeClass,
+            active,
+            legacyCodes: old.legacyCodes || []
+          });
+        }
+      });
+      if (updatedQuals.length > 0) {
+        this.qualities = updatedQuals;
+      }
+    }
+
+    const calChips = document.querySelectorAll('#cfgCalibresGrid .cfg-calibre-chip');
+    if (calChips.length > 0) {
+      const updatedCalibres = [];
+      calChips.forEach(chip => {
+        const code = (chip.querySelector('.cfg-cal-code')?.value || '').trim().toUpperCase();
+        const label = (chip.querySelector('.cfg-cal-label')?.value || '').trim();
+        const active = chip.querySelector('.cfg-cal-active')?.checked !== false;
+        if (code) {
+          const numStr = code.replace(/^0+/, '') || code;
+          updatedCalibres.push({
+            code,
+            label: label || `Calibre ${numStr}`,
+            numeric: numStr,
+            active
+          });
+        }
+      });
+      if (updatedCalibres.length > 0) {
+        this.calibres = updatedCalibres;
+      }
+    }
+
+    const q1 = this.qualities.find(q => q.id === 'cat1') || this.qualities[0];
+    const q2 = this.qualities.find(q => q.id === 'cat2') || this.qualities[1];
+    if (q1 && VALID_PRIMERA_OPTIONS.includes(q1.defaultBox)) {
+      localStorage.setItem(PackingOptions.storageKeyPrimera, q1.defaultBox);
+    }
+    if (q2 && VALID_SEGUNDA_OPTIONS.includes(q2.defaultBox)) {
+      localStorage.setItem(PackingOptions.storageKeySegunda, q2.defaultBox);
+    }
+
+    this.saveToLocalStorage();
+    this.saveToSupabase();
+    this.syncAllDependentUI();
+    showToast(`✅ Configuración guardada: ${this.getExpectedLength()}d (${this.qualities.filter(q => q.active !== false).length} calidades · ${this.calibres.filter(c => c.active !== false).length} calibres).`, 'success');
+  },
+
+  resetDefaults() {
+    if (!confirm('¿Restablecer Calidades (Categoría 1, Cat 2, Arañadita, Industria), Calibres (3 al 10) y Estructura (1d+2d+4d+4d) por defecto?')) return;
+    this.schema = JSON.parse(JSON.stringify(DEFAULT_BARCODE_SCHEMA));
+    this.qualities = JSON.parse(JSON.stringify(DEFAULT_QUALITY_CATALOG));
+    this.calibres = JSON.parse(JSON.stringify(DEFAULT_CALIBRE_CATALOG));
+    this.saveToLocalStorage();
+    this.saveToSupabase();
+    this.syncAllDependentUI();
+    showToast('Valores predeterminados restablecidos.', 'info');
+  },
+
+  syncAllDependentUI() {
+    this.renderSettingsUI();
+    PackingOptions.syncUI();
+    this.syncManualModalOptions();
+    if (typeof DashboardManager !== 'undefined') {
+      DashboardManager.syncCatalogFilters();
+      if (DashboardManager._initialized) DashboardManager.applyFiltersAndRender();
+    }
+  },
+
+  syncManualModalOptions() {
+    const selCal = document.getElementById('manualSelectCalidad');
+    if (selCal) {
+      const current = selCal.value;
+      const activeQuals = this.getActiveQualities();
+      selCal.innerHTML = activeQuals.map((q, idx) =>
+        `<option value="${escapeHtml(q.code)}" ${q.code === current || (!current && idx === 0) ? 'selected' : ''}>${escapeHtml(q.code)} - ${escapeHtml(q.name)} (${escapeHtml(q.defaultBox)})</option>`
+      ).join('');
+    }
+    const selCalibre = document.getElementById('manualSelectCalibre');
+    if (selCalibre) {
+      const current = selCalibre.value;
+      const activeCals = this.getActiveCalibres();
+      selCalibre.innerHTML = activeCals.map((c, idx) =>
+        `<option value="${escapeHtml(c.code)}" ${c.code === current || (!current && idx === 0) ? 'selected' : ''}>${escapeHtml(c.label)} (${escapeHtml(c.code)})</option>`
+      ).join('') + `<option value="00">Sin calibre (00)</option>`;
+    }
+  },
+
+  init() {
+    this.loadFromLocalStorage();
+    this.syncAllDependentUI();
+    this.bindUIEvents();
+    this.loadFromSupabase();
+  },
+
+  bindUIEvents() {
+    const btnSave = document.getElementById('btnSaveCatalogConfig');
+    if (btnSave) {
+      btnSave.addEventListener('click', () => this.saveFromSettingsUI());
+    }
+    const btnReset = document.getElementById('btnResetCatalogConfig');
+    if (btnReset) {
+      btnReset.addEventListener('click', () => this.resetDefaults());
+    }
+    const btnAddQual = document.getElementById('btnAddQualityRow');
+    if (btnAddQual) {
+      btnAddQual.addEventListener('click', () => this.addQualityRow());
+    }
+    const btnAddCal = document.getElementById('btnAddCalibreRow');
+    if (btnAddCal) {
+      btnAddCal.addEventListener('click', () => this.addCalibreRow());
+    }
+    ['cfgBarcodeOrderPreset', 'cfgSegLenCalidad', 'cfgSegLenCalibre', 'cfgSegLenEmpacador', 'cfgSegLenCorrelativo'].forEach(id => {
+      const el = document.getElementById(id);
+      if (el) {
+        el.addEventListener('input', () => this.previewDraftSchema());
+        el.addEventListener('change', () => this.previewDraftSchema());
+      }
+    });
+  },
+
+  previewDraftSchema() {
+    const prevSchema = JSON.parse(JSON.stringify(this.schema));
+    const orderStr = document.getElementById('cfgBarcodeOrderPreset')?.value || this.schema.order.join(',');
+    this.schema.order = orderStr.split(',');
+    this.schema.lengths = {
+      calidad: Math.max(1, Math.min(4, parseInt(document.getElementById('cfgSegLenCalidad')?.value, 10) || 1)),
+      calibre: Math.max(0, Math.min(4, parseInt(document.getElementById('cfgSegLenCalibre')?.value, 10) ?? 2)),
+      empacador: Math.max(1, Math.min(6, parseInt(document.getElementById('cfgSegLenEmpacador')?.value, 10) || 4)),
+      correlativo: Math.max(0, Math.min(8, parseInt(document.getElementById('cfgSegLenCorrelativo')?.value, 10) ?? 4))
+    };
+    this.renderSchemaPreview();
+    this.schema = prevSchema;
+  }
+};
+
 const PackingOptions = {
   storageKeyPrimera: 'vete_envase_primera',
   storageKeySegunda: 'vete_envase_segunda',
 
   getPrimera() {
+    const q1 = PickingCatalogConfig.qualities.find(q => q.id === 'cat1');
+    if (q1 && q1.defaultBox) return q1.defaultBox;
     const saved = localStorage.getItem(this.storageKeyPrimera);
-    if (VALID_PRIMERA_OPTIONS.includes(saved)) {
-      return saved;
-    }
-    if (saved && (saved.includes('14') || saved.includes('13') || saved.includes('LIBRAS'))) return 'Caja 14 kgs.';
+    if (VALID_PRIMERA_OPTIONS.includes(saved)) return saved;
     return 'Caja 10 kgs.';
   },
 
   getSegunda() {
+    const q2 = PickingCatalogConfig.qualities.find(q => q.id === 'cat2');
+    if (q2 && q2.defaultBox) return q2.defaultBox;
     const saved = localStorage.getItem(this.storageKeySegunda);
-    if (VALID_SEGUNDA_OPTIONS.includes(saved)) {
-      return saved;
-    }
-    if (saved && (saved.includes('14') || saved.includes('20') || saved.includes('BOLSA'))) return 'Caja 14 kgs.';
+    if (VALID_SEGUNDA_OPTIONS.includes(saved)) return saved;
     return 'Caja 10 kgs.';
   },
 
   setPrimera(val) {
     if (!VALID_PRIMERA_OPTIONS.includes(val)) return;
     localStorage.setItem(this.storageKeyPrimera, val);
+    const q1 = PickingCatalogConfig.qualities.find(q => q.id === 'cat1');
+    if (q1) q1.defaultBox = val;
+    PickingCatalogConfig.saveToLocalStorage();
+    PickingCatalogConfig.renderQualitiesTable();
     this.syncUI();
     this.saveToSupabase();
+    PickingCatalogConfig.saveToSupabase();
   },
 
   setSegunda(val) {
     if (!VALID_SEGUNDA_OPTIONS.includes(val)) return;
     localStorage.setItem(this.storageKeySegunda, val);
+    const q2 = PickingCatalogConfig.qualities.find(q => q.id === 'cat2');
+    if (q2) q2.defaultBox = val;
+    PickingCatalogConfig.saveToLocalStorage();
+    PickingCatalogConfig.renderQualitiesTable();
     this.syncUI();
     this.saveToSupabase();
+    PickingCatalogConfig.saveToSupabase();
   },
 
   handleRemoteUpdate(rawVal) {
@@ -325,18 +994,21 @@ const PackingOptions = {
     if (p && VALID_PRIMERA_OPTIONS.includes(p)) {
       if (localStorage.getItem(this.storageKeyPrimera) !== p) {
         localStorage.setItem(this.storageKeyPrimera, p);
+        const q1 = PickingCatalogConfig.qualities.find(q => q.id === 'cat1');
+        if (q1) q1.defaultBox = p;
         changed = true;
       }
     }
     if (s && VALID_SEGUNDA_OPTIONS.includes(s)) {
       if (localStorage.getItem(this.storageKeySegunda) !== s) {
         localStorage.setItem(this.storageKeySegunda, s);
+        const q2 = PickingCatalogConfig.qualities.find(q => q.id === 'cat2');
+        if (q2) q2.defaultBox = s;
         changed = true;
       }
     }
     if (changed) {
       this.syncUI();
-      console.log('📦 Envases de jornada actualizados desde la nube:', { primera: this.getPrimera(), segunda: this.getSegunda() });
     }
   },
 
@@ -347,18 +1019,13 @@ const PackingOptions = {
       segunda: this.getSegunda()
     });
     try {
-      const { error } = await AppState.supabaseClient
+      await AppState.supabaseClient
         .from('configuracion')
         .upsert({
           id: 'envase_jornada',
           nombre_empresa: payloadStr,
           updated_at: new Date().toISOString()
         });
-      if (error) {
-        console.warn('Error guardando envases en Supabase:', error);
-      } else {
-        console.log('✅ Envases de jornada sincronizados en Supabase:', payloadStr);
-      }
     } catch (e) {
       console.warn('Excepción guardando envases en Supabase:', e);
     }
@@ -381,57 +1048,39 @@ const PackingOptions = {
     }
   },
 
-  // Obtiene los detalles de empaque según el código de calidad del código de barra:
-  // 7 Dígitos: '000' Primera, '002' Segunda, '003' Araña, 'DESCARTE'/'DS' Descarte
-  // (También mantiene compatibilidad con '01', '02', '03')
   getDetailsForQuality(qualityCode) {
-    const qCode = String(qualityCode || '').trim();
-    if (qCode === '002' || qCode === '02') {
-      const boxName = this.getSegunda();
-      const boxCode = (boxName.includes('10')) ? '10KG' : '14KG';
+    const qCode = String(qualityCode || '').trim().toUpperCase();
+    const matched = PickingCatalogConfig.getQualityByCode(qCode, true);
+    if (matched) {
+      let boxName = matched.defaultBox || 'Caja 10 kgs.';
+      if (matched.id === 'cat1') boxName = this.getPrimera();
+      else if (matched.id === 'cat2') boxName = this.getSegunda();
       return {
-        calidad: 'Segunda',
-        qualityCode: '002',
-        calidadCorto: '2ª',
-        boxName: boxName,
-        boxCode: boxCode,
-        fullName: `Segunda ${boxName}`
-      };
-    } else if (qCode === '003' || qCode === '03') {
-      return {
-        calidad: 'Araña',
-        qualityCode: '003',
-        calidadCorto: 'Araña',
-        boxName: 'Caja Araña',
-        boxCode: 'ARANA',
-        fullName: 'Araña Caja Araña'
-      };
-    } else if (qCode === 'DESCARTE' || qCode === 'DS') {
-      return {
-        calidad: 'Descarte',
-        qualityCode: 'DESCARTE',
-        calidadCorto: 'Descarte',
-        boxName: 'Descarte',
-        boxCode: 'DESC',
-        fullName: 'Cajas de Descarte'
-      };
-    } else {
-      // Por defecto o '000' / '01': Primera
-      const boxName = this.getPrimera();
-      const boxCode = (boxName.includes('10')) ? '10KG' : '14KG';
-      return {
-        calidad: 'Primera',
-        qualityCode: '000',
-        calidadCorto: '1ª',
-        boxName: boxName,
-        boxCode: boxCode,
-        fullName: `Primera ${boxName}`
+        calidad: matched.name,
+        qualityCode: matched.code,
+        calidadCorto: matched.shortName || matched.name,
+        qualityId: matched.id,
+        boxName,
+        boxCode: boxNameToCode(boxName),
+        fullName: `${matched.name} · ${boxName}`
       };
     }
+
+    const fallback = PickingCatalogConfig.qualities[0] || DEFAULT_QUALITY_CATALOG[0];
+    const boxName = this.getPrimera();
+    return {
+      calidad: fallback.name,
+      qualityCode: qCode || fallback.code,
+      calidadCorto: fallback.shortName || fallback.name,
+      qualityId: fallback.id,
+      boxName,
+      boxCode: boxNameToCode(boxName),
+      fullName: `${fallback.name} · ${boxName}`
+    };
   },
 
   getDetails() {
-    return this.getDetailsForQuality('000');
+    return this.getDetailsForQuality(PickingCatalogConfig.qualities[0]?.code || '1');
   },
 
   getActive() {
@@ -439,29 +1088,35 @@ const PackingOptions = {
   },
 
   getSummaryText() {
-    return `1ª: ${this.getPrimera()} | 2ª: ${this.getSegunda()}`;
+    const q1 = PickingCatalogConfig.qualities[0] || { shortName: 'Cat 1' };
+    const q2 = PickingCatalogConfig.qualities[1] || { shortName: 'Cat 2' };
+    return `${q1.shortName}: ${this.getPrimera()} | ${q2.shortName}: ${this.getSegunda()}`;
   },
 
   syncUI() {
     const primera = this.getPrimera();
     const segunda = this.getSegunda();
+    const q1 = PickingCatalogConfig.qualities[0] || { name: 'Categoría 1', shortName: 'Cat 1', code: '1' };
+    const q2 = PickingCatalogConfig.qualities[1] || { name: 'Cat 2', shortName: 'Cat 2', code: '2' };
+
     const kpiVal = document.getElementById('kpiEnvaseActivo');
     if (kpiVal) {
       kpiVal.innerHTML = `
-        <span class="envase-line-1">1ª: <strong>${primera}</strong></span>
-        <span class="envase-line-2">2ª: <strong>${segunda}</strong></span>
+        <span class="envase-line-1">${escapeHtml(q1.shortName)}: <strong>${escapeHtml(primera)}</strong></span>
+        <span class="envase-line-2">${escapeHtml(q2.shortName)}: <strong>${escapeHtml(segunda)}</strong></span>
       `;
-      kpiVal.title = `Primera (000): ${primera} · Segunda (002): ${segunda}`;
+      kpiVal.title = `${q1.name} (${q1.code}): ${primera} · ${q2.name} (${q2.code}): ${segunda}`;
     }
 
+    const lbl1 = document.querySelector('label[for="selectEnvasePrimera"]');
+    if (lbl1) lbl1.innerHTML = `<i class="fa-solid fa-medal"></i> ${escapeHtml(q1.name)} (${escapeHtml(q1.code)}):`;
+    const lbl2 = document.querySelector('label[for="selectEnvaseSegunda"]');
+    if (lbl2) lbl2.innerHTML = `<i class="fa-solid fa-tags"></i> ${escapeHtml(q2.name)} (${escapeHtml(q2.code)}):`;
+
     const selPrimera = document.getElementById('selectEnvasePrimera');
-    if (selPrimera && selPrimera.value !== primera) {
-      selPrimera.value = primera;
-    }
+    if (selPrimera && selPrimera.value !== primera) selPrimera.value = primera;
     const selSegunda = document.getElementById('selectEnvaseSegunda');
-    if (selSegunda && selSegunda.value !== segunda) {
-      selSegunda.value = segunda;
-    }
+    if (selSegunda && selSegunda.value !== segunda) selSegunda.value = segunda;
   },
 
   init() {
@@ -471,7 +1126,7 @@ const PackingOptions = {
       selPrimera.value = this.getPrimera();
       selPrimera.addEventListener('change', (e) => {
         this.setPrimera(e.target.value);
-        showToast(`📦 Primera (000) fijada: ${e.target.value}`, 'success');
+        showToast(`📦 ${PickingCatalogConfig.qualities[0]?.name || 'Categoría 1'} fijada: ${e.target.value}`, 'success');
       });
     }
 
@@ -480,7 +1135,7 @@ const PackingOptions = {
       selSegunda.value = this.getSegunda();
       selSegunda.addEventListener('change', (e) => {
         this.setSegunda(e.target.value);
-        showToast(`📦 Segunda (002) fijada: ${e.target.value}`, 'success');
+        showToast(`📦 ${PickingCatalogConfig.qualities[1]?.name || 'Cat 2'} fijada: ${e.target.value}`, 'success');
       });
     }
 
@@ -488,58 +1143,56 @@ const PackingOptions = {
   }
 };
 
-// Catálogos Oficiales de Calidad para VETE (7 Dígitos: [3d Calidad: 000, 002, 003][4d Personal])
-const CALIDADES_VETE = {
-  '000': { codigo: '000', nombre: 'Primera', corto: '1ª' },
-  '002': { codigo: '002', nombre: 'Segunda', corto: '2ª' },
-  '003': { codigo: '003', nombre: 'Araña', corto: 'Araña' },
-  '01': { codigo: '000', nombre: 'Primera', corto: '1ª' },
-  '02': { codigo: '002', nombre: 'Segunda', corto: '2ª' },
-  '03': { codigo: '003', nombre: 'Araña', corto: 'Araña' },
-  'DESCARTE': { codigo: 'DESCARTE', nombre: 'Descarte', corto: 'Descarte' },
-  'DS': { codigo: 'DESCARTE', nombre: 'Descarte', corto: 'Descarte' }
-};
-const CALIDADES_AGRO = CALIDADES_VETE; // Compatibilidad
-const CALIDADES_AJO = CALIDADES_VETE; // Compatibilidad
-
-// Helper para extraer el código de empleado de 4 dígitos de un registro o código de barra
+// Helper para extraer el código de empleado de un registro o código de barra
 function extractEmpCodeFromRecord(r) {
   if (!r) return '0000';
   if (r.codigo_empleado_extraido) return String(r.codigo_empleado_extraido).trim();
-  const clean = String(r.codigo_barra_leido || '').trim().replace(/[^0-9a-zA-Z]/g, '');
-  if (clean.startsWith('000') || clean.startsWith('002') || clean.startsWith('003')) {
-    if (clean.length >= 7) return clean.substring(3, 7);
-  }
-  if (clean.length === 7) return clean.substring(3, 7);
-  if (clean.length === 10) return clean.substring(0, 4);
-  if (clean.length === 6) return clean.substring(0, 4);
-  return clean.padStart(4, '0').substring(0, 4);
+  const parsed = parseVeteBarcode(r.codigo_barra_leido || '');
+  return parsed.empCode || '0000';
 }
 
-// Parser de Código de Barra Oficial VETE (7 Dígitos):
-// - Los primeros 3 dígitos son la calidad: 000 (Primera), 002 (Segunda), 003 (Araña)
-// - Los últimos 4 dígitos identifican al personal (empacador)
+// Parser Configurable de Código de Barras:
+// Por defecto (11 dígitos): [Calidad 1d][Calibre 2d][Empacador 4d][Correlativo 4d]
+// Mantiene compatibilidad con formatos previos (7d, 10d, 6d) cuando legacyFallback está activo.
 function parseVeteBarcode(rawBarcode) {
-  const clean = String(rawBarcode || '').trim().replace(/[^0-9a-zA-Z]/g, '');
+  const clean = String(rawBarcode || '').trim().replace(/[^0-9a-zA-Z]/g, '').toUpperCase();
+  const schema = PickingCatalogConfig.schema || DEFAULT_BARCODE_SCHEMA;
+  const L = schema.lengths || DEFAULT_BARCODE_SCHEMA.lengths;
+  const expectedLen = (L.calidad || 0) + (L.calibre || 0) + (L.empacador || 0) + (L.correlativo || 0);
 
-  const startsWithNewQuality = clean.startsWith('000') || clean.startsWith('002') || clean.startsWith('003');
+  // 1. Formato configurable principal (ej: Calidad 1d + Calibre 2d + Empacador 4d + Correlativo 4d = 11 dígitos)
+  const isLegacy3DigitPrefix = clean.startsWith('000') || clean.startsWith('002') || clean.startsWith('003');
+  if (clean.length === expectedLen && !(schema.legacyFallback && isLegacy3DigitPrefix && L.calidad === 1)) {
+    let offset = 0;
+    const parts = {};
+    schema.order.forEach(seg => {
+      const segLen = L[seg] || 0;
+      parts[seg] = segLen > 0 ? clean.substr(offset, segLen) : '';
+      offset += segLen;
+    });
 
-  // 1. Estructura Oficial VETE de 7 Dígitos: [3d Calidad: 000, 002, 003][4d Personal]
-  if (clean.length === 7 || (clean.length > 7 && startsWithNewQuality)) {
-    const barcodeQualityCode = clean.substring(0, 3);
-    const empCode = clean.substring(3, 7);
-    const qualityDetails = PackingOptions.getDetailsForQuality(barcodeQualityCode);
+    const matchedQuality = PickingCatalogConfig.getQualityByCode(parts.calidad, false);
+    const matchedCalibre = parts.calibre ? PickingCatalogConfig.getCalibreByCode(parts.calibre) : null;
+    const calibreRequired = (L.calibre || 0) > 0 && schema.validateCalibre !== false;
+    const isCalibreValid = !calibreRequired || Boolean(matchedCalibre) || parts.calibre === '00';
+    const isQualityValid = Boolean(matchedQuality);
+    const qualityDetails = PackingOptions.getDetailsForQuality(matchedQuality ? matchedQuality.code : parts.calidad);
 
     return {
-      isValid: true,
-      is7Digit: clean.length === 7,
+      isValid: isQualityValid && isCalibreValid,
+      isConfigurableFormat: true,
+      invalidQuality: !isQualityValid,
+      invalidCalibre: !isCalibreValid,
       fullCode: clean,
-      empCode: empCode,
-      barcodeQualityCode: barcodeQualityCode,
-      qualityCode: qualityDetails.qualityCode,
-      calidadNombre: qualityDetails.calidad,
-      calidadCorto: qualityDetails.calidadCorto,
-      correlativo: clean.length > 7 ? clean.substring(7) : '',
+      empCode: parts.empacador || '0000',
+      barcodeQualityCode: parts.calidad,
+      qualityCode: isQualityValid ? qualityDetails.qualityCode : parts.calidad,
+      qualityId: qualityDetails.qualityId,
+      calidadNombre: isQualityValid ? qualityDetails.calidad : `Calidad ${parts.calidad}`,
+      calidadCorto: isQualityValid ? qualityDetails.calidadCorto : parts.calidad,
+      calibreCode: matchedCalibre ? matchedCalibre.code : (parts.calibre || ''),
+      calibreLabel: matchedCalibre ? matchedCalibre.label : (parts.calibre === '00' ? 'Sin Calibre' : (parts.calibre ? `Calibre ${parts.calibre.replace(/^0+/, '') || parts.calibre}` : '')),
+      correlativo: parts.correlativo || '',
       boxTypeCode: qualityDetails.boxCode,
       tipoCajaNombre: qualityDetails.boxName,
       tipoCajaCorto: qualityDetails.boxName,
@@ -547,67 +1200,96 @@ function parseVeteBarcode(rawBarcode) {
     };
   }
 
-  // 2. Compatibilidad con códigos previos de 10 Dígitos: [4d Personal][2d Calidad][4d Correlativo]
-  if (clean.length === 10) {
-    const empCode = clean.substring(0, 4);
-    const barcodeQualityCode = clean.substring(4, 6);
-    const correlativo = clean.substring(6, 10);
-    const qualityDetails = PackingOptions.getDetailsForQuality(barcodeQualityCode);
+  // 2. Compatibilidad con formatos anteriores si está habilitada
+  if (schema.legacyFallback !== false) {
+    if (clean.length === 7 || (clean.length > 7 && isLegacy3DigitPrefix)) {
+      const barcodeQualityCode = clean.substring(0, 3);
+      const empCode = clean.substring(3, 7);
+      const qualityDetails = PackingOptions.getDetailsForQuality(barcodeQualityCode);
+      return {
+        isValid: true,
+        isLegacy: true,
+        fullCode: clean,
+        empCode,
+        barcodeQualityCode,
+        qualityCode: qualityDetails.qualityCode,
+        qualityId: qualityDetails.qualityId,
+        calidadNombre: qualityDetails.calidad,
+        calidadCorto: qualityDetails.calidadCorto,
+        calibreCode: '',
+        calibreLabel: '',
+        correlativo: clean.length > 7 ? clean.substring(7) : '',
+        boxTypeCode: qualityDetails.boxCode,
+        tipoCajaNombre: qualityDetails.boxName,
+        tipoCajaCorto: qualityDetails.boxName,
+        envaseCompleto: qualityDetails.fullName
+      };
+    }
 
-    return {
-      isValid: true,
-      is7Digit: false,
-      is10Digit: true,
-      fullCode: clean,
-      empCode: empCode,
-      barcodeQualityCode: barcodeQualityCode,
-      qualityCode: qualityDetails.qualityCode,
-      calidadNombre: qualityDetails.calidad,
-      calidadCorto: qualityDetails.calidadCorto,
-      correlativo: correlativo,
-      boxTypeCode: qualityDetails.boxCode,
-      tipoCajaNombre: qualityDetails.boxName,
-      tipoCajaCorto: qualityDetails.boxName,
-      envaseCompleto: qualityDetails.fullName
-    };
+    if (clean.length === 10) {
+      const empCode = clean.substring(0, 4);
+      const barcodeQualityCode = clean.substring(4, 6);
+      const correlativo = clean.substring(6, 10);
+      const qualityDetails = PackingOptions.getDetailsForQuality(barcodeQualityCode);
+      return {
+        isValid: true,
+        isLegacy: true,
+        fullCode: clean,
+        empCode,
+        barcodeQualityCode,
+        qualityCode: qualityDetails.qualityCode,
+        qualityId: qualityDetails.qualityId,
+        calidadNombre: qualityDetails.calidad,
+        calidadCorto: qualityDetails.calidadCorto,
+        calibreCode: '',
+        calibreLabel: '',
+        correlativo,
+        boxTypeCode: qualityDetails.boxCode,
+        tipoCajaNombre: qualityDetails.boxName,
+        tipoCajaCorto: qualityDetails.boxName,
+        envaseCompleto: qualityDetails.fullName
+      };
+    }
+
+    if (clean.length === 6) {
+      const empCode = clean.substring(0, 4);
+      const barcodeQualityCode = clean.substring(4, 6);
+      const qualityDetails = PackingOptions.getDetailsForQuality(barcodeQualityCode);
+      return {
+        isValid: true,
+        isLegacy: true,
+        fullCode: clean,
+        empCode,
+        barcodeQualityCode,
+        qualityCode: qualityDetails.qualityCode,
+        qualityId: qualityDetails.qualityId,
+        calidadNombre: qualityDetails.calidad,
+        calidadCorto: qualityDetails.calidadCorto,
+        calibreCode: '',
+        calibreLabel: '',
+        correlativo: '',
+        boxTypeCode: qualityDetails.boxCode,
+        tipoCajaNombre: qualityDetails.boxName,
+        tipoCajaCorto: qualityDetails.boxName,
+        envaseCompleto: qualityDetails.fullName
+      };
+    }
   }
 
-  // 3. Compatibilidad con códigos previos de 6 Dígitos: [4d Personal][2d Calidad]
-  if (clean.length === 6) {
-    const empCode = clean.substring(0, 4);
-    const barcodeQualityCode = clean.substring(4, 6);
-    const qualityDetails = PackingOptions.getDetailsForQuality(barcodeQualityCode);
-
-    return {
-      isValid: true,
-      is7Digit: false,
-      is6Digit: true,
-      fullCode: clean,
-      empCode: empCode,
-      barcodeQualityCode: barcodeQualityCode,
-      qualityCode: qualityDetails.qualityCode,
-      calidadNombre: qualityDetails.calidad,
-      calidadCorto: qualityDetails.calidadCorto,
-      correlativo: '',
-      boxTypeCode: qualityDetails.boxCode,
-      tipoCajaNombre: qualityDetails.boxName,
-      tipoCajaCorto: qualityDetails.boxName,
-      envaseCompleto: qualityDetails.fullName
-    };
-  }
-
-  // 4. Fallback si escanean código menor o no estándar
-  const empCode = clean.padStart(4, '0').substring(0, 4);
-  const qualityDetails = PackingOptions.getDetailsForQuality('000');
+  // 3. Fallback si escanean código no estándar (solo aceptado en Modo Prueba)
+  const fallbackEmp = clean.padStart(L.empacador || 4, '0').slice(-(L.empacador || 4));
+  const qualityDetails = PackingOptions.getDetailsForQuality(PickingCatalogConfig.qualities[0]?.code || '1');
   return {
     isValid: false,
-    is7Digit: false,
     fullCode: clean,
-    empCode: empCode,
-    barcodeQualityCode: '000',
+    empCode: fallbackEmp,
+    barcodeQualityCode: PickingCatalogConfig.qualities[0]?.code || '1',
     qualityCode: qualityDetails.qualityCode,
+    qualityId: qualityDetails.qualityId,
     calidadNombre: qualityDetails.calidad,
-    calidadCorto: '1ª',
+    calidadCorto: qualityDetails.calidadCorto,
+    calibreCode: '',
+    calibreLabel: '',
     correlativo: '',
     boxTypeCode: qualityDetails.boxCode,
     tipoCajaNombre: qualityDetails.boxName,
@@ -1591,13 +2273,24 @@ const MultiZoneScannerManager = {
       return;
     }
     const empCode4 = String(activeEmp.codigo_empleado || '').replace(/\D/g, '').padStart(4, '0').substring(0, 4);
-    const sameBarcode = `000${empCode4}`;
+    const L = PickingCatalogConfig.schema?.lengths || DEFAULT_BARCODE_SCHEMA.lengths;
+    const order = PickingCatalogConfig.schema?.order || DEFAULT_BARCODE_SCHEMA.order;
+    const qCode = PickingCatalogConfig.getActiveQualities()[0]?.code || '1';
+    const calCode = PickingCatalogConfig.getActiveCalibres()[0]?.code || '05';
+    const corrRand = String(Math.floor(1000 + Math.random() * 8999)).padStart(L.correlativo || 4, '0').slice(-(L.correlativo || 4));
+    const segMap = {
+      calidad: qCode.padStart(L.calidad || 1, '0').slice(-(L.calidad || 1)),
+      calibre: calCode.padStart(L.calibre || 2, '0').slice(-(L.calibre || 2)),
+      empacador: empCode4.padStart(L.empacador || 4, '0').slice(-(L.empacador || 4)),
+      correlativo: corrRand
+    };
+    const sameBarcode = order.map(s => (L[s] || 0) > 0 ? segMap[s] : '').join('');
     const p1 = this.config.prefixes[1] || 'S1';
     const p3 = this.config.prefixes[3] || 'S3';
     const burst = `${p1}${sameBarcode}${p3}${sameBarcode}`;
 
     dispatchBarcodeBurst(burst, {});
-    showToast(`⚡ Prueba simultánea: mismo código ${sameBarcode} registrado en Zona 1 (E1) y Zona 2 (E3) al mismo tiempo.`, 'success');
+    showToast(`⚡ Prueba simultánea: mismo código ${sameBarcode} enviado a Zona 1 (E1) y Zona 2 (E3).`, 'success');
   },
 
   bindUIEvents() {
@@ -2035,8 +2728,9 @@ class DatabaseEngine {
       AppState.supabaseConnected = true;
       this.updateConnectionStatus(true, 'Base de Datos En Línea');
       await this.loadLocalEmployees();
-      await this.loadTodayScans();
+      await PickingCatalogConfig.loadFromSupabase();
       await PackingOptions.loadFromSupabase();
+      await this.loadTodayScans();
       if (typeof window !== 'undefined' && window.FincaManager) {
         await window.FincaManager.loadAllFromSupabase();
       }
@@ -2329,6 +3023,84 @@ class DatabaseEngine {
     }
   }
 
+  buildSupabasePayload(scanRecord) {
+    let rawCal = String(scanRecord.codigo_calidad || '1').trim().toUpperCase();
+    let safeCalidad = rawCal || '1';
+    if (rawCal === 'DESCARTE' || rawCal === 'DS') safeCalidad = 'DS';
+    else if (rawCal.length > 20) safeCalidad = rawCal.substring(0, 20);
+
+    const safeTipoCaja = String(scanRecord.codigo_tipo_caja || '10KG').substring(0, 16);
+    let validEmpId = null;
+    const targetEmpCode = scanRecord.codigo_empleado_extraido || extractEmpCodeFromRecord(scanRecord);
+
+    const allEmps = (AppState.employees && AppState.employees.length > 0) ? AppState.employees : INITIAL_FALLBACK_EMPLOYEES;
+    const emp = allEmps.find(e =>
+      (targetEmpCode && e.codigo_empleado === targetEmpCode) ||
+      (scanRecord.empleado_id && e.id === scanRecord.empleado_id)
+    );
+
+    if (emp && emp.id && !String(emp.id).startsWith('local_') && !String(emp.id).startsWith('waste_')) {
+      validEmpId = emp.id;
+    }
+
+    const payload = {
+      empleado_id: validEmpId,
+      codigo_barra_leido: scanRecord.codigo_barra_leido,
+      codigo_empleado_extraido: targetEmpCode,
+      codigo_calidad: safeCalidad,
+      nombre_calidad: scanRecord.nombre_calidad || (safeCalidad === 'DS' ? 'Descarte' : 'Categoría 1'),
+      codigo_tipo_caja: safeTipoCaja,
+      nombre_tipo_caja: scanRecord.nombre_tipo_caja || (safeCalidad === 'DS' ? 'Descarte' : 'Caja 10 kgs.'),
+      numero_correlativo: scanRecord.numero_correlativo ? String(scanRecord.numero_correlativo).substring(0, 10) : null,
+      empleado_nombre_snapshot: scanRecord.empleado_nombre_snapshot || (emp ? emp.nombre_completo : 'Empacador ' + targetEmpCode),
+      tarifa_aplicada: scanRecord.tarifa_aplicada !== undefined ? scanRecord.tarifa_aplicada : (safeCalidad === 'DS' ? 0.00 : APP_CONFIG.TARIFA_BASE),
+      fecha_hora: scanRecord.fecha_hora,
+      fecha_dia: scanRecord.fecha_dia,
+      turno: scanRecord.turno || 'Mañana',
+      linea_empaque: scanRecord.linea_empaque || (safeCalidad === 'DS' ? 'Línea Descarte' : 'Línea 1'),
+      origen_dispositivo: scanRecord.origen_dispositivo || (safeCalidad === 'DS' ? 'Registro Manual Descarte' : 'Pistola USB')
+    };
+
+    if (scanRecord.calibre) {
+      payload.calibre = String(scanRecord.calibre).substring(0, 12);
+    }
+    return payload;
+  }
+
+  async insertRecordsWithFallback(payloadList, withSelect = false) {
+    let current = payloadList.map(p => ({ ...p }));
+    const runInsert = async (rows) => {
+      const q = AppState.supabaseClient.from('registros_cajas').insert(rows);
+      return withSelect ? await q.select() : await q;
+    };
+
+    let res = await runInsert(current);
+
+    // Fallback 1: si la columna calibre aún no fue agregada en Supabase (PGRST204 / 42703)
+    if (res.error && (res.error.code === 'PGRST204' || res.error.code === '42703' || (res.error.message && res.error.message.toLowerCase().includes('calibre')))) {
+      current = current.map(({ calibre, ...rest }) => rest);
+      res = await runInsert(current);
+    }
+
+    // Fallback 2: si falla por Foreign Key (el empleado_id no existe en Supabase)
+    if (res.error && (res.error.code === '23503' || (res.error.message && res.error.message.includes('foreign key')))) {
+      current = current.map(p => ({ ...p, empleado_id: null }));
+      res = await runInsert(current);
+    }
+
+    // Fallback 3: si la base de datos tuviera restricción de longitud (22001)
+    if (res.error && res.error.code === '22001') {
+      current = current.map(p => ({
+        ...p,
+        codigo_calidad: String(p.codigo_calidad || '1').substring(0, 2),
+        codigo_tipo_caja: String(p.codigo_tipo_caja || '10KG').substring(0, 8)
+      }));
+      res = await runInsert(current);
+    }
+
+    return res;
+  }
+
   async pushScanToSupabase(scanRecord) {
     if (!AppState.supabaseConnected || !AppState.supabaseClient) {
       this.updateSyncBadge(false);
@@ -2336,80 +3108,8 @@ class DatabaseEngine {
     }
 
     try {
-      // 1. Proactivamente normalizar el código de calidad a máximo 2 caracteres
-      // para garantizar 100% de éxito con columnas VARCHAR(2) en PostgreSQL/Supabase
-      let rawCal = String(scanRecord.codigo_calidad || '00').trim().toUpperCase();
-      let safeCalidad = '00';
-      if (rawCal === 'DESCARTE' || rawCal === 'DS') safeCalidad = 'DS';
-      else if (rawCal === '000' || rawCal === '00' || rawCal === '01') safeCalidad = '00';
-      else if (rawCal === '002' || rawCal === '02') safeCalidad = '02';
-      else if (rawCal === '003' || rawCal === '03') safeCalidad = '03';
-      else if (rawCal.length > 2) safeCalidad = rawCal.substring(0, 2);
-      else safeCalidad = rawCal;
-
-      // 2. Normalizar código de tipo de caja (máximo 16 caracteres)
-      let safeTipoCaja = String(scanRecord.codigo_tipo_caja || '10KG').substring(0, 16);
-
-      // 3. Buscar el empleado real en Supabase por codigo_empleado o id
-      let validEmpId = null;
-      const targetEmpCode = scanRecord.codigo_empleado_extraido || extractEmpCodeFromRecord(scanRecord);
-      
-      const allEmps = (AppState.employees && AppState.employees.length > 0) ? AppState.employees : INITIAL_FALLBACK_EMPLOYEES;
-      const emp = allEmps.find(e => 
-        (targetEmpCode && e.codigo_empleado === targetEmpCode) ||
-        (scanRecord.empleado_id && e.id === scanRecord.empleado_id)
-      );
-
-      // Solo enviar empleado_id si es un UUID válido existente de Supabase (no provisional local_)
-      if (emp && emp.id && !String(emp.id).startsWith('local_') && !String(emp.id).startsWith('waste_')) {
-        validEmpId = emp.id;
-      }
-
-      const payload = {
-        empleado_id: validEmpId,
-        codigo_barra_leido: scanRecord.codigo_barra_leido,
-        codigo_empleado_extraido: targetEmpCode,
-        codigo_calidad: safeCalidad,
-        nombre_calidad: scanRecord.nombre_calidad || (safeCalidad === 'DS' ? 'Descarte' : 'Primera'),
-        codigo_tipo_caja: safeTipoCaja,
-        nombre_tipo_caja: scanRecord.nombre_tipo_caja || (safeCalidad === 'DS' ? 'Descarte' : 'Caja 10 kgs.'),
-        empleado_nombre_snapshot: scanRecord.empleado_nombre_snapshot || (emp ? emp.nombre_completo : 'Empacador ' + targetEmpCode),
-        tarifa_aplicada: scanRecord.tarifa_aplicada !== undefined ? scanRecord.tarifa_aplicada : (safeCalidad === 'DS' ? 0.00 : APP_CONFIG.TARIFA_BASE),
-        fecha_hora: scanRecord.fecha_hora,
-        fecha_dia: scanRecord.fecha_dia,
-        turno: scanRecord.turno || 'Mañana',
-        linea_empaque: scanRecord.linea_empaque || (safeCalidad === 'DS' ? 'Línea Descarte' : 'Línea 1'),
-        origen_dispositivo: scanRecord.origen_dispositivo || (safeCalidad === 'DS' ? 'Registro Manual Descarte' : 'Pistola USB')
-      };
-
-      let { data, error } = await AppState.supabaseClient
-        .from('registros_cajas')
-        .insert([payload])
-        .select();
-
-      // Si falla por Foreign Key (el empleado_id no existe en Supabase), reintentar sin empleado_id para no perder la caja
-      if (error && (error.code === '23503' || (error.message && error.message.includes('foreign key')))) {
-        console.warn('empleado_id no encontrado en Supabase (FK), reintentando con empleado_id null...');
-        payload.empleado_id = null;
-        const retryResult = await AppState.supabaseClient
-          .from('registros_cajas')
-          .insert([payload])
-          .select();
-        error = retryResult.error;
-        data = retryResult.data;
-      }
-
-      // Respaldo secundario si la base de datos tuviera alguna otra restricción de longitud (22001)
-      if (error && error.code === '22001') {
-        payload.codigo_calidad = payload.codigo_calidad.substring(0, 2);
-        payload.codigo_tipo_caja = payload.codigo_tipo_caja.substring(0, 8);
-        const retryRes = await AppState.supabaseClient
-          .from('registros_cajas')
-          .insert([payload])
-          .select();
-        error = retryRes.error;
-        data = retryRes.data;
-      }
+      const payload = this.buildSupabasePayload(scanRecord);
+      const { data, error } = await this.insertRecordsWithFallback([payload], true);
 
       if (error) {
         console.error('Error insertando escaneo en Supabase:', error);
@@ -2476,78 +3176,11 @@ class DatabaseEngine {
           return;
         }
 
-        const payloads = [];
-        for (const item of pendingItems) {
-          let validEmpId = null;
-          const targetCode = item.codigo_empleado_extraido || extractEmpCodeFromRecord(item);
-          const allEmps = (AppState.employees && AppState.employees.length > 0) ? AppState.employees : INITIAL_FALLBACK_EMPLOYEES;
-          const emp = allEmps.find(e => (targetCode && e.codigo_empleado === targetCode) || (item.empleado_id && e.id === item.empleado_id));
-          if (emp && emp.id && !String(emp.id).startsWith('local_') && !String(emp.id).startsWith('waste_')) {
-            validEmpId = emp.id;
-          }
-
-          let rawCal = String(item.codigo_calidad || '00').trim().toUpperCase();
-          let safeCalidad = '00';
-          if (rawCal === 'DESCARTE' || rawCal === 'DS') safeCalidad = 'DS';
-          else if (rawCal === '000' || rawCal === '00' || rawCal === '01') safeCalidad = '00';
-          else if (rawCal === '002' || rawCal === '02') safeCalidad = '02';
-          else if (rawCal === '003' || rawCal === '03') safeCalidad = '03';
-          else if (rawCal.length > 2) safeCalidad = rawCal.substring(0, 2);
-          else safeCalidad = rawCal;
-
-          payloads.push({
-            empleado_id: validEmpId,
-            codigo_barra_leido: item.codigo_barra_leido,
-            codigo_empleado_extraido: targetCode,
-            codigo_calidad: safeCalidad,
-            nombre_calidad: item.nombre_calidad || (safeCalidad === 'DS' ? 'Descarte' : 'Primera'),
-            codigo_tipo_caja: String(item.codigo_tipo_caja || '10KG').substring(0, 16),
-            nombre_tipo_caja: item.nombre_tipo_caja || (safeCalidad === 'DS' ? 'Descarte' : 'Caja 10 kgs.'),
-            empleado_nombre_snapshot: item.empleado_nombre_snapshot || (emp ? emp.nombre_completo : 'Empacador ' + targetCode),
-            tarifa_aplicada: item.tarifa_aplicada !== undefined ? item.tarifa_aplicada : (safeCalidad === 'DS' ? 0.00 : APP_CONFIG.TARIFA_BASE),
-            fecha_hora: item.fecha_hora,
-            fecha_dia: item.fecha_dia,
-            turno: item.turno || 'Mañana',
-            linea_empaque: item.linea_empaque || 'Línea 1',
-            origen_dispositivo: item.origen_dispositivo || 'Pistola USB'
-          });
-        }
+        const payloads = pendingItems.map(item => this.buildSupabasePayload(item));
 
         if (payloads.length > 0) {
           try {
-            let { error } = await AppState.supabaseClient
-              .from('registros_cajas')
-              .insert(payloads);
-
-            if (error && error.code === '22001') {
-              console.warn('Batch 22001 error, reintentando con fallback de 2 caracteres...');
-              const safeLenPayloads = payloads.map(p => {
-                let cq = p.codigo_calidad;
-                if (cq === 'DESCARTE') cq = 'DS';
-                else if (cq === '000') cq = '00';
-                else if (cq === '002') cq = '02';
-                else if (cq === '003') cq = '03';
-                else cq = cq.substring(0, 2);
-                return {
-                  ...p,
-                  codigo_calidad: cq,
-                  codigo_tipo_caja: p.codigo_tipo_caja ? p.codigo_tipo_caja.substring(0, 16) : p.codigo_tipo_caja
-                };
-              });
-              const retry = await AppState.supabaseClient
-                .from('registros_cajas')
-                .insert(safeLenPayloads);
-              error = retry.error;
-            }
-
-            if (error && (error.code === '23503' || (error.message && error.message.includes('foreign key')))) {
-              console.warn('Batch FK error, reintentando con empleado_id null...');
-              const safePayloads = payloads.map(p => ({ ...p, empleado_id: null }));
-              const retry = await AppState.supabaseClient
-                .from('registros_cajas')
-                .insert(safePayloads);
-              error = retry.error;
-            }
+            const { error } = await this.insertRecordsWithFallback(payloads, false);
 
             if (!error) {
               const delTx = this.db.transaction(['scans_queue'], 'readwrite');
@@ -2592,6 +3225,8 @@ class DatabaseEngine {
             console.log('⚡ Realtime: cambio en configuracion detectado:', payload);
             if (payload.new && payload.new.id === 'envase_jornada') {
               PackingOptions.handleRemoteUpdate(payload.new.nombre_empresa);
+            } else if (payload.new && payload.new.id === 'picking_catalog') {
+              PickingCatalogConfig.handleRemoteUpdate(payload.new.nombre_empresa);
             }
           }
         )
@@ -2682,9 +3317,10 @@ class DatabaseEngine {
     try {
       const { data, error } = await AppState.supabaseClient
         .from('registros_cajas')
-        .select('id, empleado_id, codigo_empleado_extraido, codigo_barra_leido, empleado_nombre_snapshot, fecha_dia');
+        .select('id, empleado_id, codigo_empleado_extraido, codigo_barra_leido, empleado_nombre_snapshot, fecha_dia, fecha_hora, numero_correlativo, codigo_calidad, nombre_calidad, nombre_tipo_caja');
 
       if (!error && data) {
+        AppState.historicalScansMeta = data;
         AppState.totalHistoricalScans = data.length;
         const empTotals = {};
         data.forEach(r => {
@@ -2724,7 +3360,8 @@ function showDuplicateAlertModal(barcode10d, duplicateRecord, parsed) {
   const elProd = document.getElementById('dupAlertProduct');
 
   const p = parsed || parseAgroBarcode(barcode10d);
-  const corr = p?.correlativo || (barcode10d && barcode10d.length === 10 ? barcode10d.substring(6, 10) : '----');
+  const recDetails = duplicateRecord ? PickingCatalogConfig.extractRecordDetails(duplicateRecord) : null;
+  const corr = p?.correlativo || recDetails?.correlativo || '----';
 
   if (elBar) elBar.innerText = barcode10d || '----------';
   if (elCorr) elCorr.innerText = `#${corr}`;
@@ -2742,20 +3379,22 @@ function showDuplicateAlertModal(barcode10d, duplicateRecord, parsed) {
     const foundEmp = AppState.employees.find(e => e.codigo_empleado === p.empCode);
     if (foundEmp) empName = foundEmp.nombre_completo;
   }
-  if (elEmp) elEmp.innerText = empName || 'Empacador registrado previamente hoy';
+  if (elEmp) elEmp.innerText = `${empName || 'Empacador'} (Cód: ${p?.empCode || recDetails?.empCode || '----'})`;
 
   if (elTime) {
     if (duplicateRecord?.fecha_hora) {
       const d = new Date(duplicateRecord.fecha_hora);
       elTime.innerText = `${d.toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit', second: '2-digit' })} (${d.toLocaleDateString('es-AR')})`;
     } else {
-      elTime.innerText = 'Jornada de hoy';
+      elTime.innerText = 'Jornada actual';
     }
   }
 
   if (elProd) {
-    const box = duplicateRecord?.nombre_tipo_caja || p?.tipoCajaNombre || (p?.qualityCode === '02' ? PackingOptions.getSegunda() : PackingOptions.getPrimera());
-    elProd.innerText = box;
+    const qualTxt = duplicateRecord?.nombre_calidad || p?.calidadNombre || 'Categoría 1';
+    const calTxt = recDetails?.calibreLabel || p?.calibreLabel || '';
+    const box = duplicateRecord?.nombre_tipo_caja || p?.tipoCajaNombre || PackingOptions.getPrimera();
+    elProd.innerText = `${qualTxt}${calTxt ? ' · ' + calTxt : ''} · ${box}`;
   }
 
   modal.style.display = 'flex';
@@ -2822,11 +3461,10 @@ function handleBarcodeScanned(barcode, options = {}) {
   // Si el modal de alerta previa estaba en pantalla, descartarlo
   dismissDuplicateAlertModal();
 
-  // 1. PARSEAR ESTRUCTURA OFICIAL VETE (7 DÍGITOS: [3d Calidad: 000, 002, 003][4d Personal])
+  // 1. PARSEAR ESTRUCTURA CONFIGURABLE (Por defecto: [1d Calidad][2d Calibre][4d Empacador][4d Correlativo])
   const parsed = parseVeteBarcode(cleanCode);
 
-  // 2. FILTRO ANTI-DUPLICADO INDEPENDIENTE POR ZONA / ESCÁNER
-  // Permite que el mismo código pase al mismo tiempo en Zonas diferentes, bloqueando solo rebotes en la misma Zona.
+  // 2. FILTRO ANTI-DUPLICADO POR REBOTE EN MILISEGUNDOS (INDEPENDIENTE POR ZONA / ESCÁNER)
   const effectiveTolMs = APP_CONFIG.MODO_PRUEBA ? 350 : (APP_CONFIG.TOLERANCIA_DUPLICADO_MS || 2000);
   const dupInfo = (typeof MultiZoneScannerManager !== 'undefined')
     ? MultiZoneScannerManager.isDuplicate(resolved.dedupScopeKey, now, effectiveTolMs)
@@ -2834,7 +3472,6 @@ function handleBarcodeScanned(barcode, options = {}) {
 
   if (!options.ignoreDuplicate && dupInfo.blocked) {
     if (APP_CONFIG.MODO_PRUEBA) {
-      // En Modo Prueba: ignorar rebotes de hardware ultra-rápidos (< 350ms) pero permitir lecturas repetidas
       return;
     }
     AudioPlayer.playDuplicateAlertSound();
@@ -2843,12 +3480,32 @@ function handleBarcodeScanned(barcode, options = {}) {
     }
     const tolLabel = dupInfo.toleranceMs < 1000 ? `${dupInfo.toleranceMs}ms` : `${(dupInfo.toleranceMs / 1000).toFixed(1)}s`;
     const remainLabel = dupInfo.remainingMs < 1000 ? `${dupInfo.remainingMs}ms` : `${dupInfo.remainingSec}s`;
-    triggerHeroFlash('duplicate', cleanCode, `Caja duplicada en ${resolved.zoneName} (leída hace ${dupInfo.elapsedSec}s)`, null, 0, 0, currentDate, parsed, resolved);
+    triggerHeroFlash('duplicate', cleanCode, `Rebote bloqueado en ${resolved.zoneName} (hace ${dupInfo.elapsedSec}s)`, null, 0, 0, currentDate, parsed, resolved);
     showToast(`⚠️ ${resolved.zoneName} (${tolLabel}): Espera ${remainLabel} para repetir ${cleanCode} en esa zona.`, 'warning');
     return;
   }
 
-  // 3. IDENTIFICAR AL EMPLEADO ASOCIADO (Primeros 4 dígitos)
+  // 2B. VALIDAR CALIDAD Y CALIBRE CONFIGURADOS (salvo en Modo Prueba)
+  if (!APP_CONFIG.MODO_PRUEBA && !parsed.isValid) {
+    AudioPlayer.playErrorBeep();
+    if (parsed.invalidQuality) {
+      triggerHeroFlash('error', cleanCode, `Calidad "${parsed.barcodeQualityCode}" no configurada (${resolved.zoneName})`, null, 0, 0, currentDate, parsed, resolved);
+      showToast(`❌ Calidad "${parsed.barcodeQualityCode}" no configurada en el catálogo.`, 'error');
+      return;
+    }
+    if (parsed.invalidCalibre) {
+      const validCals = PickingCatalogConfig.getActiveCalibres().map(c => c.numeric).join(', ');
+      triggerHeroFlash('error', cleanCode, `Calibre "${parsed.calibreCode}" fuera de catálogo (${resolved.zoneName})`, null, 0, 0, currentDate, parsed, resolved);
+      showToast(`❌ Calibre "${parsed.calibreCode}" no permitido. Habilitados: ${validCals}.`, 'error');
+      return;
+    }
+    const expLen = PickingCatalogConfig.getExpectedLength();
+    triggerHeroFlash('error', cleanCode, `Formato de código inválido (${cleanCode.length}d, esperado ${expLen}d)`, null, 0, 0, currentDate, parsed, resolved);
+    showToast(`❌ Formato inválido (${cleanCode.length} dígitos). Esperado: ${expLen} dígitos o Modo Prueba.`, 'error');
+    return;
+  }
+
+  // 3. IDENTIFICAR AL EMPLEADO ASOCIADO (4 dígitos configurables)
   let matchedEmployee = AppState.employees.find(emp => {
     const empCodeNorm = String(emp.codigo_empleado || '').trim().toUpperCase();
     const targetNorm = String(parsed.empCode || '').trim().toUpperCase();
@@ -2860,8 +3517,8 @@ function handleBarcodeScanned(barcode, options = {}) {
            (emp.nombre_completo && emp.nombre_completo.toUpperCase().includes(targetNorm));
   });
 
-  // Fallback de búsqueda amplia si no coincide con los 4 dígitos
-  if (!matchedEmployee) {
+  // Fallback de búsqueda amplia solo si no tiene formato estructurado exacto
+  if (!matchedEmployee && !parsed.isConfigurableFormat) {
     matchedEmployee = AppState.employees.find(emp => 
       cleanCode.toUpperCase().startsWith(String(emp.codigo_empleado).toUpperCase()) ||
       String(emp.codigo_empleado).toUpperCase().startsWith(parsed.empCode.toUpperCase())
@@ -2897,6 +3554,21 @@ function handleBarcodeScanned(barcode, options = {}) {
     return;
   }
 
+  // 6B. CONTROL DE DUPLICIDAD POR EMPACADOR + CORRELATIVO
+  if (!APP_CONFIG.MODO_PRUEBA && !options.ignoreDuplicate && parsed.correlativo) {
+    const dupCorrRecord = PickingCatalogConfig.findDuplicateCorrelativo(parsed.empCode, parsed.correlativo);
+    if (dupCorrRecord) {
+      AudioPlayer.playDuplicateAlertSound();
+      if (typeof MultiZoneScannerManager !== 'undefined') {
+        MultiZoneScannerManager.notifyZoneResult(resolved.zoneId, resolved.scannerId, 'duplicate');
+      }
+      showDuplicateAlertModal(cleanCode, dupCorrRecord, parsed);
+      triggerHeroFlash('duplicate', cleanCode, `Correlativo #${parsed.correlativo} duplicado para ${matchedEmployee.nombre_completo}`, matchedEmployee, 0, 0, currentDate, parsed, resolved);
+      showToast(`🚫 Duplicado bloqueado: ${matchedEmployee.nombre_completo} (${parsed.empCode}) ya registró el correlativo #${parsed.correlativo}.`, 'error');
+      return;
+    }
+  }
+
   // 7. REGISTRO EXITOSO: EMITIR BEEP POTENTE INMEDIATAMENTE (< 5ms)
   AudioPlayer.playSuccessBeep();
   if (typeof MultiZoneScannerManager !== 'undefined') {
@@ -2923,6 +3595,8 @@ function handleBarcodeScanned(barcode, options = {}) {
     codigo_empleado_extraido: parsed.empCode,
     codigo_calidad: parsed.qualityCode,
     nombre_calidad: parsed.calidadNombre,
+    calibre: parsed.calibreCode || '',
+    nombre_calibre: parsed.calibreLabel || '',
     codigo_tipo_caja: parsed.boxTypeCode,
     nombre_tipo_caja: parsed.tipoCajaNombre,
     empleado_nombre_snapshot: matchedEmployee.nombre_completo,
@@ -2932,9 +3606,13 @@ function handleBarcodeScanned(barcode, options = {}) {
     turno: turno,
     linea_empaque: resolved.zoneName,
     origen_dispositivo: resolved.deviceLabel,
-    numero_correlativo: '',
+    numero_correlativo: parsed.correlativo || '',
     es_prueba: !!APP_CONFIG.MODO_PRUEBA
   };
+
+  if (Array.isArray(AppState.historicalScansMeta)) {
+    AppState.historicalScansMeta.unshift(newRecord);
+  }
 
   // Guardar en la base de datos (Supabase + IndexedDB) y actualizar estado
   DB.recordScan(newRecord);
@@ -3009,6 +3687,7 @@ async function deleteSingleScan(scanId) {
   // Actualización optimista de UI
   AppState.todayScans = (AppState.todayScans || []).filter(s => s.id !== scanId);
   AppState.recentScans = (AppState.recentScans || []).filter(s => s.id !== scanId);
+  AppState.historicalScansMeta = (AppState.historicalScansMeta || []).filter(s => s.id !== scanId);
   updateAllDashboardStats();
   renderLiveScansList();
 
@@ -3314,15 +3993,17 @@ function triggerHeroFlash(status, barcode, message, employee = null, empBoxes = 
     statusBadge.innerHTML = (APP_CONFIG.MODO_PRUEBA ? '<i class="fa-solid fa-flask"></i> ' : '<i class="fa-solid fa-circle-check"></i> ') + message;
     heroEmpName.innerText = employee.nombre_completo + (APP_CONFIG.MODO_PRUEBA ? ' (Modo Prueba)' : '');
     
-    // Desglose de 10 Dígitos: Empleado, Calidad, Envase y Zona
+    // Desglose completo: Empacador, Calidad, Calibre, Correlativo, Envase y Zona
     heroCodeText.innerHTML = `
       ${APP_CONFIG.MODO_PRUEBA ? '<span class="ui-badge ui-badge-warning" style="background:rgba(245,158,11,0.15); color:#b45309; border:1px solid #f59e0b; font-weight:700;"><i class="fa-solid fa-flask"></i> CÓDIGO DE PRUEBA</span>' : ''}
       <span class="ui-badge ui-badge-neutral"><i class="fa-solid fa-user-tag"></i> Emp: <strong>${escapeHtml(p.empCode)}</strong></span>
       <span class="ui-badge ui-badge-info">
-        <i class="fa-solid fa-leaf"></i> Cal: <strong>${escapeHtml(p.qualityCode)}</strong> (${escapeHtml(p.calidadCorto)})
+        <i class="fa-solid fa-leaf"></i> ${escapeHtml(p.calidadNombre)} (<strong>${escapeHtml(p.qualityCode)}</strong>)
       </span>
+      ${p.calibreCode ? `<span class="ui-badge ui-badge-success"><i class="fa-solid fa-ruler-horizontal"></i> ${escapeHtml(p.calibreLabel || ('Calibre ' + p.calibreCode))}</span>` : ''}
+      ${p.correlativo ? `<span class="ui-badge ui-badge-violet"><i class="fa-solid fa-hashtag"></i> Corr: <strong>#${escapeHtml(p.correlativo)}</strong></span>` : ''}
       <span class="ui-badge ui-badge-warning">
-        <i class="fa-solid fa-box"></i> Envase: <strong>${escapeHtml(p.tipoCajaNombre)}</strong>
+        <i class="fa-solid fa-box"></i> ${escapeHtml(p.tipoCajaNombre)}
       </span>
       ${zoneBadgeHtml}
     `;
@@ -3536,10 +4217,12 @@ function renderLiveScansList() {
       .join('')
       .toUpperCase();
 
-    const isSegunda = scan.codigo_calidad === '02';
-    const calBadgeColor = isSegunda ? 'var(--status-success)' : 'var(--status-info)';
-    const calLabel = isSegunda ? '2ª' : '1ª';
-    const boxLabel = escapeHtml(scan.nombre_tipo_caja || (isSegunda ? 'Segunda' : 'Primera'));
+    const details = PickingCatalogConfig.extractRecordDetails(scan);
+    const calBadgeColor = details.quality?.color || 'var(--status-info)';
+    const calShort = escapeHtml(details.qualityShort || details.qualityName);
+    const calibreTxt = details.calibreLabel ? ` · ${escapeHtml(details.calibreLabel)}` : '';
+    const corrTxt = details.correlativo ? ` · #${escapeHtml(details.correlativo)}` : '';
+    const boxLabel = escapeHtml(details.boxName || 'Caja');
 
     return `
       <div class="scan-log-item">
@@ -3549,13 +4232,13 @@ function renderLiveScansList() {
             <div class="log-emp-name">${escapeHtml(scan.empleado_nombre_snapshot)}</div>
             <div class="log-emp-code">
               <i class="fa-solid fa-barcode"></i> ${escapeHtml(scan.codigo_barra_leido)} 
-              <span style="color:var(--text-muted); font-size:0.7rem;">(${escapeHtml(scan.linea_empaque || 'Zona 1')} • ${scan.turno})</span>
+              <span style="color:var(--text-muted); font-size:0.7rem;">(${escapeHtml(scan.linea_empaque || 'Zona 1')} • ${scan.turno}${corrTxt})</span>
             </div>
           </div>
         </div>
         <div class="log-meta-info" style="display:flex; align-items:center; gap:8px;">
           <div>
-            <div class="log-price-badge" style="color:${calBadgeColor}; font-weight:600; font-size:0.75rem;"><i class="fa-solid fa-box"></i> ${calLabel}: ${boxLabel}</div>
+            <div class="log-price-badge" style="color:${calBadgeColor}; font-weight:600; font-size:0.75rem;"><i class="fa-solid fa-box"></i> ${calShort}${calibreTxt} · ${boxLabel}</div>
             <div class="log-time" style="font-size:0.75rem;">${displayTimestamp}</div>
           </div>
           <button type="button" class="btn-delete-scan-row" title="Eliminar este escaneo" onclick="event.stopPropagation(); deleteSingleScan('${scan.id}')">
@@ -4931,6 +5614,9 @@ function syncSettingsInputs() {
   if (typeof MultiZoneScannerManager !== 'undefined') {
     MultiZoneScannerManager.syncSettingsUI();
   }
+  if (typeof PickingCatalogConfig !== 'undefined') {
+    PickingCatalogConfig.renderSettingsUI();
+  }
 }
 
 
@@ -5438,8 +6124,12 @@ const DashboardManager = window.DashboardManager = {
     period: 'este_mes',
     dateFrom: '',
     dateTo: '',
-    qualities: ['000', '002', '003', 'DESCARTE'], // Todas por defecto
-    boxTypes: ['Caja 10 kgs.', 'Caja 14 kgs.', 'Caja Araña', 'Descarte'], // Todos por defecto
+    qualities: [], // IDs de calidades configuradas + 'descarte'
+    allQualitiesSelected: true,
+    calibres: [], // Códigos de calibre (03..10) + 'SIN_CALIBRE'
+    allCalibresSelected: true,
+    boxTypes: [],
+    allBoxTypesSelected: true,
     shift: 'todos',
     zone: 'todas',
     employees: [], // Array de códigos de empacadores seleccionados
@@ -5539,7 +6229,8 @@ const DashboardManager = window.DashboardManager = {
       });
     }
 
-    // 3. Inicializar Multi-Selects (Calidad, Tipo de Envase y Empacador con Buscador)
+    // 3. Inicializar Multi-Selects (Calidad, Calibre, Tipo de Envase y Empacador con Buscador)
+    this.syncCatalogFilters();
     this.setupMultiSelects();
 
     // 4. Búsqueda en Vivo (con debounce)
@@ -5613,6 +6304,7 @@ const DashboardManager = window.DashboardManager = {
     };
 
     setupToggle('btnDashFilterQuality', 'dropdownDashQuality');
+    setupToggle('btnDashFilterCalibre', 'dropdownDashCalibre');
     setupToggle('btnDashFilterBoxType', 'dropdownDashBoxType');
     setupToggle('btnDashFilterEmployee', 'dropdownDashEmployee');
 
@@ -5622,12 +6314,14 @@ const DashboardManager = window.DashboardManager = {
       }
     });
 
-    // Multi-Select Calidad
+    // Multi-Select Calidad (dinámico)
     const qualList = document.getElementById('listDashQuality');
     if (qualList) {
       qualList.addEventListener('change', () => {
-        const checked = Array.from(qualList.querySelectorAll('input[type="checkbox"]:checked')).map(c => c.value);
+        const allInputs = Array.from(qualList.querySelectorAll('input[type="checkbox"]'));
+        const checked = allInputs.filter(c => c.checked).map(c => c.value);
         this.filters.qualities = checked;
+        this.filters.allQualitiesSelected = (allInputs.length > 0 && checked.length === allInputs.length);
         this.updateQualityLabel();
         this.applyFiltersAndRender();
       });
@@ -5635,8 +6329,10 @@ const DashboardManager = window.DashboardManager = {
     const btnQAll = document.getElementById('btnQualitySelectAll');
     if (btnQAll && qualList) {
       btnQAll.addEventListener('click', () => {
-        qualList.querySelectorAll('input[type="checkbox"]').forEach(c => { c.checked = true; });
-        this.filters.qualities = ['000', '002', '003', 'DESCARTE'];
+        const allInputs = Array.from(qualList.querySelectorAll('input[type="checkbox"]'));
+        allInputs.forEach(c => { c.checked = true; });
+        this.filters.qualities = allInputs.map(c => c.value);
+        this.filters.allQualitiesSelected = true;
         this.updateQualityLabel();
         this.applyFiltersAndRender();
       });
@@ -5646,7 +6342,42 @@ const DashboardManager = window.DashboardManager = {
       btnQClear.addEventListener('click', () => {
         qualList.querySelectorAll('input[type="checkbox"]').forEach(c => { c.checked = false; });
         this.filters.qualities = [];
+        this.filters.allQualitiesSelected = false;
         this.updateQualityLabel();
+        this.applyFiltersAndRender();
+      });
+    }
+
+    // Multi-Select Calibre (dinámico 3 al 10)
+    const calList = document.getElementById('listDashCalibre');
+    if (calList) {
+      calList.addEventListener('change', () => {
+        const allInputs = Array.from(calList.querySelectorAll('input[type="checkbox"]'));
+        const checked = allInputs.filter(c => c.checked).map(c => c.value);
+        this.filters.calibres = checked;
+        this.filters.allCalibresSelected = (allInputs.length > 0 && checked.length === allInputs.length);
+        this.updateCalibreLabel();
+        this.applyFiltersAndRender();
+      });
+    }
+    const btnCalAll = document.getElementById('btnCalibreSelectAll');
+    if (btnCalAll && calList) {
+      btnCalAll.addEventListener('click', () => {
+        const allInputs = Array.from(calList.querySelectorAll('input[type="checkbox"]'));
+        allInputs.forEach(c => { c.checked = true; });
+        this.filters.calibres = allInputs.map(c => c.value);
+        this.filters.allCalibresSelected = true;
+        this.updateCalibreLabel();
+        this.applyFiltersAndRender();
+      });
+    }
+    const btnCalClear = document.getElementById('btnCalibreClear');
+    if (btnCalClear && calList) {
+      btnCalClear.addEventListener('click', () => {
+        calList.querySelectorAll('input[type="checkbox"]').forEach(c => { c.checked = false; });
+        this.filters.calibres = [];
+        this.filters.allCalibresSelected = false;
+        this.updateCalibreLabel();
         this.applyFiltersAndRender();
       });
     }
@@ -5655,8 +6386,10 @@ const DashboardManager = window.DashboardManager = {
     const boxList = document.getElementById('listDashBoxType');
     if (boxList) {
       boxList.addEventListener('change', () => {
-        const checked = Array.from(boxList.querySelectorAll('input[type="checkbox"]:checked')).map(c => c.value);
+        const allInputs = Array.from(boxList.querySelectorAll('input[type="checkbox"]'));
+        const checked = allInputs.filter(c => c.checked).map(c => c.value);
         this.filters.boxTypes = checked;
+        this.filters.allBoxTypesSelected = (allInputs.length > 0 && checked.length === allInputs.length);
         this.updateBoxTypeLabel();
         this.applyFiltersAndRender();
       });
@@ -5664,8 +6397,10 @@ const DashboardManager = window.DashboardManager = {
     const btnBAll = document.getElementById('btnBoxTypeSelectAll');
     if (btnBAll && boxList) {
       btnBAll.addEventListener('click', () => {
-        boxList.querySelectorAll('input[type="checkbox"]').forEach(c => { c.checked = true; });
-        this.filters.boxTypes = ['Caja 10 kgs.', 'Caja 14 kgs.', 'Caja Araña', 'Descarte'];
+        const allInputs = Array.from(boxList.querySelectorAll('input[type="checkbox"]'));
+        allInputs.forEach(c => { c.checked = true; });
+        this.filters.boxTypes = allInputs.map(c => c.value);
+        this.filters.allBoxTypesSelected = true;
         this.updateBoxTypeLabel();
         this.applyFiltersAndRender();
       });
@@ -5675,6 +6410,7 @@ const DashboardManager = window.DashboardManager = {
       btnBClear.addEventListener('click', () => {
         boxList.querySelectorAll('input[type="checkbox"]').forEach(c => { c.checked = false; });
         this.filters.boxTypes = [];
+        this.filters.allBoxTypesSelected = false;
         this.updateBoxTypeLabel();
         this.applyFiltersAndRender();
       });
@@ -5745,23 +6481,112 @@ const DashboardManager = window.DashboardManager = {
     }
   },
 
+  syncCatalogFilters() {
+    const activeQuals = PickingCatalogConfig.getActiveQualities();
+    const qualList = document.getElementById('listDashQuality');
+    const allQualItems = [...activeQuals, { id: 'descarte', code: 'DESC', name: 'Descarte', shortName: 'Descarte', badgeClass: 'danger' }];
+    if (this.filters.allQualitiesSelected || !this.filters.qualities.length) {
+      this.filters.qualities = allQualItems.map(q => q.id);
+    }
+    if (qualList) {
+      const selected = new Set(this.filters.qualities);
+      qualList.innerHTML = allQualItems.map(q => `
+        <label class="dash-multiselect-item">
+          <input type="checkbox" value="${escapeHtml(q.id)}" ${this.filters.allQualitiesSelected || selected.has(q.id) ? 'checked' : ''}>
+          <span class="dash-multiselect-item-badge ui-badge-${escapeHtml(q.badgeClass || 'info')}">${escapeHtml(q.code)}</span>
+          <span>${escapeHtml(q.name)}</span>
+        </label>
+      `).join('');
+    }
+    this.updateQualityLabel();
+
+    const activeCalibres = PickingCatalogConfig.getActiveCalibres();
+    const calList = document.getElementById('listDashCalibre');
+    const allCalItems = [...activeCalibres, { code: 'SIN_CALIBRE', label: 'Sin Calibre / Legacy', numeric: '-' }];
+    if (this.filters.allCalibresSelected || !this.filters.calibres.length) {
+      this.filters.calibres = allCalItems.map(c => c.code);
+    }
+    if (calList) {
+      const selectedCal = new Set(this.filters.calibres);
+      calList.innerHTML = allCalItems.map(c => `
+        <label class="dash-multiselect-item">
+          <input type="checkbox" value="${escapeHtml(c.code)}" ${this.filters.allCalibresSelected || selectedCal.has(c.code) ? 'checked' : ''}>
+          <span class="dash-multiselect-item-badge">${escapeHtml(c.numeric || c.code)}</span>
+          <span>${escapeHtml(c.label)}</span>
+        </label>
+      `).join('');
+    }
+    this.updateCalibreLabel();
+
+    const boxSet = new Set(['Caja 10 kgs.', 'Caja 14 kgs.', 'Caja Araña', 'Industria / Granel', 'Descarte']);
+    activeQuals.forEach(q => { if (q.defaultBox) boxSet.add(q.defaultBox); });
+    const allBoxList = Array.from(boxSet);
+    const boxListEl = document.getElementById('listDashBoxType');
+    if (this.filters.allBoxTypesSelected || !this.filters.boxTypes.length) {
+      this.filters.boxTypes = [...allBoxList];
+    }
+    if (boxListEl) {
+      const selectedBox = new Set(this.filters.boxTypes);
+      boxListEl.innerHTML = allBoxList.map(b => `
+        <label class="dash-multiselect-item">
+          <input type="checkbox" value="${escapeHtml(b)}" ${this.filters.allBoxTypesSelected || selectedBox.has(b) ? 'checked' : ''}>
+          <span>${escapeHtml(b)}</span>
+        </label>
+      `).join('');
+    }
+    this.updateBoxTypeLabel();
+
+    // Sincronizar encabezados dinámicos de tabla Ranking por Empacador
+    const empHeadRow = document.getElementById('dashEmployeesTableHeadRow');
+    if (empHeadRow) {
+      const qCols = activeQuals.map(q => `<th class="text-center">${escapeHtml(q.shortName || q.name)} (${escapeHtml(q.code)})</th>`).join('');
+      empHeadRow.innerHTML = `
+        <th class="text-center" style="width: 5%;">#</th>
+        <th>Empacador</th>
+        <th>Identificación</th>
+        <th class="text-center">Total Cajas</th>
+        ${qCols}
+        <th class="text-center">Descarte</th>
+        <th>Calibres y Envases</th>
+        <th class="text-center" style="width: 10%;">% Planta</th>
+        <th class="text-right">Subtotal Est.</th>
+      `;
+    }
+  },
+
   updateQualityLabel() {
     const lbl = document.getElementById('labelDashFilterQuality');
     if (!lbl) return;
     const q = this.filters.qualities || [];
+    const activeQuals = PickingCatalogConfig.getActiveQualities();
+    const totalCount = activeQuals.length + 1;
     if (q.length === 0) {
       lbl.innerText = 'Ninguna seleccionada (0)';
-    } else if (q.length === 4) {
+    } else if (this.filters.allQualitiesSelected || q.length >= totalCount) {
       lbl.innerText = 'Todas las Calidades';
     } else {
       const names = q.map(val => {
-        if (val === '000') return '1ª (000)';
-        if (val === '002') return '2ª (002)';
-        if (val === '003') return 'Araña (003)';
-        if (val === 'DESCARTE') return 'Descarte';
-        return val;
+        if (val === 'descarte') return 'Descarte';
+        const found = activeQuals.find(x => x.id === val);
+        return found ? `${found.shortName || found.name} (${found.code})` : val;
       });
       lbl.innerText = names.join(', ');
+    }
+  },
+
+  updateCalibreLabel() {
+    const lbl = document.getElementById('labelDashFilterCalibre');
+    if (!lbl) return;
+    const cals = this.filters.calibres || [];
+    const totalCount = PickingCatalogConfig.getActiveCalibres().length + 1;
+    if (cals.length === 0) {
+      lbl.innerText = 'Ninguno seleccionado (0)';
+    } else if (this.filters.allCalibresSelected || cals.length >= totalCount) {
+      lbl.innerText = 'Todos (3 al 10)';
+    } else if (cals.length <= 3) {
+      lbl.innerText = cals.map(c => c === 'SIN_CALIBRE' ? 'Sin cal.' : `Cal. ${c.replace(/^0+/, '') || c}`).join(', ');
+    } else {
+      lbl.innerText = `${cals.length} calibres selecc.`;
     }
   },
 
@@ -5769,9 +6594,10 @@ const DashboardManager = window.DashboardManager = {
     const lbl = document.getElementById('labelDashFilterBoxType');
     if (!lbl) return;
     const b = this.filters.boxTypes || [];
+    const totalOpts = document.querySelectorAll('#listDashBoxType input[type="checkbox"]').length || 5;
     if (b.length === 0) {
       lbl.innerText = 'Ningún envase (0)';
-    } else if (b.length === 4) {
+    } else if (this.filters.allBoxTypesSelected || b.length >= totalOpts) {
       lbl.innerText = 'Todos los Envases';
     } else {
       lbl.innerText = b.join(', ');
@@ -5869,8 +6695,9 @@ const DashboardManager = window.DashboardManager = {
 
   resetFilters() {
     this.filters.period = 'este_mes';
-    this.filters.qualities = ['000', '002', '003', 'DESCARTE'];
-    this.filters.boxTypes = ['Caja 10 kgs.', 'Caja 14 kgs.', 'Caja Araña', 'Descarte'];
+    this.filters.allQualitiesSelected = true;
+    this.filters.allCalibresSelected = true;
+    this.filters.allBoxTypesSelected = true;
     this.filters.shift = 'todos';
     this.filters.zone = 'todas';
     this.filters.allEmployeesSelected = true;
@@ -5886,13 +6713,10 @@ const DashboardManager = window.DashboardManager = {
     const sIn = document.getElementById('dashSearchInput');
     if (sIn) sIn.value = '';
 
-    const qList = document.getElementById('listDashQuality');
-    if (qList) qList.querySelectorAll('input[type="checkbox"]').forEach(c => { c.checked = true; });
-    this.updateQualityLabel();
-
-    const bList = document.getElementById('listDashBoxType');
-    if (bList) bList.querySelectorAll('input[type="checkbox"]').forEach(c => { c.checked = true; });
-    this.updateBoxTypeLabel();
+    this.filters.qualities = [];
+    this.filters.calibres = [];
+    this.filters.boxTypes = [];
+    this.syncCatalogFilters();
 
     const empList = document.getElementById('listDashEmployee');
     if (empList) {
@@ -5994,46 +6818,45 @@ const DashboardManager = window.DashboardManager = {
   applyFiltersAndRender() {
     let list = [...this.cachedScans];
 
-    // 1. Filtro por Calidades (Multi-selección)
-    if (!this.filters.qualities || this.filters.qualities.length === 0) {
-      list = [];
-    } else if (this.filters.qualities.length < 4) {
-      list = list.filter(s => {
-        const calCode = String(s.codigo_calidad || '').trim();
-        const calName = String(s.nombre_calidad || '').toLowerCase();
-
-        return this.filters.qualities.some(q => {
-          if (q === '000' || q === '01') {
-            return (calCode === '000' || calCode === '01' || calCode === '00' || calName.includes('primera')) && calCode !== 'DESCARTE' && calCode !== 'DS' && calCode !== '003' && calCode !== '03';
-          }
-          if (q === '002' || q === '02') {
-            return (calCode === '002' || calCode === '02' || calName.includes('segunda')) && calCode !== 'DESCARTE' && calCode !== 'DS' && calCode !== '003' && calCode !== '03';
-          }
-          if (q === '003' || q === '03') {
-            return calCode === '003' || calCode === '03' || calName.includes('araña') || calName.includes('arana');
-          }
-          if (q === 'DESCARTE' || q === 'DS') {
-            return calCode === 'DESCARTE' || calCode === 'DS' || calName.includes('descarte') || String(s.nombre_tipo_caja || '').toLowerCase().includes('descarte');
-          }
-          return false;
+    // 1. Filtro por Calidades (Multi-selección dinámica)
+    if (!this.filters.allQualitiesSelected) {
+      if (!this.filters.qualities || this.filters.qualities.length === 0) {
+        list = [];
+      } else {
+        const qualSet = new Set(this.filters.qualities);
+        list = list.filter(s => {
+          const det = PickingCatalogConfig.extractRecordDetails(s);
+          return qualSet.has(det.qualityId);
         });
-      });
+      }
+    }
+
+    // 1B. Filtro por Calibre (3 al 10)
+    if (!this.filters.allCalibresSelected) {
+      if (!this.filters.calibres || this.filters.calibres.length === 0) {
+        list = [];
+      } else {
+        const calSet = new Set(this.filters.calibres.map(c => c.toUpperCase()));
+        list = list.filter(s => {
+          const det = PickingCatalogConfig.extractRecordDetails(s);
+          const code = (det.calibreCode || '').toUpperCase();
+          if (!code || code === '00') return calSet.has('SIN_CALIBRE');
+          return calSet.has(code) || calSet.has(code.padStart(2, '0'));
+        });
+      }
     }
 
     // 2. Filtro por Tipo de Envase (Multi-selección)
-    if (!this.filters.boxTypes || this.filters.boxTypes.length === 0) {
-      list = [];
-    } else if (this.filters.boxTypes.length < 4) {
-      list = list.filter(s => {
-        const boxName = String(s.nombre_tipo_caja || '').toUpperCase();
-        return this.filters.boxTypes.some(bt => {
-          if (bt.includes('10')) return boxName.includes('10');
-          if (bt.includes('14')) return boxName.includes('14') || boxName.includes('13') || boxName.includes('20') || boxName.includes('BOLSA');
-          if (bt.toLowerCase().includes('araña') || bt.toLowerCase().includes('arana')) return boxName.includes('ARAÑA') || boxName.includes('ARANA');
-          if (bt.toLowerCase().includes('descarte')) return boxName.includes('DESCARTE') || String(s.codigo_calidad || '').includes('DESC');
-          return false;
+    if (!this.filters.allBoxTypesSelected) {
+      if (!this.filters.boxTypes || this.filters.boxTypes.length === 0) {
+        list = [];
+      } else {
+        const boxSet = new Set(this.filters.boxTypes.map(b => b.toLowerCase()));
+        list = list.filter(s => {
+          const boxName = String(s.nombre_tipo_caja || '').toLowerCase();
+          return Array.from(boxSet).some(bt => boxName.includes(bt) || (bt.includes('14') && (boxName.includes('14') || boxName.includes('13'))) || (bt.includes('descarte') && String(s.codigo_calidad || '').includes('DS')));
         });
-      });
+      }
     }
 
     // 3. Filtro por Turno
@@ -6067,16 +6890,19 @@ const DashboardManager = window.DashboardManager = {
       }
     }
 
-    // 5. Filtro por Búsqueda de Texto en Vivo
+    // 5. Filtro por Búsqueda de Texto en Vivo (incluye Correlativo, Calibre, Empacador, Calidad y Barra)
     if (this.filters.query) {
-      const q = this.filters.query;
+      const q = this.filters.query.replace(/^#/, '');
       list = list.filter(s => {
+        const det = PickingCatalogConfig.extractRecordDetails(s);
         const barcode = String(s.codigo_barra_leido || '').toLowerCase();
         const empName = String(s.empleado_nombre_snapshot || '').toLowerCase();
-        const empCode = String(s.codigo_empleado_extraido || extractEmpCodeFromRecord(s)).toLowerCase();
-        const corr = barcode.length >= 10 ? barcode.substring(6, 10) : '';
+        const empCode = String(det.empCode || '').toLowerCase();
+        const corr = String(det.correlativo || '').toLowerCase();
+        const calibreTxt = `${det.calibreCode} ${det.calibreLabel}`.toLowerCase();
+        const qualTxt = `${det.qualityCode} ${det.qualityName}`.toLowerCase();
         const envase = String(s.nombre_tipo_caja || '').toLowerCase();
-        return barcode.includes(q) || empName.includes(q) || empCode.includes(q) || corr.includes(q) || envase.includes(q);
+        return barcode.includes(q) || empName.includes(q) || empCode.includes(q) || corr.includes(q) || calibreTxt.includes(q) || qualTxt.includes(q) || envase.includes(q);
       });
     }
 
@@ -6114,6 +6940,7 @@ const DashboardManager = window.DashboardManager = {
     // Renderizar subcomponentes
     this.renderKPIs(list);
     this.renderQualityEnvaseMatrix(list);
+    this.renderCalibreBreakdown(list);
     this.renderShiftDistribution(list);
     this.renderHourlyChart(list);
     this.renderEmployeeTable(list);
@@ -6137,14 +6964,14 @@ const DashboardManager = window.DashboardManager = {
   renderKPIs(scans) {
     const total = scans.length;
 
-    let primeraCount = 0;
-    let segundaCount = 0;
-    let aranaCount = 0;
-    let descarteCount = 0;
-    let manualWasteCount = 0;
     let totalCost = 0;
     let totalKg = 0;
+    let manualWasteCount = 0;
+    let descarteCount = 0;
     const empCounts = new Map();
+    const activeQuals = PickingCatalogConfig.getActiveQualities();
+    const qualCounts = {};
+    activeQuals.forEach(q => { qualCounts[q.id] = 0; });
 
     const empRateMap = new Map();
     if (Array.isArray(AppState.employees)) {
@@ -6156,29 +6983,19 @@ const DashboardManager = window.DashboardManager = {
     }
 
     scans.forEach(s => {
-      const calCode = String(s.codigo_calidad || '').trim();
-      const calName = String(s.nombre_calidad || '').toLowerCase();
-      const boxName = String(s.nombre_tipo_caja || '').toLowerCase();
+      const det = PickingCatalogConfig.extractRecordDetails(s);
+      const boxName = String(s.nombre_tipo_caja || det.boxName || '').toLowerCase();
       const originStr = String(s.origen_dispositivo || '').toLowerCase();
-      const empCode = s.codigo_empleado_extraido || extractEmpCodeFromRecord(s);
+      const empCode = det.empCode;
       const empName = s.empleado_nombre_snapshot || 'Empacador ' + empCode;
 
-      const isDescarte = (calCode === 'DESCARTE' || calCode === 'DS' || calName.includes('descarte') || boxName.includes('descarte'));
-
-      if (isDescarte) {
+      if (det.qualityId === 'descarte') {
         descarteCount++;
-        if (originStr.includes('manual') || calCode === 'DS') {
+        if (originStr.includes('manual') || String(s.codigo_calidad || '').toUpperCase() === 'DS') {
           manualWasteCount++;
         }
-      } else if (calCode === '003' || calCode === '03' || calName.includes('araña') || calName.includes('arana')) {
-        aranaCount++;
-      } else if (calCode === '002' || calCode === '02' || calName.includes('segunda')) {
-        segundaCount++;
       } else {
-        primeraCount++;
-      }
-
-      if (!isDescarte) {
+        qualCounts[det.qualityId] = (qualCounts[det.qualityId] || 0) + 1;
         const rate = parseFloat(s.tarifa_aplicada) || empRateMap.get(String(empCode)) || APP_CONFIG.TARIFA_BASE;
         totalCost += rate;
 
@@ -6194,8 +7011,12 @@ const DashboardManager = window.DashboardManager = {
       empCounts.set(key, (empCounts.get(key) || 0) + 1);
     });
 
-    const primeraPct = total > 0 ? Math.round((primeraCount / total) * 100) : 0;
-    const segundaPct = total > 0 ? Math.round((segundaCount / total) * 100) : 0;
+    const cat1Count = qualCounts['cat1'] || qualCounts[activeQuals[0]?.id] || 0;
+    const cat2Count = qualCounts['cat2'] || qualCounts[activeQuals[1]?.id] || 0;
+    const aranaCount = qualCounts['arana'] || qualCounts[activeQuals[2]?.id] || 0;
+    const industriaCount = qualCounts['industria'] || qualCounts[activeQuals[3]?.id] || 0;
+
+    const primeraPct = total > 0 ? Math.round((cat1Count / total) * 100) : 0;
     const aranaPct = total > 0 ? Math.round((aranaCount / total) * 100) : 0;
     const descartePct = total > 0 ? Math.round((descarteCount / total) * 100) : 0;
     const validPct = total > 0 ? Math.round(((total - descarteCount) / total) * 100) : 0;
@@ -6223,36 +7044,42 @@ const DashboardManager = window.DashboardManager = {
     });
 
     const qualityScore = total > 0
-      ? ((primeraCount * 1.0 + segundaCount * 0.75 + aranaCount * 0.35) / total).toFixed(2)
-      : '0.00';
-    const exportShare = total > 0
-      ? ((primeraCount + segundaCount) / total).toFixed(2)
+      ? ((cat1Count * 1.0 + cat2Count * 0.75 + aranaCount * 0.4 + industriaCount * 0.25) / total).toFixed(2)
       : '0.00';
 
     setElementText('dashKpiTotalBoxes', total.toLocaleString('es-AR'));
-    setElementText('dashKpiPrimeraBoxes', primeraCount.toLocaleString('es-AR'));
-    setElementText('dashKpiSegundaBoxes', segundaCount.toLocaleString('es-AR'));
-    setElementText('dashKpiAranaBoxes', aranaCount.toLocaleString('es-AR'));
     setElementText('dashKpiDescarteBoxes', descarteCount.toLocaleString('es-AR'));
-    setElementText('dashKpiPrimeraPct', total > 0 ? `<i class="fa-solid fa-arrow-up"></i> ${primeraPct}%` : '0%');
-    setElementText('dashKpiSegundaPct', `${segundaPct}%`);
+    setElementText('dashKpiAranaBoxes', aranaCount.toLocaleString('es-AR'));
     setElementText('dashKpiAranaPct', `${aranaPct}%`);
     setElementText('dashKpiDescartePct', `${descartePct}%`);
+    setElementText('dashKpiPrimeraPct', total > 0 ? `<i class="fa-solid fa-arrow-up"></i> ${primeraPct}%` : '0%');
     setElementText('dashKpiActiveEmployees', activeEmps);
     setElementText('dashKpiAvgBoxesPerEmp', `Promedio: ${avgBoxes} cj/empacador`);
     setElementText('dashKpiBoxesPerHour', boxesPerHour.toLocaleString('es-AR'));
     setElementText('dashKpiTopPackerName', topBoxes > 0 ? escapeHtml(topName) : '-');
     setElementText('dashKpiTopPackerCount', topBoxes > 0 ? `${topBoxes.toLocaleString('es-AR')} cajas registradas` : '0 cajas registradas');
-
-    // Métricas Bento Telemetry adicionales
     setElementText('dashBentoDeltaBoxes', `<i class="fa-solid fa-arrow-up"></i> ${validPct}% válidas`);
     setElementText('dashBentoTotalCost', `$ ${Math.round(totalCost).toLocaleString('es-AR')}`);
     setElementText('dashBentoTarifaTag', `$${Math.round(APP_CONFIG.TARIFA_BASE)} base`);
     setElementText('dashBentoWasteManual', (manualWasteCount || descarteCount).toLocaleString('es-AR'));
     setElementText('dashBentoQualityIndex', qualityScore);
-    setElementText('dashBentoFidelityVal', exportShare);
     setElementText('dashBentoTopEmpTotal', total.toLocaleString('es-AR'));
     setElementText('dashBentoTotalKg', totalKg.toLocaleString('es-AR'));
+
+    // Renderizar lista dinámica de Calidades en Card 6 (Categoría 1, Cat 2, Arañadita, Industria)
+    const qualKvEl = document.getElementById('dashBentoQualityKvList');
+    if (qualKvEl) {
+      qualKvEl.innerHTML = activeQuals.map((q, idx) => {
+        const cnt = qualCounts[q.id] || 0;
+        const pct = total > 0 ? Math.round((cnt / total) * 100) : 0;
+        return `
+          <div class="bento-kv-row${idx === 0 ? ' is-primary' : ''}">
+            <span class="bento-kv-label">${escapeHtml(q.name)} (${escapeHtml(q.code)})</span>
+            <span class="bento-kv-val">${cnt.toLocaleString('es-AR')} <small style="opacity:0.65;">(${pct}%)</small></span>
+          </div>
+        `;
+      }).join('');
+    }
 
     // Strip de 28 ticks operativos (Card 2)
     const ticksEl = document.getElementById('dashUptimeTicks');
@@ -6379,51 +7206,37 @@ const DashboardManager = window.DashboardManager = {
     if (!container) return;
 
     const total = scans.length;
-    const combos = [
-      { key: 'primera_10kg', label: '1ª · Caja 10 kg', dot: 'blue', color: '#60A5FA' },
-      { key: 'primera_14kg', label: '1ª · Caja 14 kg', dot: 'cobalt', color: '#3B82F6' },
-      { key: 'segunda_10kg', label: '2ª · Caja 10 kg', dot: 'muted', color: '#52525B' },
-      { key: 'segunda_14kg', label: '2ª · Caja 14 kg', dot: 'muted', color: '#3F3F46' },
-      { key: 'arana_caja', label: 'Araña (03)', dot: 'dim', color: '#27272A' },
-      { key: 'descarte_manual', label: 'Descarte', dot: 'dim', color: '#1F2937' }
-    ];
-
-    const counts = {};
-    combos.forEach(c => { counts[c.key] = 0; });
+    const comboMap = new Map();
+    const paletteDots = ['blue', 'cobalt', 'muted', 'dim'];
+    const paletteHex = ['#60A5FA', '#3B82F6', '#8B5CF6', '#F59E0B'];
 
     scans.forEach(s => {
-      const calCode = String(s.codigo_calidad || '').trim();
-      const calName = String(s.nombre_calidad || '').toLowerCase();
-      const boxName = String(s.nombre_tipo_caja || '').toUpperCase();
-
-      if (calCode === 'DESCARTE' || calCode === 'DS' || calName.includes('descarte') || boxName.includes('DESCARTE')) {
-        counts['descarte_manual']++;
-      } else if (calCode === '003' || calCode === '03' || calName.includes('araña') || calName.includes('arana') || boxName.includes('ARAÑA') || boxName.includes('ARANA')) {
-        counts['arana_caja']++;
-      } else if (calCode === '002' || calCode === '02' || calName.includes('segunda')) {
-        if (boxName.includes('14') || boxName.includes('BOLSA') || boxName.includes('20')) counts['segunda_14kg']++;
-        else counts['segunda_10kg']++;
-      } else {
-        if (boxName.includes('14') || boxName.includes('13') || boxName.includes('LIBRAS')) counts['primera_14kg']++;
-        else counts['primera_10kg']++;
-      }
+      const det = PickingCatalogConfig.extractRecordDetails(s);
+      const label = det.qualityId === 'descarte'
+        ? 'Descarte'
+        : `${det.qualityShort} · ${det.boxName}`;
+      comboMap.set(label, (comboMap.get(label) || 0) + 1);
     });
 
-    const ranked = combos
-      .map(c => ({ ...c, count: counts[c.key] || 0 }))
+    let ranked = Array.from(comboMap.entries())
+      .map(([label, count]) => ({ label, count }))
       .sort((a, b) => b.count - a.count)
       .slice(0, 4);
 
-    const paletteDots = ['blue', 'cobalt', 'muted', 'dim'];
-    const paletteHex = ['#60A5FA', '#3B82F6', '#52525B', '#27272A'];
+    if (ranked.length === 0) {
+      ranked = PickingCatalogConfig.getActiveQualities().slice(0, 4).map(q => ({
+        label: `${q.shortName} · ${q.defaultBox}`,
+        count: 0
+      }));
+    }
 
     container.innerHTML = ranked.map((c, idx) => {
       const pct = total > 0 ? Math.round((c.count / total) * 100) : 0;
       return `
         <div class="bento-bd-item${idx === 0 ? ' is-first' : ''}" title="${c.count} cajas (${pct}%)">
           <span class="bento-bd-left">
-            <span class="bento-dot ${paletteDots[idx]}"></span>
-            <span>${c.label}</span>
+            <span class="bento-dot ${paletteDots[idx % paletteDots.length]}"></span>
+            <span>${escapeHtml(c.label)}</span>
           </span>
           <span class="bento-bd-pct">${pct}%</span>
         </div>
@@ -6437,11 +7250,61 @@ const DashboardManager = window.DashboardManager = {
         segBar.innerHTML = ranked.map((c, idx) => {
           const pct = Math.max(c.count > 0 ? 3 : 0, (c.count / total) * 100);
           return pct > 0
-            ? `<div class="bento-seg-piece" style="width: ${pct.toFixed(1)}%; background: ${paletteHex[idx]};" title="${c.label}: ${c.count} cajas"></div>`
+            ? `<div class="bento-seg-piece" style="width: ${pct.toFixed(1)}%; background: ${paletteHex[idx % paletteHex.length]};" title="${escapeHtml(c.label)}: ${c.count} cajas"></div>`
             : '';
         }).join('');
       }
     }
+  },
+
+  renderCalibreBreakdown(scans) {
+    const container = document.getElementById('dashCalibreBreakdown');
+    const badge = document.getElementById('dashCalibreTotalBadge');
+    if (!container) return;
+
+    const activeCalibres = PickingCatalogConfig.getActiveCalibres();
+    const calCounts = new Map();
+    activeCalibres.forEach(c => calCounts.set(c.code, 0));
+    let sinCalibre = 0;
+
+    scans.forEach(s => {
+      const det = PickingCatalogConfig.extractRecordDetails(s);
+      if (det.calibreCode && det.calibreCode !== '00') {
+        const norm = activeCalibres.find(c => c.code === det.calibreCode || c.numeric === det.calibreCode.replace(/^0+/, ''))?.code || det.calibreCode;
+        calCounts.set(norm, (calCounts.get(norm) || 0) + 1);
+      } else {
+        sinCalibre++;
+      }
+    });
+
+    const totalWithCal = scans.length - sinCalibre;
+    if (badge) {
+      badge.textContent = `${totalWithCal.toLocaleString('es-AR')} con calibre · ${sinCalibre.toLocaleString('es-AR')} sin calibre`;
+    }
+
+    const maxCnt = Math.max(...Array.from(calCounts.values()), 1);
+    const total = Math.max(scans.length, 1);
+
+    container.innerHTML = Array.from(calCounts.entries()).map(([code, cnt]) => {
+      const meta = activeCalibres.find(c => c.code === code) || { label: `Calibre ${code}`, numeric: code };
+      const pct = scans.length > 0 ? Math.round((cnt / total) * 100) : 0;
+      const barPct = cnt > 0 ? Math.max(10, Math.round((cnt / maxCnt) * 100)) : 0;
+      return `
+        <div class="calibre-stat-pill" style="background:var(--bg-elevated, rgba(255,255,255,0.03)); border:1px solid var(--border-color, rgba(255,255,255,0.08)); border-radius:10px; padding:10px 12px; display:flex; flex-direction:column; gap:6px;">
+          <div style="display:flex; justify-content:space-between; align-items:center;">
+            <span style="font-weight:700; font-size:0.85rem; color:var(--text-primary);">${escapeHtml(meta.label)}</span>
+            <span class="ui-badge ui-badge-info" style="font-family:var(--font-mono); font-size:0.72rem;">${escapeHtml(code)}</span>
+          </div>
+          <div style="display:flex; align-items:baseline; justify-content:space-between;">
+            <strong style="font-size:1.25rem; font-family:var(--font-mono); color:var(--text-primary);">${cnt.toLocaleString('es-AR')}</strong>
+            <span style="font-size:0.75rem; color:var(--text-muted);">${pct}%</span>
+          </div>
+          <div style="height:4px; border-radius:4px; background:rgba(148,163,184,0.18); overflow:hidden;">
+            <div style="height:100%; width:${barPct}%; background:var(--accent-primary, #3B82F6); border-radius:4px;"></div>
+          </div>
+        </div>
+      `;
+    }).join('');
   },
 
   renderShiftDistribution(scans) {
@@ -6561,44 +7424,45 @@ const DashboardManager = window.DashboardManager = {
     const tableSub = document.getElementById('dashTableEmpSubtitle');
     if (!tbody) return;
 
+    const activeQuals = PickingCatalogConfig.getActiveQualities();
     const totalPlantBoxes = scans.length;
     const empMap = new Map();
 
     scans.forEach(s => {
-      const empCode = s.codigo_empleado_extraido || extractEmpCodeFromRecord(s) || '0000';
+      const det = PickingCatalogConfig.extractRecordDetails(s);
+      const empCode = det.empCode || '0000';
       let empObj = empMap.get(empCode);
       if (!empObj) {
         const meta = AppState.employees.find(e => e.codigo_empleado === empCode) || {};
+        const qualCounts = {};
+        activeQuals.forEach(q => { qualCounts[q.id] = 0; });
         empObj = {
           code: empCode,
           name: s.empleado_nombre_snapshot || meta.nombre_completo || `Empacador ${empCode}`,
           dni: meta.dni_rut || '-',
           rate: meta.tarifa_personalizada || APP_CONFIG.TARIFA_BASE,
           total: 0,
-          primera: 0,
-          segunda: 0,
-          arana: 0,
+          qualCounts,
           descarte: 0,
+          calibres: {},
           envases: {}
         };
         empMap.set(empCode, empObj);
       }
 
       empObj.total++;
-      const calCode = String(s.codigo_calidad || '').trim();
-      const calName = String(s.nombre_calidad || '').toLowerCase();
-
-      if (calCode === 'DESCARTE' || calCode === 'DS' || calName.includes('descarte')) {
+      if (det.qualityId === 'descarte') {
         empObj.descarte++;
-      } else if (calCode === '003' || calCode === '03' || calName.includes('araña') || calName.includes('arana')) {
-        empObj.arana++;
-      } else if (calCode === '002' || calCode === '02' || calName.includes('segunda')) {
-        empObj.segunda++;
       } else {
-        empObj.primera++;
+        empObj.qualCounts[det.qualityId] = (empObj.qualCounts[det.qualityId] || 0) + 1;
       }
 
-      const envName = s.nombre_tipo_caja || (calCode === 'DESCARTE' || calCode === 'DS' ? 'Descarte' : 'Caja Estándar');
+      if (det.calibreCode && det.calibreCode !== '00') {
+        const cLbl = `Cal.${det.calibreCode.replace(/^0+/, '') || det.calibreCode}`;
+        empObj.calibres[cLbl] = (empObj.calibres[cLbl] || 0) + 1;
+      }
+
+      const envName = s.nombre_tipo_caja || det.boxName || 'Caja Estándar';
       empObj.envases[envName] = (empObj.envases[envName] || 0) + 1;
     });
 
@@ -6613,10 +7477,11 @@ const DashboardManager = window.DashboardManager = {
       tableSub.innerText = `${sortedEmps.length} ${word}`;
     }
 
+    const totalCols = 8 + activeQuals.length;
     if (sortedEmps.length === 0) {
       tbody.innerHTML = `
         <tr>
-          <td colspan="11" style="text-align:center; padding:3rem 1rem; color:var(--text-muted);">
+          <td colspan="${totalCols}" style="text-align:center; padding:3rem 1rem; color:var(--text-muted);">
             <i class="fa-solid fa-boxes-packing" style="font-size:2rem; margin-bottom:0.75rem; display:block; opacity:0.5;"></i>
             No se encontraron registros de picking ni descarte para los filtros seleccionados.
           </td>
@@ -6636,6 +7501,15 @@ const DashboardManager = window.DashboardManager = {
       const cajasPagas = emp.total - emp.descarte;
       const subtotalEst = (cajasPagas * emp.rate).toLocaleString('es-AR', { minimumFractionDigits: 2 });
 
+      const qCells = activeQuals.map(q => `
+        <td style="text-align:center;">
+          <span class="ui-badge ui-badge-${escapeHtml(q.badgeClass || 'info')}" style="font-weight:700; font-family:var(--font-mono);">${emp.qualCounts[q.id] || 0}</span>
+        </td>
+      `).join('');
+
+      const calibrePills = Object.entries(emp.calibres)
+        .map(([lbl, cnt]) => `<span class="dash-envase-pill" style="background:rgba(59,130,246,0.12); color:var(--accent-primary);">${escapeHtml(lbl)}: <strong>${cnt}</strong></span>`)
+        .join(' ');
       const envasePills = Object.entries(emp.envases)
         .map(([name, count]) => `<span class="dash-envase-pill">${escapeHtml(name)}: <strong>${count}</strong></span>`)
         .join(' ');
@@ -6656,19 +7530,11 @@ const DashboardManager = window.DashboardManager = {
               <div class="dash-plant-share-fill" style="width: ${plantShare}%;"></div>
             </div>
           </td>
-          <td style="text-align:center;">
-            <span class="ui-badge ui-badge-info" style="font-weight:700; font-family:var(--font-mono);">${emp.primera}</span>
-          </td>
-          <td style="text-align:center;">
-            <span class="ui-badge ui-badge-success" style="font-weight:700; font-family:var(--font-mono);">${emp.segunda}</span>
-          </td>
-          <td style="text-align:center;">
-            <span class="ui-badge ui-badge-violet" style="font-weight:700; font-family:var(--font-mono);">${emp.arana}</span>
-          </td>
+          ${qCells}
           <td style="text-align:center;">
             <span class="ui-badge ui-badge-danger" style="font-weight:700; font-family:var(--font-mono);">${emp.descarte}</span>
           </td>
-          <td>${envasePills}</td>
+          <td><div style="display:flex; flex-wrap:wrap; gap:4px;">${calibrePills}${envasePills}</div></td>
           <td style="text-align:center; font-weight:800; font-family:var(--font-mono); color:var(--accent-primary);">
             ${plantShare}%
           </td>
@@ -6694,7 +7560,7 @@ const DashboardManager = window.DashboardManager = {
     if (sample.length === 0) {
       tbody.innerHTML = `
         <tr>
-          <td colspan="7" style="text-align:center; padding:2.5rem 1rem; color:var(--text-muted);">
+          <td colspan="8" style="text-align:center; padding:2.5rem 1rem; color:var(--text-muted);">
             No hay registros para mostrar.
           </td>
         </tr>
@@ -6703,22 +7569,16 @@ const DashboardManager = window.DashboardManager = {
     }
 
     tbody.innerHTML = sample.map(s => {
+      const det = PickingCatalogConfig.extractRecordDetails(s);
       const barcode = s.codigo_barra_leido || '000000';
-      const calCode = String(s.codigo_calidad || '').trim();
-      const calName = String(s.nombre_calidad || '').toLowerCase();
-      const correlativo = (calCode === 'DESCARTE' || calCode === 'DS' || barcode.length < 10) ? '-' : `#${barcode.substring(6, 10)}`;
+      const correlativo = det.correlativo ? `#${det.correlativo}` : '-';
+      const calibreStr = det.calibreLabel || (det.calibreCode ? `Calibre ${det.calibreCode}` : '-');
       const date = new Date(s.fecha_hora || Date.now());
       const timeStr = date.toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
       const dateStr = date.toLocaleDateString('es-AR', { day: '2-digit', month: '2-digit' });
 
-      let qualBadge = `<span class="dash-matrix-tag primera">Primera (000)</span>`;
-      if (calCode === 'DESCARTE' || calCode === 'DS' || calName.includes('descarte')) {
-        qualBadge = `<span class="dash-matrix-tag descarte"><i class="fa-solid fa-trash-can"></i> Descarte</span>`;
-      } else if (calCode === '003' || calCode === '03' || calName.includes('araña') || calName.includes('arana')) {
-        qualBadge = `<span class="dash-matrix-tag arana"><i class="fa-solid fa-bug"></i> Araña (003)</span>`;
-      } else if (calCode === '002' || calCode === '02' || calName.includes('segunda')) {
-        qualBadge = `<span class="dash-matrix-tag segunda">Segunda (002)</span>`;
-      }
+      const tagClass = det.qualityId === 'descarte' ? 'descarte' : (det.qualityId === 'cat2' ? 'segunda' : (det.qualityId === 'arana' ? 'arana' : 'primera'));
+      const qualBadge = `<span class="dash-matrix-tag ${tagClass}">${escapeHtml(det.qualityName)} (${escapeHtml(det.qualityCode)})</span>`;
 
       return `
         <tr>
@@ -6737,13 +7597,16 @@ const DashboardManager = window.DashboardManager = {
           </td>
           <td>
             <strong style="color:var(--text-primary);">${escapeHtml(s.empleado_nombre_snapshot || 'Empacador')}</strong>
-            <span style="font-size:0.75rem; color:var(--text-muted); font-family:var(--font-mono);"> (${escapeHtml(s.codigo_empleado_extraido || extractEmpCodeFromRecord(s))})</span>
+            <span style="font-size:0.75rem; color:var(--text-muted); font-family:var(--font-mono);"> (${escapeHtml(det.empCode)})</span>
           </td>
           <td>
             ${qualBadge}
           </td>
           <td>
-            <span style="font-size:0.85rem; font-weight:700; color:var(--text-primary);">${escapeHtml(s.nombre_tipo_caja || 'Caja')}</span>
+            <span class="ui-badge ui-badge-info" style="font-family:var(--font-mono); font-weight:700;">${escapeHtml(calibreStr)}</span>
+          </td>
+          <td>
+            <span style="font-size:0.85rem; font-weight:700; color:var(--text-primary);">${escapeHtml(s.nombre_tipo_caja || det.boxName || 'Caja')}</span>
           </td>
           <td style="font-size:0.8rem; color:var(--text-muted);">
             ${escapeHtml(s.linea_empaque || 'Línea 1')} • ${escapeHtml(s.origen_dispositivo || 'Pistola')}
@@ -6779,17 +7642,16 @@ const DashboardManager = window.DashboardManager = {
     }
 
     try {
+      const activeQuals = PickingCatalogConfig.getActiveQualities();
       // 1. Preparar datos formateados para la hoja principal
       const dataRows = (scansToExport && scansToExport.length > 0) ? scansToExport.map((s, idx) => {
+        const det = PickingCatalogConfig.extractRecordDetails(s);
         const barcode = s.codigo_barra_leido || '';
-        const calCode = String(s.codigo_calidad || '').trim();
-        const calName = s.nombre_calidad || (calCode === '002' || calCode === '02' ? 'Segunda' : calCode === '003' || calCode === '03' ? 'Araña' : calCode === 'DESCARTE' || calCode === 'DS' ? 'Descarte' : 'Primera');
-        const empCode = s.codigo_empleado_extraido || extractEmpCodeFromRecord(s);
+        const empCode = det.empCode;
         const empName = s.empleado_nombre_snapshot || 'Empacador ' + empCode;
         const date = new Date(s.fecha_hora || Date.now());
         const timeStr = date.toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
         const dateStr = s.fecha_dia || date.toISOString().split('T')[0];
-        const correlativo = (calCode === 'DESCARTE' || calCode === 'DS' || barcode.length < 10) ? '-' : barcode.substring(6, 10);
         const tarifa = parseFloat(s.tarifa_aplicada) || APP_CONFIG.TARIFA_BASE;
 
         return {
@@ -6797,12 +7659,13 @@ const DashboardManager = window.DashboardManager = {
           'Fecha': dateStr,
           'Hora': timeStr,
           'Código Barra': barcode,
-          'Correlativo': correlativo,
+          'Correlativo': det.correlativo || '-',
           'Cód. Empacador': empCode,
           'Empacador': empName,
-          'Cód. Calidad': calCode || '000',
-          'Calidad': calName,
-          'Tipo de Envase': s.nombre_tipo_caja || 'Caja Estándar',
+          'Cód. Calidad': det.qualityCode || '-',
+          'Calidad': det.qualityName || '-',
+          'Calibre': det.calibreLabel || det.calibreCode || '-',
+          'Tipo de Envase': s.nombre_tipo_caja || det.boxName || 'Caja Estándar',
           'Turno': s.turno || this.resolveShift(s),
           'Línea Empaque': s.linea_empaque || 'Línea 1',
           'Dispositivo': s.origen_dispositivo || 'Pistola USB',
@@ -6818,6 +7681,7 @@ const DashboardManager = window.DashboardManager = {
         'Empacador': '-',
         'Cód. Calidad': '-',
         'Calidad': '-',
+        'Calibre': '-',
         'Tipo de Envase': '-',
         'Turno': '-',
         'Línea Empaque': '-',
@@ -6829,90 +7693,80 @@ const DashboardManager = window.DashboardManager = {
       const wb = XLSX.utils.book_new();
       const ws = XLSX.utils.json_to_sheet(dataRows);
 
-      // Anchos de columna automáticos
       ws['!cols'] = [
-        { wch: 6 },
-        { wch: 12 },
-        { wch: 10 },
-        { wch: 16 },
-        { wch: 12 },
-        { wch: 16 },
-        { wch: 28 },
-        { wch: 14 },
-        { wch: 16 },
-        { wch: 20 },
-        { wch: 12 },
-        { wch: 14 },
-        { wch: 16 },
-        { wch: 12 }
+        { wch: 6 }, { wch: 12 }, { wch: 10 }, { wch: 16 }, { wch: 12 },
+        { wch: 14 }, { wch: 28 }, { wch: 12 }, { wch: 16 }, { wch: 12 },
+        { wch: 20 }, { wch: 12 }, { wch: 14 }, { wch: 16 }, { wch: 12 }
       ];
 
       XLSX.utils.book_append_sheet(wb, ws, 'Picking Detallado');
 
-      // 3. Crear Hoja 2: Resumen por Empacador
+      // 3. Hoja 2: Resumen por Empacador (dinámico según calidades configuradas)
       const empMap = new Map();
       if (scansToExport && scansToExport.length > 0) {
         scansToExport.forEach(s => {
-          const empCode = s.codigo_empleado_extraido || extractEmpCodeFromRecord(s);
+          const det = PickingCatalogConfig.extractRecordDetails(s);
+          const empCode = det.empCode;
           let empObj = empMap.get(empCode);
           if (!empObj) {
             empObj = {
               'Cód. Empacador': empCode,
               'Nombre Empacador': s.empleado_nombre_snapshot || `Empacador ${empCode}`,
-              'Total Cajas': 0,
-              'Primera': 0,
-              'Segunda': 0,
-              'Araña': 0,
-              'Descarte': 0,
-              'Subtotal Estimado ($)': 0
+              'Total Cajas': 0
             };
+            activeQuals.forEach(q => { empObj[q.name] = 0; });
+            empObj['Descarte'] = 0;
+            empObj['Subtotal Estimado ($)'] = 0;
             empMap.set(empCode, empObj);
           }
           empObj['Total Cajas']++;
-          const calCode = String(s.codigo_calidad || '').trim();
-          const calName = String(s.nombre_calidad || '').toLowerCase();
-          if (calCode === 'DESCARTE' || calCode === 'DS' || calName.includes('descarte')) {
+          if (det.qualityId === 'descarte') {
             empObj['Descarte']++;
-          } else if (calCode === '003' || calCode === '03' || calName.includes('araña') || calName.includes('arana')) {
-            empObj['Araña']++;
-          } else if (calCode === '002' || calCode === '02' || calName.includes('segunda')) {
-            empObj['Segunda']++;
           } else {
-            empObj['Primera']++;
-          }
-
-          const rate = parseFloat(s.tarifa_aplicada) || APP_CONFIG.TARIFA_BASE;
-          if (calCode !== 'DESCARTE' && calCode !== 'DS') {
-            empObj['Subtotal Estimado ($)'] += rate;
+            const qMeta = activeQuals.find(q => q.id === det.qualityId);
+            const colKey = qMeta ? qMeta.name : (det.qualityName || 'Categoría 1');
+            empObj[colKey] = (empObj[colKey] || 0) + 1;
+            empObj['Subtotal Estimado ($)'] += (parseFloat(s.tarifa_aplicada) || APP_CONFIG.TARIFA_BASE);
           }
         });
       }
 
-      const summaryRows = (empMap.size > 0) 
+      const emptySummary = { 'Cód. Empacador': '-', 'Nombre Empacador': '(Sin movimientos)', 'Total Cajas': 0 };
+      activeQuals.forEach(q => { emptySummary[q.name] = 0; });
+      emptySummary['Descarte'] = 0;
+      emptySummary['Subtotal Estimado ($)'] = 0;
+
+      const summaryRows = (empMap.size > 0)
         ? Array.from(empMap.values()).sort((a, b) => b['Total Cajas'] - a['Total Cajas'])
-        : [{
-          'Cód. Empacador': '-',
-          'Nombre Empacador': '(Sin movimientos)',
-          'Total Cajas': 0,
-          'Primera': 0,
-          'Segunda': 0,
-          'Araña': 0,
-          'Descarte': 0,
-          'Subtotal Estimado ($)': 0
-        }];
+        : [emptySummary];
 
       const wsSummary = XLSX.utils.json_to_sheet(summaryRows);
-      wsSummary['!cols'] = [
-        { wch: 14 },
-        { wch: 28 },
-        { wch: 12 },
-        { wch: 10 },
-        { wch: 10 },
-        { wch: 10 },
-        { wch: 10 },
-        { wch: 22 }
-      ];
       XLSX.utils.book_append_sheet(wb, wsSummary, 'Resumen Empacadores');
+
+      // 4. Hoja 3: Resumen por Calidad y Calibre
+      const qcMap = new Map();
+      if (scansToExport && scansToExport.length > 0) {
+        scansToExport.forEach(s => {
+          const det = PickingCatalogConfig.extractRecordDetails(s);
+          const key = `${det.qualityName}__${det.calibreLabel || 'Sin Calibre'}`;
+          let row = qcMap.get(key);
+          if (!row) {
+            row = {
+              'Calidad': det.qualityName,
+              'Cód. Calidad': det.qualityCode,
+              'Calibre': det.calibreLabel || 'Sin Calibre',
+              'Cajas': 0
+            };
+            qcMap.set(key, row);
+          }
+          row['Cajas']++;
+        });
+      }
+      const qcRows = qcMap.size > 0
+        ? Array.from(qcMap.values()).sort((a, b) => b['Cajas'] - a['Cajas'])
+        : [{ 'Calidad': '-', 'Cód. Calidad': '-', 'Calibre': '-', 'Cajas': 0 }];
+      const wsCalibre = XLSX.utils.json_to_sheet(qcRows);
+      XLSX.utils.book_append_sheet(wb, wsCalibre, 'Resumen Calidad y Calibre');
 
       // 4. Descargar archivo Excel .xlsx
       const fileName = `MAGARETTO_Picking_Dashboard_${this.filters.dateFrom}_al_${this.filters.dateTo}.xlsx`;
@@ -6957,14 +7811,15 @@ const DashboardManager = window.DashboardManager = {
     }
 
     const headers = [
-      'Codigo_Barra_7D',
-      'Correlativo_Digital',
+      'Codigo_Barra',
+      'Correlativo',
       'Fecha_Dia',
       'Hora',
-      'Codigo_Empleado',
-      'Nombre_Empleado',
+      'Codigo_Empacador',
+      'Nombre_Empacador',
       'Codigo_Calidad',
       'Nombre_Calidad',
+      'Calibre',
       'Tipo_Envase',
       'Turno',
       'Linea_Empaque',
@@ -6973,22 +7828,22 @@ const DashboardManager = window.DashboardManager = {
     ];
 
     const rows = scansToExport.map(s => {
+      const det = PickingCatalogConfig.extractRecordDetails(s);
       const barcode = s.codigo_barra_leido || '';
-      const calCode = String(s.codigo_calidad || '').trim();
-      const correlativo = (calCode === 'DESCARTE' || calCode === 'DS' || barcode.length < 10) ? '' : barcode.substring(6, 10);
       const date = new Date(s.fecha_hora || Date.now());
       const timeStr = date.toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
 
       return [
         `"${barcode}"`,
-        `"${correlativo}"`,
+        `"${det.correlativo || ''}"`,
         `"${s.fecha_dia || date.toISOString().split('T')[0]}"`,
         `"${timeStr}"`,
-        `"${s.codigo_empleado_extraido || extractEmpCodeFromRecord(s)}"`,
+        `"${det.empCode}"`,
         `"${(s.empleado_nombre_snapshot || '').replace(/"/g, '""')}"`,
-        `"${s.codigo_calidad || '000'}"`,
-        `"${(s.nombre_calidad || '').replace(/"/g, '""')}"`,
-        `"${(s.nombre_tipo_caja || '').replace(/"/g, '""')}"`,
+        `"${det.qualityCode}"`,
+        `"${(det.qualityName || '').replace(/"/g, '""')}"`,
+        `"${(det.calibreLabel || det.calibreCode || '').replace(/"/g, '""')}"`,
+        `"${(s.nombre_tipo_caja || det.boxName || '').replace(/"/g, '""')}"`,
         `"${s.turno || this.resolveShift(s)}"`,
         `"${s.linea_empaque || 'Línea 1'}"`,
         `"${s.origen_dispositivo || 'Pistola USB'}"`,
@@ -10951,7 +11806,8 @@ function initializeApp() {
       e.preventDefault();
       const empSelectVal = document.getElementById('manualSelectEmployee').value;
       const zoneIdVal = document.getElementById('manualSelectZone')?.value || MultiZoneScannerManager.config.activeZoneId || 'zona_1';
-      const calVal = document.getElementById('manualSelectCalidad')?.value || '000';
+      const calVal = document.getElementById('manualSelectCalidad')?.value || (PickingCatalogConfig.getActiveQualities()[0]?.code || '1');
+      const calibreVal = document.getElementById('manualSelectCalibre')?.value || (PickingCatalogConfig.getActiveCalibres()[0]?.code || '05');
       const count = parseInt(document.getElementById('manualBoxCount').value) || 1;
       const reason = document.getElementById('manualReason').value;
 
@@ -10962,11 +11818,20 @@ function initializeApp() {
       }
 
       const zoneMeta = MultiZoneScannerManager.getZoneMeta(zoneIdVal) || MultiZoneScannerManager.ZONES[0];
-      const empCode4 = String(emp.codigo_empleado || '').replace(/\D/g, '').padStart(4, '0').substring(0, 4);
+      const L = PickingCatalogConfig.schema?.lengths || DEFAULT_BARCODE_SCHEMA.lengths;
+      const order = PickingCatalogConfig.schema?.order || DEFAULT_BARCODE_SCHEMA.order;
+      const empCode4 = String(emp.codigo_empleado || '').replace(/\D/g, '').padStart(L.empacador || 4, '0').slice(-(L.empacador || 4));
       const reasonText = reason || 'Etiqueta ilegible / manual';
+      const baseSeq = Math.floor((Date.now() % 9000) + 1000);
       for (let i = 0; i < count; i++) {
-        // Generar código de 7 dígitos VETE [3d Calidad 000/002/003][4d Emp]
-        const manualBarcode = `${calVal}${empCode4}`;
+        const corrStr = String((baseSeq + i) % Math.pow(10, L.correlativo || 4)).padStart(L.correlativo || 4, '0').slice(-(L.correlativo || 4));
+        const segMap = {
+          calidad: String(calVal).padStart(L.calidad || 1, '0').slice(-(L.calidad || 1)),
+          calibre: String(calibreVal).padStart(L.calibre || 2, '0').slice(-(L.calibre || 2)),
+          empacador: empCode4,
+          correlativo: corrStr
+        };
+        const manualBarcode = order.map(s => (L[s] || 0) > 0 ? segMap[s] : '').join('');
         handleBarcodeScanned(manualBarcode, {
           isManual: true,
           zoneId: zoneMeta.id,
@@ -11123,7 +11988,8 @@ function initializeApp() {
     }
   });
 
-  // 12. Inicializar Opciones de Envase de Jornada (Primera y Segunda)
+  // 12. Inicializar Catálogo Configurable (Calidades, Calibres, Formato de Barra) y Envases de Jornada
+  PickingCatalogConfig.init();
   PackingOptions.init();
 
   // 12B. Inicializar Gestor de Descarte Manual
