@@ -26,7 +26,7 @@
     (function() {
       try {
         const isSecureOrLocal = window.location.protocol === 'https:' || window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
-        const TARGET_VERSION = 'v3.10.0';
+        const TARGET_VERSION = 'v3.11.0';
         if (localStorage.getItem('magaretto_ui_version') !== TARGET_VERSION) {
           localStorage.setItem('magaretto_ui_version', TARGET_VERSION);
           localStorage.setItem('magaretto_theme', 'dark');
@@ -427,7 +427,7 @@
 
         <!-- Versión Opcional -->
         <div class="sidebar-version">
-          <span>v3.10.0</span>
+          <span>v3.11.0</span>
         </div>
 
         <!-- Botón de Cerrar Sesión -->
@@ -611,12 +611,12 @@
               </div>
             </div>
 
-            <!-- Panel Operativo Multi-Zona (3 Zonas de Marcado x 2 Escáneres = 6 Escáneres en 1 PC) -->
+            <!-- Panel Operativo Multi-Zona (3 Líneas x 4 Escáneres = 12 Escáneres en 1 PC) -->
             <div class="zone-monitor-panel" id="multiZonePanel">
               <div class="zone-monitor-toolbar">
                 <span class="zone-monitor-heading">
                   <i class="fa-solid fa-diagram-project"></i>
-                  3 Zonas de Marcado · 6 Escáneres en 1 PC
+                  3 Zonas / Líneas · 4 Escáneres por Línea (12 Total)
                 </span>
                 <div class="zone-monitor-meta">
                   <span class="zone-hint-chip" id="multiZoneModeChip">Anti-duplicado independiente por zona</span>
@@ -644,6 +644,8 @@
                     <div class="scanner-pill-group">
                       <span class="scanner-hw-pill" id="scannerPill1" title="Escáner 1 (Prefijo S1 o Puerto COM)">E1 · <span id="scannerPrefixLbl1">S1</span></span>
                       <span class="scanner-hw-pill" id="scannerPill2" title="Escáner 2 (Prefijo S2 o Puerto COM)">E2 · <span id="scannerPrefixLbl2">S2</span></span>
+                      <span class="scanner-hw-pill" id="scannerPill3" title="Escáner 3 (Prefijo S3 o Puerto COM)">E3 · <span id="scannerPrefixLbl3">S3</span></span>
+                      <span class="scanner-hw-pill" id="scannerPill4" title="Escáner 4 (Prefijo S4 o Puerto COM)">E4 · <span id="scannerPrefixLbl4">S4</span></span>
                     </div>
                   </div>
                   <div class="zone-card-stats">
@@ -668,8 +670,10 @@
                       <span class="zone-default-tag">ACTIVA</span>
                     </div>
                     <div class="scanner-pill-group">
-                      <span class="scanner-hw-pill" id="scannerPill3" title="Escáner 3 (Prefijo S3 o Puerto COM)">E3 · <span id="scannerPrefixLbl3">S3</span></span>
-                      <span class="scanner-hw-pill" id="scannerPill4" title="Escáner 4 (Prefijo S4 o Puerto COM)">E4 · <span id="scannerPrefixLbl4">S4</span></span>
+                      <span class="scanner-hw-pill" id="scannerPill5" title="Escáner 5 (Prefijo S5 o Puerto COM)">E5 · <span id="scannerPrefixLbl5">S5</span></span>
+                      <span class="scanner-hw-pill" id="scannerPill6" title="Escáner 6 (Prefijo S6 o Puerto COM)">E6 · <span id="scannerPrefixLbl6">S6</span></span>
+                      <span class="scanner-hw-pill" id="scannerPill7" title="Escáner 7 (Prefijo S7 o Puerto COM)">E7 · <span id="scannerPrefixLbl7">S7</span></span>
+                      <span class="scanner-hw-pill" id="scannerPill8" title="Escáner 8 (Prefijo S8 o Puerto COM)">E8 · <span id="scannerPrefixLbl8">S8</span></span>
                     </div>
                   </div>
                   <div class="zone-card-stats">
@@ -694,8 +698,10 @@
                       <span class="zone-default-tag">ACTIVA</span>
                     </div>
                     <div class="scanner-pill-group">
-                      <span class="scanner-hw-pill" id="scannerPill5" title="Escáner 5 (Prefijo S5 o Puerto COM)">E5 · <span id="scannerPrefixLbl5">S5</span></span>
-                      <span class="scanner-hw-pill" id="scannerPill6" title="Escáner 6 (Prefijo S6 o Puerto COM)">E6 · <span id="scannerPrefixLbl6">S6</span></span>
+                      <span class="scanner-hw-pill" id="scannerPill9" title="Escáner 9 (Prefijo S9 o Puerto COM)">E9 · <span id="scannerPrefixLbl9">S9</span></span>
+                      <span class="scanner-hw-pill" id="scannerPill10" title="Escáner 10 (Prefijo S10 o Puerto COM)">E10 · <span id="scannerPrefixLbl10">S10</span></span>
+                      <span class="scanner-hw-pill" id="scannerPill11" title="Escáner 11 (Prefijo S11 o Puerto COM)">E11 · <span id="scannerPrefixLbl11">S11</span></span>
+                      <span class="scanner-hw-pill" id="scannerPill12" title="Escáner 12 (Prefijo S12 o Puerto COM)">E12 · <span id="scannerPrefixLbl12">S12</span></span>
                     </div>
                   </div>
                   <div class="zone-card-stats">
@@ -1190,9 +1196,9 @@
                 </label>
                 <select id="dashFilterZone" class="dash-input">
                   <option value="todas" selected>Todas las Zonas</option>
-                  <option value="Zona 1">Zona 1 (Esc. 1 y 2)</option>
-                  <option value="Zona 2">Zona 2 (Esc. 3 y 4)</option>
-                  <option value="Zona 3">Zona 3 (Esc. 5 y 6)</option>
+                  <option value="Zona 1">Zona 1 (Esc. 1 al 4)</option>
+                  <option value="Zona 2">Zona 2 (Esc. 5 al 8)</option>
+                  <option value="Zona 3">Zona 3 (Esc. 9 al 12)</option>
                 </select>
               </div>
 
@@ -1955,26 +1961,26 @@
             </div>
           </div>
 
-          <!-- Configuración de 3 Zonas de Marcado y 6 Escáneres en 1 PC -->
+          <!-- Configuración de 3 Zonas / Líneas y 4 Escáneres por Línea (12 Escáneres en 1 PC) -->
           <div class="side-card side-card-auto zones-settings-card">
             <div class="card-header">
               <div class="card-title section-title-group">
                 <div class="card-icon-badge"><i class="fa-solid fa-diagram-project"></i></div>
-                <span>Configuración de 3 Zonas de Marcado (6 Escáneres en 1 PC)</span>
+                <span>Configuración de 3 Zonas / Líneas (4 Escáneres por Línea · 12 Total)</span>
               </div>
               <span class="badge badge-info">USB Prefijo / Puerto COM</span>
             </div>
             <div class="card-body settings-card-body">
               <div class="form-hint" style="margin-bottom: 1.2vh;">
-                Asigne un prefijo único a cada pistola USB (ej. <code>S1</code> a <code>S6</code>) o vincule puertos USB-COM con Web Serial para diferenciar automáticamente las 3 zonas y permitir lecturas simultáneas del mismo código sin bloqueo entre zonas distintas.
+                Asigne un prefijo único a cada pistola USB (ej. <code>S1</code> a <code>S12</code>) o vincule puertos USB-COM con Web Serial para diferenciar automáticamente las 3 líneas (4 escáneres por línea) y permitir lecturas simultáneas del mismo código sin bloqueo entre zonas distintas.
               </div>
 
               <div class="zones-config-grid">
-                <!-- Zona 1 -->
+                <!-- Zona 1 (Escáneres 1 al 4) -->
                 <div class="zone-cfg-box">
                   <div class="zone-cfg-title">
                     <span class="zone-color-dot" style="background:#60A5FA; box-shadow:0 0 8px #60A5FA;"></span>
-                    <span>Zona 1</span>
+                    <span>Zona 1 (Línea 1 · 4 Escáneres)</span>
                   </div>
                   <div class="zone-scanner-cfg-row">
                     <label class="form-label" for="cfgScanner1Prefix">Escáner 1 (Prefijo)</label>
@@ -1993,14 +1999,6 @@
                         <i class="fa-solid fa-plug"></i> COM 2
                       </button>
                     </div>
-                  </div>
-                </div>
-
-                <!-- Zona 2 -->
-                <div class="zone-cfg-box">
-                  <div class="zone-cfg-title">
-                    <span class="zone-color-dot" style="background:#22C55E; box-shadow:0 0 8px #22C55E;"></span>
-                    <span>Zona 2</span>
                   </div>
                   <div class="zone-scanner-cfg-row">
                     <label class="form-label" for="cfgScanner3Prefix">Escáner 3 (Prefijo)</label>
@@ -2022,11 +2020,11 @@
                   </div>
                 </div>
 
-                <!-- Zona 3 -->
+                <!-- Zona 2 (Escáneres 5 al 8) -->
                 <div class="zone-cfg-box">
                   <div class="zone-cfg-title">
-                    <span class="zone-color-dot" style="background:#A78BFA; box-shadow:0 0 8px #A78BFA;"></span>
-                    <span>Zona 3</span>
+                    <span class="zone-color-dot" style="background:#22C55E; box-shadow:0 0 8px #22C55E;"></span>
+                    <span>Zona 2 (Línea 2 · 4 Escáneres)</span>
                   </div>
                   <div class="zone-scanner-cfg-row">
                     <label class="form-label" for="cfgScanner5Prefix">Escáner 5 (Prefijo)</label>
@@ -2043,6 +2041,68 @@
                       <input type="text" id="cfgScanner6Prefix" class="form-control" value="S6" maxlength="6" placeholder="S6">
                       <button type="button" class="btn-serial-pair" id="btnPairSerial_6" title="Vincular puerto USB-COM para Escáner 6">
                         <i class="fa-solid fa-plug"></i> COM 6
+                      </button>
+                    </div>
+                  </div>
+                  <div class="zone-scanner-cfg-row">
+                    <label class="form-label" for="cfgScanner7Prefix">Escáner 7 (Prefijo)</label>
+                    <div class="zone-scanner-cfg-controls">
+                      <input type="text" id="cfgScanner7Prefix" class="form-control" value="S7" maxlength="6" placeholder="S7">
+                      <button type="button" class="btn-serial-pair" id="btnPairSerial_7" title="Vincular puerto USB-COM para Escáner 7">
+                        <i class="fa-solid fa-plug"></i> COM 7
+                      </button>
+                    </div>
+                  </div>
+                  <div class="zone-scanner-cfg-row">
+                    <label class="form-label" for="cfgScanner8Prefix">Escáner 8 (Prefijo)</label>
+                    <div class="zone-scanner-cfg-controls">
+                      <input type="text" id="cfgScanner8Prefix" class="form-control" value="S8" maxlength="6" placeholder="S8">
+                      <button type="button" class="btn-serial-pair" id="btnPairSerial_8" title="Vincular puerto USB-COM para Escáner 8">
+                        <i class="fa-solid fa-plug"></i> COM 8
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- Zona 3 (Escáneres 9 al 12) -->
+                <div class="zone-cfg-box">
+                  <div class="zone-cfg-title">
+                    <span class="zone-color-dot" style="background:#A78BFA; box-shadow:0 0 8px #A78BFA;"></span>
+                    <span>Zona 3 (Línea 3 · 4 Escáneres)</span>
+                  </div>
+                  <div class="zone-scanner-cfg-row">
+                    <label class="form-label" for="cfgScanner9Prefix">Escáner 9 (Prefijo)</label>
+                    <div class="zone-scanner-cfg-controls">
+                      <input type="text" id="cfgScanner9Prefix" class="form-control" value="S9" maxlength="6" placeholder="S9">
+                      <button type="button" class="btn-serial-pair" id="btnPairSerial_9" title="Vincular puerto USB-COM para Escáner 9">
+                        <i class="fa-solid fa-plug"></i> COM 9
+                      </button>
+                    </div>
+                  </div>
+                  <div class="zone-scanner-cfg-row">
+                    <label class="form-label" for="cfgScanner10Prefix">Escáner 10 (Prefijo)</label>
+                    <div class="zone-scanner-cfg-controls">
+                      <input type="text" id="cfgScanner10Prefix" class="form-control" value="S10" maxlength="6" placeholder="S10">
+                      <button type="button" class="btn-serial-pair" id="btnPairSerial_10" title="Vincular puerto USB-COM para Escáner 10">
+                        <i class="fa-solid fa-plug"></i> COM 10
+                      </button>
+                    </div>
+                  </div>
+                  <div class="zone-scanner-cfg-row">
+                    <label class="form-label" for="cfgScanner11Prefix">Escáner 11 (Prefijo)</label>
+                    <div class="zone-scanner-cfg-controls">
+                      <input type="text" id="cfgScanner11Prefix" class="form-control" value="S11" maxlength="6" placeholder="S11">
+                      <button type="button" class="btn-serial-pair" id="btnPairSerial_11" title="Vincular puerto USB-COM para Escáner 11">
+                        <i class="fa-solid fa-plug"></i> COM 11
+                      </button>
+                    </div>
+                  </div>
+                  <div class="zone-scanner-cfg-row">
+                    <label class="form-label" for="cfgScanner12Prefix">Escáner 12 (Prefijo)</label>
+                    <div class="zone-scanner-cfg-controls">
+                      <input type="text" id="cfgScanner12Prefix" class="form-control" value="S12" maxlength="6" placeholder="S12">
+                      <button type="button" class="btn-serial-pair" id="btnPairSerial_12" title="Vincular puerto USB-COM para Escáner 12">
+                        <i class="fa-solid fa-plug"></i> COM 12
                       </button>
                     </div>
                   </div>
@@ -2973,9 +3033,9 @@
           <div class="form-group">
             <label class="form-label" for="manualSelectZone">Zona de Marcado</label>
             <select id="manualSelectZone" class="form-control">
-              <option value="zona_1" selected>Zona 1 (Escáneres 1 y 2)</option>
-              <option value="zona_2">Zona 2 (Escáneres 3 y 4)</option>
-              <option value="zona_3">Zona 3 (Escáneres 5 y 6)</option>
+              <option value="zona_1" selected>Zona 1 (Escáneres 1 al 4)</option>
+              <option value="zona_2">Zona 2 (Escáneres 5 al 8)</option>
+              <option value="zona_3">Zona 3 (Escáneres 9 al 12)</option>
             </select>
           </div>
 

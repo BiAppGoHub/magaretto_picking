@@ -2028,17 +2028,18 @@ class SoundEngine {
 const AudioPlayer = new SoundEngine();
 
 // ==============================================================================
-// 3. GESTOR MULTI-ZONA (3 ZONAS DE MARCADO x 2 ESCÁNERES = 6 ESCÁNERES EN 1 PC)
+// 3. GESTOR MULTI-ZONA (3 LÍNEAS / ZONAS x 4 ESCÁNERES = 12 ESCÁNERES EN 1 PC)
 // ==============================================================================
 const MultiZoneScannerManager = {
   storageKey: 'magaretto_zones_config_v1',
+  TOTAL_SCANNERS: 12,
   ZONES: [
-    { id: 'zona_1', name: 'Zona 1', shortName: 'Z1', scanners: [1, 2], color: '#60A5FA' },
-    { id: 'zona_2', name: 'Zona 2', shortName: 'Z2', scanners: [3, 4], color: '#22C55E' },
-    { id: 'zona_3', name: 'Zona 3', shortName: 'Z3', scanners: [5, 6], color: '#A78BFA' }
+    { id: 'zona_1', name: 'Zona 1', shortName: 'Z1', scanners: [1, 2, 3, 4], color: '#60A5FA' },
+    { id: 'zona_2', name: 'Zona 2', shortName: 'Z2', scanners: [5, 6, 7, 8], color: '#22C55E' },
+    { id: 'zona_3', name: 'Zona 3', shortName: 'Z3', scanners: [9, 10, 11, 12], color: '#A78BFA' }
   ],
   config: {
-    prefixes: { 1: 'S1', 2: 'S2', 3: 'S3', 4: 'S4', 5: 'S5', 6: 'S6' },
+    prefixes: { 1: 'S1', 2: 'S2', 3: 'S3', 4: 'S4', 5: 'S5', 6: 'S6', 7: 'S7', 8: 'S8', 9: 'S9', 10: 'S10', 11: 'S11', 12: 'S12' },
     duplicateScope: 'zone', // 'zone' | 'scanner'
     autoRouteSimultaneous: true,
     activeZoneId: 'zona_1',
@@ -2095,7 +2096,7 @@ const MultiZoneScannerManager = {
         const parsed = JSON.parse(raw);
         if (parsed && typeof parsed === 'object') {
           if (parsed.prefixes && typeof parsed.prefixes === 'object') {
-            for (let id = 1; id <= 6; id++) {
+            for (let id = 1; id <= this.TOTAL_SCANNERS; id++) {
               const p = String(parsed.prefixes[id] || `S${id}`).trim().toUpperCase();
               this.config.prefixes[id] = p || `S${id}`;
             }
@@ -2121,7 +2122,7 @@ const MultiZoneScannerManager = {
 
   saveConfig(nextConfig = {}) {
     if (nextConfig.prefixes) {
-      for (let id = 1; id <= 6; id++) {
+      for (let id = 1; id <= this.TOTAL_SCANNERS; id++) {
         const val = String(nextConfig.prefixes[id] || `S${id}`).trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '');
         this.config.prefixes[id] = val || `S${id}`;
       }
@@ -2161,15 +2162,15 @@ const MultiZoneScannerManager = {
 
   buildPrefixEntries() {
     const entries = [];
-    for (let id = 1; id <= 6; id++) {
+    for (let id = 1; id <= this.TOTAL_SCANNERS; id++) {
       const p = String(this.config.prefixes[id] || `S${id}`).trim().toUpperCase();
       if (p) {
         const z = this.getScannerZone(id);
         entries.push({ prefix: p, zoneId: z.id, zoneName: z.name, scannerId: id, sepOptional: true });
       }
     }
-    // Aliases estándar compatibles (S1..S6, E1..E6, Z1..Z3, 1-..3-, 1:..3:, 1#..3#)
-    for (let id = 1; id <= 6; id++) {
+    // Aliases estándar compatibles (S1..S12, E1..E12, Z1..Z3, 1-..3-, 1:..3:, 1#..3#)
+    for (let id = 1; id <= this.TOTAL_SCANNERS; id++) {
       const z = this.getScannerZone(id);
       entries.push({ prefix: `S${id}`, zoneId: z.id, zoneName: z.name, scannerId: id, sepOptional: true });
       entries.push({ prefix: `E${id}`, zoneId: z.id, zoneName: z.name, scannerId: id, sepOptional: true });
@@ -2484,7 +2485,7 @@ const MultiZoneScannerManager = {
   },
 
   syncSettingsUI() {
-    for (let id = 1; id <= 6; id++) {
+    for (let id = 1; id <= this.TOTAL_SCANNERS; id++) {
       const input = document.getElementById(`cfgScanner${id}Prefix`);
       if (input) input.value = this.config.prefixes[id] || `S${id}`;
       const lbl = document.getElementById(`scannerPrefixLbl${id}`);
@@ -2503,7 +2504,7 @@ const MultiZoneScannerManager = {
 
     // Reflejar estado de escáneres seriales guardados vs conectados
     const assignments = this.config.serialAssignments || {};
-    for (let id = 1; id <= 6; id++) {
+    for (let id = 1; id <= this.TOTAL_SCANNERS; id++) {
       const isConnected = !!this.serialConnections[id];
       const isSaved = !!assignments[id];
       this.updateSerialUI(id, isConnected, isSaved);
@@ -2566,7 +2567,7 @@ const MultiZoneScannerManager = {
         // Si no había asignaciones previas, vincular en orden los puertos que el usuario ya autorizó
         for (let idx = 0; idx < ports.length; idx++) {
           const scannerId = idx + 1;
-          if (scannerId <= 6 && !this.serialConnections[scannerId]) {
+          if (scannerId <= this.TOTAL_SCANNERS && !this.serialConnections[scannerId]) {
             const ok = await this.tryOpenAndListen(ports[idx], scannerId);
             if (ok) {
               connectedCount++;
@@ -2601,7 +2602,7 @@ const MultiZoneScannerManager = {
 
   resetUnconnectedUI() {
     const assignments = this.config.serialAssignments || {};
-    for (let id = 1; id <= 6; id++) {
+    for (let id = 1; id <= this.TOTAL_SCANNERS; id++) {
       if (!this.serialConnections[id]) {
         this.updateSerialUI(id, false, !!assignments[id]);
       }
@@ -2819,7 +2820,7 @@ const MultiZoneScannerManager = {
 
   async pairSerialScanner(scannerId) {
     if (!('serial' in navigator)) {
-      showToast('Web Serial requiere Chrome/Edge en HTTPS o localhost. En red local usá prefijos S1..S6 en las pistolas USB.', 'warning');
+      showToast('Web Serial requiere Chrome/Edge en HTTPS o localhost. En red local usá prefijos S1..S12 en las pistolas USB.', 'warning');
       return;
     }
     try {
@@ -2868,12 +2869,13 @@ const MultiZoneScannerManager = {
       correlativo: corrRand
     };
     const sameBarcode = order.map(s => (L[s] || 0) > 0 ? segMap[s] : '').join('');
+    const z2Scanner = this.ZONES[1]?.scanners[0] || 5;
     const p1 = this.config.prefixes[1] || 'S1';
-    const p3 = this.config.prefixes[3] || 'S3';
-    const burst = `${p1}${sameBarcode}${p3}${sameBarcode}`;
+    const pZ2 = this.config.prefixes[z2Scanner] || `S${z2Scanner}`;
+    const burst = `${p1}${sameBarcode}${pZ2}${sameBarcode}`;
 
     dispatchBarcodeBurst(burst, {});
-    showToast(`⚡ Prueba simultánea: mismo código ${sameBarcode} enviado a Zona 1 (E1) y Zona 2 (E3).`, 'success');
+    showToast(`⚡ Prueba simultánea: mismo código ${sameBarcode} enviado a Zona 1 (E1) y Zona 2 (E${z2Scanner}).`, 'success');
   },
 
   bindUIEvents() {
@@ -2910,7 +2912,7 @@ const MultiZoneScannerManager = {
     if (btnSaveZones) {
       btnSaveZones.addEventListener('click', async () => {
         const prefixes = {};
-        for (let id = 1; id <= 6; id++) {
+        for (let id = 1; id <= this.TOTAL_SCANNERS; id++) {
           prefixes[id] = document.getElementById(`cfgScanner${id}Prefix`)?.value || `S${id}`;
         }
         const duplicateScope = document.getElementById('cfgDuplicateScope')?.value || 'zone';
@@ -2937,7 +2939,7 @@ const MultiZoneScannerManager = {
       });
     }
 
-    for (let id = 1; id <= 6; id++) {
+    for (let id = 1; id <= this.TOTAL_SCANNERS; id++) {
       const btnSerial = document.getElementById(`btnPairSerial_${id}`);
       if (btnSerial) {
         btnSerial.addEventListener('click', () => this.toggleSerialPairing(id));

@@ -5356,9 +5356,11 @@ button, input, select, textarea {
 
 .scanner-pill-group {
   display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
   align-items: center;
   gap: 5px;
-  flex-shrink: 0;
+  max-width: 66%;
 }
 
 .scanner-hw-pill {
