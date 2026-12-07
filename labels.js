@@ -621,13 +621,13 @@
           font-family: 'Inter', Arial, Helvetica, sans-serif;
           display: flex;
           flex-direction: column;
-          justify-content: flex-start;
-          gap: 2mm;
+          justify-content: space-between;
+          gap: 1.5mm;
           overflow: hidden;
           ${borderStyle}
         ">
           <div style="min-width:0;">${bodyHTML}</div>
-          <div style="width:100%; min-width:0; display:flex; flex-direction:column; align-items:stretch;">
+          <div style="width:100%; min-width:0; flex:1; display:flex; flex-direction:column; justify-content:flex-end;">
             <div style="width:100%; height:${barsHeightMm}mm; display:flex; align-items:center; justify-content:center;">
               ${svgMarkup.replace('<svg', `<svg style="width:100%; height:${barsHeightMm}mm; display:block;"`)}
             </div>
