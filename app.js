@@ -5622,6 +5622,7 @@ function switchTab(targetTabId) {
     'tab-waste': { title: 'Control de Descarte', subtitle: 'Registro y auditoría de cajas de descarte manual' },
     'tab-dashboard': { title: 'Tablero / Dashboard', subtitle: 'Métricas generales, avances y gráficos de empaque' },
     'tab-employees': { title: 'Padrón de Personal', subtitle: 'Gestión de empacadores y tarifas personalizadas' },
+    'tab-labels': { title: 'Etiquetas y Códigos de Barra', subtitle: 'Diseño de etiquetas térmicas por variantes e impresión SCH-TEC' },
     'tab-production': { title: 'Producción en Vivo', subtitle: 'Monitoreo en tiempo real por calidad, envase y turno' },
     'tab-payroll': { title: 'Liquidación RRHH', subtitle: 'Resumen de jornales y pagos de Recursos Humanos' },
     'tab-finca-dashboard': { title: 'Finca · Dashboard Estadístico', subtitle: 'Análisis de cosecha, rendimiento por productor, calidad y logística' },
@@ -5657,6 +5658,14 @@ function switchTab(targetTabId) {
     DashboardManager.renderView();
   } else if (targetTabId === 'tab-payroll') {
     calculatePayroll();
+  } else if (targetTabId === 'tab-labels') {
+    if (typeof LabelStudio !== 'undefined') {
+      if (!LabelStudio.initialized) LabelStudio.init();
+      else {
+        LabelStudio.refreshVariantSelectors();
+        LabelStudio.generateBatch();
+      }
+    }
   } else if (targetTabId === 'tab-production') {
     renderProductionCharts();
   } else if (targetTabId === 'tab-finca-dashboard') {
@@ -12608,6 +12617,11 @@ function initializeApp() {
   // 12C. Inicializar Tablero / Dashboard
   if (typeof DashboardManager !== 'undefined') {
     DashboardManager.init();
+  }
+
+  // 12C-2. Inicializar Diseñador de Etiquetas e Impresión Térmica
+  if (typeof LabelStudio !== 'undefined') {
+    LabelStudio.init();
   }
 
   // 12D. Inicializar MODO DE PRUEBA (Aceptar cualquier código de barra)

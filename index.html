@@ -321,6 +321,15 @@
               <kbd class="ui-kbd">⌘5</kbd>
             </span>
           </button>
+          <button class="nav-tab" data-tab="tab-labels" data-roles="Administrador,Ejecutivo,RRHH,Usuario" role="tab" title="Etiquetas y Códigos de Barra">
+            <span class="nav-tab-main">
+              <i class="fa-solid fa-print"></i>
+              <span class="nav-tab-label">Etiquetas y Códigos</span>
+            </span>
+            <span class="nav-tab-side">
+              <span class="badge-status-dot info" style="margin-right:2px;"></span>
+            </span>
+          </button>
           <button class="nav-tab" data-tab="tab-payroll" data-roles="Administrador,Ejecutivo,RRHH" role="tab" title="Liquidación RRHH">
             <span class="nav-tab-main">
               <i class="fa-solid fa-money-bill-wave"></i>
@@ -1547,6 +1556,304 @@
             </table>
           </div>
 
+        </div>
+
+        <!-- ====================================================================
+             TAB 2B: GENERADOR Y DISEÑADOR DE ETIQUETAS TÉRMICAS (SCH-TEC)
+             ==================================================================== -->
+        <div class="tab-content" id="tab-labels">
+          <div class="section-actions-bar">
+            <div class="section-title-group">
+              <div class="card-icon-badge"><i class="fa-solid fa-tags"></i></div>
+              <div>
+                <span class="section-heading-text">Diseñador de Etiquetas e Impresión Térmica</span>
+                <div style="font-size:0.78rem; color:var(--text-muted);">Genera códigos de barra Code 128 según tus variantes e imprime directo en impresora SCH-TEC</div>
+              </div>
+            </div>
+
+            <div class="section-controls-group">
+              <select id="lblTemplateSelect" class="form-control" style="min-width:220px;" aria-label="Plantillas guardadas">
+                <option value="">— Seleccionar plantilla —</option>
+              </select>
+              <button type="button" class="btn-secondary" id="lblBtnSaveTemplate" title="Guardar diseño actual como plantilla">
+                <i class="fa-solid fa-bookmark"></i> Guardar Plantilla
+              </button>
+              <button type="button" class="btn-secondary" id="lblBtnResetDesign" title="Restablecer diseño por defecto">
+                <i class="fa-solid fa-rotate-left"></i> Restablecer
+              </button>
+            </div>
+          </div>
+
+          <div class="labels-studio-grid">
+            <!-- COLUMNA IZQUIERDA: VARIANTES + DISEÑADOR -->
+            <div class="labels-controls-col">
+
+              <!-- PANEL 1: VARIANTES DEL CÓDIGO DE BARRAS -->
+              <div class="side-card side-card-auto">
+                <div class="card-header">
+                  <div class="card-title section-title-group">
+                    <div class="card-icon-badge"><i class="fa-solid fa-barcode"></i></div>
+                    <span>1. Variantes del Código de Barras</span>
+                  </div>
+                  <span class="ui-badge ui-badge-info" id="lblBatchCountBadge">1 etiqueta</span>
+                </div>
+                <div class="card-body">
+                  <div class="lbl-form-grid-2">
+                    <div class="form-group">
+                      <label class="form-label" for="lblVarCalidad">Calidad</label>
+                      <select id="lblVarCalidad" class="form-control"></select>
+                    </div>
+                    <div class="form-group">
+                      <label class="form-label" for="lblVarCalibre">Calibre</label>
+                      <select id="lblVarCalibre" class="form-control"></select>
+                    </div>
+                  </div>
+
+                  <div class="lbl-form-grid-2">
+                    <div class="form-group">
+                      <label class="form-label" for="lblVarEmpacador">Empacador</label>
+                      <select id="lblVarEmpacador" class="form-control"></select>
+                    </div>
+                    <div class="form-group" id="lblVarEmpacadorManualWrap" style="display:none;">
+                      <label class="form-label" for="lblVarEmpacadorManual">Código Empacador Manual</label>
+                      <input type="text" id="lblVarEmpacadorManual" class="form-control" value="0101" maxlength="6" placeholder="Ej: 0101">
+                    </div>
+                  </div>
+
+                  <div class="lbl-form-grid-3">
+                    <div class="form-group">
+                      <label class="form-label" for="lblVarCorrelativoStart">Correlativo Inicial</label>
+                      <input type="number" id="lblVarCorrelativoStart" class="form-control" value="1" min="1" max="999999">
+                    </div>
+                    <div class="form-group">
+                      <label class="form-label" for="lblVarCantidad">Cantidad</label>
+                      <input type="number" id="lblVarCantidad" class="form-control" value="10" min="1" max="500">
+                    </div>
+                    <div class="form-group" style="display:flex; align-items:flex-end; padding-bottom:6px;">
+                      <label class="checkbox-label-wrap" for="lblVarAutoIncrement" style="display:flex; align-items:center; gap:8px; cursor:pointer; font-size:0.84rem; font-weight:600;">
+                        <input type="checkbox" id="lblVarAutoIncrement" class="ui-checkbox" checked>
+                        <span>Autoincrementar</span>
+                      </label>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <!-- PANEL 2: DISEÑO DE LA ETIQUETA -->
+              <div class="side-card side-card-auto">
+                <div class="card-header">
+                  <div class="card-title section-title-group">
+                    <div class="card-icon-badge"><i class="fa-solid fa-pen-ruler"></i></div>
+                    <span>2. Diseño Visual de la Etiqueta</span>
+                  </div>
+                </div>
+                <div class="card-body" style="display:flex; flex-direction:column; gap:1rem;">
+
+                  <!-- Papel y Disposición -->
+                  <div class="lbl-designer-section">
+                    <div class="lbl-designer-section-title">Papel Térmico y Disposición</div>
+                    <div class="lbl-form-grid-2">
+                      <div class="form-group">
+                        <label class="form-label" for="lblDesignSizePreset">Tamaño de Rollo</label>
+                        <select id="lblDesignSizePreset" class="form-control">
+                          <option value="100x50">100 × 50 mm (Caja Estándar)</option>
+                          <option value="100x70">100 × 70 mm (Caja Grande)</option>
+                          <option value="80x50">80 × 50 mm (Media)</option>
+                          <option value="60x40">60 × 40 mm (Compacta)</option>
+                          <option value="50x25">50 × 25 mm (Chica)</option>
+                          <option value="custom">Personalizado (mm)</option>
+                        </select>
+                      </div>
+                      <div class="form-group">
+                        <label class="form-label" for="lblDesignLayout">Estilo de Diseño</label>
+                        <select id="lblDesignLayout" class="form-control">
+                          <option value="classic">Clásico Apilado</option>
+                          <option value="industrial">Industrial Grande (Exportación)</option>
+                          <option value="compact2col">Compacto 2 Columnas</option>
+                        </select>
+                      </div>
+                    </div>
+
+                    <div class="lbl-form-grid-4">
+                      <div class="form-group">
+                        <label class="form-label" for="lblDesignWidthMm">Ancho (mm)</label>
+                        <input type="number" id="lblDesignWidthMm" class="form-control" value="100" min="20" max="200">
+                      </div>
+                      <div class="form-group">
+                        <label class="form-label" for="lblDesignHeightMm">Alto (mm)</label>
+                        <input type="number" id="lblDesignHeightMm" class="form-control" value="50" min="15" max="200">
+                      </div>
+                      <div class="form-group">
+                        <label class="form-label" for="lblDesignPaddingMm">Margen (mm)</label>
+                        <input type="number" id="lblDesignPaddingMm" class="form-control" value="3" min="0" max="15" step="0.5">
+                      </div>
+                      <div class="form-group">
+                        <label class="form-label" for="lblDesignFontScale">Texto</label>
+                        <select id="lblDesignFontScale" class="form-control">
+                          <option value="sm">Pequeño</option>
+                          <option value="md" selected>Normal</option>
+                          <option value="lg">Grande</option>
+                        </select>
+                      </div>
+                    </div>
+
+                    <div style="display:flex; gap:16px; flex-wrap:wrap; margin-top:4px;">
+                      <label class="lbl-check-inline"><input type="checkbox" id="lblDesignShowDividers" class="ui-checkbox" checked> Líneas divisorias</label>
+                      <label class="lbl-check-inline"><input type="checkbox" id="lblDesignShowBorder" class="ui-checkbox"> Borde exterior</label>
+                    </div>
+                  </div>
+
+                  <!-- Encabezado -->
+                  <div class="lbl-designer-section">
+                    <div class="lbl-designer-section-header">
+                      <label class="lbl-check-inline"><input type="checkbox" id="lblDesignShowHeader" class="ui-checkbox" checked> <strong>Encabezado de Empresa</strong></label>
+                    </div>
+                    <div class="lbl-form-grid-2">
+                      <div class="form-group" style="margin-bottom:0;">
+                        <input type="text" id="lblDesignHeaderText" class="form-control" value="MAGARETTO" placeholder="Título principal">
+                      </div>
+                      <div class="form-group" style="margin-bottom:0;">
+                        <input type="text" id="lblDesignSubtitleText" class="form-control" value="PACKING · CONTROL DE EMPAQUE" placeholder="Subtítulo opcional">
+                      </div>
+                    </div>
+                  </div>
+
+                  <!-- Variantes a Imprimir en la Etiqueta -->
+                  <div class="lbl-designer-section">
+                    <div class="lbl-designer-section-title">Variantes Visibles en la Etiqueta</div>
+                    <div class="lbl-variants-config-list">
+                      <div class="lbl-variant-row">
+                        <label class="lbl-check-inline"><input type="checkbox" id="lblDesignShowCalidad" class="ui-checkbox" checked> Calidad</label>
+                        <select id="lblDesignCalidadFormat" class="form-control form-control-sm">
+                          <option value="full">Nombre completo (Categoría 1)</option>
+                          <option value="short">Corto (Cat 1)</option>
+                          <option value="code_name">Código + Nombre ([1] Categoría 1)</option>
+                        </select>
+                        <select id="lblDesignCalidadStyle" class="form-control form-control-sm">
+                          <option value="inverted">Fondo Negro (Térmico)</option>
+                          <option value="badge">Recuadro</option>
+                          <option value="plain">Texto simple</option>
+                        </select>
+                      </div>
+
+                      <div class="lbl-variant-row">
+                        <label class="lbl-check-inline"><input type="checkbox" id="lblDesignShowCalibre" class="ui-checkbox" checked> Calibre</label>
+                        <select id="lblDesignCalibreFormat" class="form-control form-control-sm">
+                          <option value="label">Calibre 5</option>
+                          <option value="cal_code">CAL 05</option>
+                          <option value="code">Solo código (05)</option>
+                        </select>
+                        <span></span>
+                      </div>
+
+                      <div class="lbl-variant-row">
+                        <label class="lbl-check-inline"><input type="checkbox" id="lblDesignShowEmpacador" class="ui-checkbox" checked> Empacador</label>
+                        <select id="lblDesignEmpacadorFormat" class="form-control form-control-sm">
+                          <option value="both">Código + Nombre</option>
+                          <option value="code">Solo Código</option>
+                          <option value="name">Solo Nombre</option>
+                        </select>
+                        <span></span>
+                      </div>
+                    </div>
+
+                    <div style="display:flex; gap:16px; flex-wrap:wrap; margin-top:10px;">
+                      <label class="lbl-check-inline"><input type="checkbox" id="lblDesignShowEnvase" class="ui-checkbox" checked> Envase (10/14 kg)</label>
+                      <label class="lbl-check-inline"><input type="checkbox" id="lblDesignShowCorrelativo" class="ui-checkbox" checked> Correlativo (#)</label>
+                      <label class="lbl-check-inline"><input type="checkbox" id="lblDesignShowFecha" class="ui-checkbox" checked> Fecha</label>
+                      <label class="lbl-check-inline"><input type="checkbox" id="lblDesignShowTurno" class="ui-checkbox"> Turno</label>
+                    </div>
+
+                    <div class="form-group" style="margin-top:10px; margin-bottom:0;">
+                      <label class="form-label" for="lblDesignCustomText">Texto / Lote Adicional (opcional)</label>
+                      <input type="text" id="lblDesignCustomText" class="form-control" placeholder="Ej: LOTE A-2026 · ORIGEN SAN JUAN">
+                    </div>
+                  </div>
+
+                  <!-- Código de Barras -->
+                  <div class="lbl-designer-section">
+                    <div class="lbl-designer-section-title">Código de Barras (Code 128)</div>
+                    <div class="lbl-form-grid-2" style="align-items:center;">
+                      <div class="form-group" style="margin-bottom:0;">
+                        <label class="form-label" for="lblDesignBarcodeHeightMm" style="display:flex; justify-content:space-between;">
+                          <span>Altura de barras</span>
+                          <strong id="lblDesignBarcodeHeightVal">15 mm</strong>
+                        </label>
+                        <input type="range" id="lblDesignBarcodeHeightMm" min="6" max="35" step="1" value="15" style="width:100%;">
+                      </div>
+                      <div class="form-group" style="margin-bottom:0;">
+                        <label class="lbl-check-inline"><input type="checkbox" id="lblDesignShowBarcodeText" class="ui-checkbox" checked> Mostrar número debajo</label>
+                      </div>
+                    </div>
+                  </div>
+
+                </div>
+              </div>
+            </div>
+
+            <!-- COLUMNA DERECHA: VISTA PREVIA EN VIVO E IMPRESIÓN -->
+            <div class="labels-preview-col">
+              <div class="side-card side-card-auto lbl-preview-sticky">
+                <div class="card-header">
+                  <div class="card-title section-title-group">
+                    <div class="card-icon-badge"><i class="fa-solid fa-eye"></i></div>
+                    <span>Vista Previa Real</span>
+                  </div>
+                  <span class="ui-badge ui-badge-info" id="lblPreviewDimBadge">100 × 50 mm</span>
+                </div>
+
+                <div class="card-body">
+                  <!-- Desglose del código actual -->
+                  <div class="lbl-code-banner">
+                    <div class="lbl-code-banner-label">Código generado:</div>
+                    <div class="lbl-code-banner-value" id="lblPreviewBarcodeText">10501010001</div>
+                    <div class="lbl-code-breakdown" id="lblPreviewBreakdown"></div>
+                  </div>
+
+                  <!-- Lienzo de etiqueta térmica -->
+                  <div class="lbl-preview-canvas">
+                    <div id="lblPreviewStage" class="lbl-preview-stage"></div>
+                  </div>
+
+                  <!-- Navegación del lote -->
+                  <div class="lbl-preview-nav">
+                    <button type="button" class="btn-secondary btn-sm" id="lblBtnPrevPreview">
+                      <i class="fa-solid fa-chevron-left"></i> Anterior
+                    </button>
+                    <span id="lblPreviewNavCounter" style="font-weight:700; font-size:0.85rem;">1 / 10</span>
+                    <button type="button" class="btn-secondary btn-sm" id="lblBtnNextPreview">
+                      Siguiente <i class="fa-solid fa-chevron-right"></i>
+                    </button>
+                  </div>
+
+                  <!-- Acciones de impresión SCH-TEC -->
+                  <div class="lbl-print-actions">
+                    <button type="button" class="btn-primary btn-full-width" id="lblBtnPrintDriver" style="padding:0.85rem 1rem; font-size:0.95rem;">
+                      <i class="fa-solid fa-print"></i> Imprimir en Impresora SCH-TEC
+                    </button>
+                    <div class="lbl-print-secondary-row">
+                      <button type="button" class="btn-secondary" id="lblBtnPrintSerial" title="Enviar comandos TSPL directo por USB/Puerto Serie (Chrome/Edge)">
+                        <i class="fa-solid fa-usb"></i> Directo USB / Serie
+                      </button>
+                      <button type="button" class="btn-secondary" id="lblBtnPrintTSPL" title="Descargar archivo de comandos nativos TSPL2 (.prn)">
+                        <i class="fa-solid fa-file-code"></i> Descargar TSPL (.prn)
+                      </button>
+                    </div>
+                  </div>
+
+                  <!-- Nota de configuración para SCH-TEC -->
+                  <div class="lbl-printer-tip">
+                    <i class="fa-solid fa-circle-info"></i>
+                    <div>
+                      <strong>Tip SCH-TEC:</strong> En el diálogo de impresión de Windows, selecciona tu impresora <strong>SCH-TEC</strong>, verifica que el tamaño de papel coincida con los milímetros diseñados (ej. 100×50 mm) y desactiva márgenes/encabezados. También puedes usar <strong>Directo USB / Serie</strong> si está conectada por puerto COM.
+                    </div>
+                  </div>
+
+                  <input type="hidden" id="lblDesignGapMm" value="2">
+                </div>
+              </div>
+            </div>
+          </div>
         </div>
 
         <!-- ====================================================================
@@ -3935,6 +4242,7 @@
   <div class="toast-container" id="toastContainer"></div>
 
   <!-- Script de la Aplicación -->
-  <script src="app.js?v=3.6.0"></script>
+  <script src="labels.js?v=1.0.0"></script>
+  <script src="app.js?v=3.7.0"></script>
 </body>
 </html>

@@ -1,0 +1,1056 @@
+/**
+ * ==============================================================================
+ * MAGARETTO - GENERADOR DE CÓDIGOS DE BARRA (CODE 128) & DISEÑADOR DE ETIQUETAS
+ * Impresión térmica directa (Driver Windows / TSPL2 / WebSerial) para SCH-TEC
+ * ==============================================================================
+ */
+
+(function (global) {
+  'use strict';
+
+  // ----------------------------------------------------------------------------
+  // 1. GENERADOR VECTORIAL CODE 128 (B/C AUTO) 100% OFFLINE
+  // ----------------------------------------------------------------------------
+  const CODE128_PATTERNS = [
+    '212222', '222122', '222221', '121223', '121322', '131222', '122213', '122312', '132212', '221213',
+    '221312', '231212', '112232', '122132', '122231', '113222', '123122', '123221', '223211', '221132',
+    '221231', '213212', '223112', '312131', '311222', '321122', '321221', '312212', '322112', '322211',
+    '212123', '212321', '232121', '111323', '131123', '131321', '112313', '132113', '132311', '211313',
+    '231113', '231311', '112133', '112331', '132131', '113123', '113321', '133121', '313121', '211331',
+    '231131', '213113', '213311', '213131', '311123', '311321', '331121', '312113', '312311', '332111',
+    '314111', '221411', '431111', '111224', '111422', '121124', '121421', '141122', '141221', '112214',
+    '112412', '122114', '122411', '142112', '142211', '241211', '221114', '413111', '241112', '134111',
+    '111242', '121142', '121241', '114212', '124112', '124211', '411212', '421112', '421211', '212141',
+    '214121', '412121', '111143', '111341', '131141', '114113', '114311', '411113', '411311', '113141',
+    '114131', '311141', '411131', '211412', '211214', '211232', '2331112'
+  ];
+
+  const START_B = 104;
+  const START_C = 105;
+  const CODE_C = 99;
+  const CODE_B = 100;
+  const STOP_CODE = 106;
+
+  function encodeCode128(rawText) {
+    const text = String(rawText || '').replace(/[^\x20-\x7E]/g, '');
+    if (!text) return null;
+
+    const values = [];
+    let i = 0;
+
+    // Contar dígitos consecutivos desde el inicio
+    const leadingDigitsMatch = text.match(/^\d+/);
+    const leadingDigits = leadingDigitsMatch ? leadingDigitsMatch[0].length : 0;
+
+    // Usar Start C si hay >= 4 dígitos al inicio o toda la cadena son >= 2 dígitos pares
+    let mode = (leadingDigits >= 4 || (leadingDigits === text.length && text.length >= 2 && text.length % 2 === 0)) ? 'C' : 'B';
+    values.push(mode === 'C' ? START_C : START_B);
+
+    while (i < text.length) {
+      if (mode === 'C') {
+        const remainingDigits = (text.slice(i).match(/^\d+/) || [''])[0].length;
+        if (remainingDigits >= 2) {
+          values.push(parseInt(text.substr(i, 2), 10));
+          i += 2;
+        } else {
+          values.push(CODE_B);
+          mode = 'B';
+        }
+      } else {
+        const remainingDigits = (text.slice(i).match(/^\d+/) || [''])[0].length;
+        // Cambiar a Code C si hay 4 o más dígitos seguidos (par)
+        if (remainingDigits >= 4) {
+          if (remainingDigits % 2 === 1) {
+            // Emitir 1 dígito en B para dejar cantidad par para C
+            values.push(text.charCodeAt(i) - 32);
+            i += 1;
+          }
+          values.push(CODE_C);
+          mode = 'C';
+        } else {
+          values.push(text.charCodeAt(i) - 32);
+          i += 1;
+        }
+      }
+    }
+
+    // Calcular dígito verificador módulo 103
+    let checksum = values[0];
+    for (let idx = 1; idx < values.length; idx++) {
+      checksum += values[idx] * idx;
+    }
+    values.push(checksum % 103);
+    values.push(STOP_CODE);
+
+    // Convertir a secuencia de módulos (barras y espacios)
+    const quietModules = 10;
+    let totalModules = quietModules * 2;
+    const bars = [];
+    let x = quietModules;
+
+    values.forEach(val => {
+      const pattern = CODE128_PATTERNS[val];
+      for (let p = 0; p < pattern.length; p++) {
+        const w = parseInt(pattern[p], 10);
+        const isBar = (p % 2 === 0);
+        if (isBar) {
+          bars.push({ x, w });
+        }
+        x += w;
+        totalModules += w;
+      }
+    });
+
+    return { text, bars, totalModules };
+  }
+
+  function renderCode128SVG(rawText, options = {}) {
+    const encoded = encodeCode128(rawText);
+    if (!encoded) {
+      return '<svg viewBox="0 0 120 40" xmlns="http://www.w3.org/2000/svg"><text x="60" y="24" text-anchor="middle" font-size="10" fill="#666">Sin código</text></svg>';
+    }
+
+    const barHeight = options.barHeight || 48;
+    const showText = options.showText !== false;
+    const fontSize = options.textSize || 11;
+    const textGap = showText ? fontSize + 5 : 0;
+    const totalHeight = barHeight + textGap;
+    const svgClass = options.className ? ` class="${options.className}"` : '';
+
+    const rects = encoded.bars
+      .map(b => `<rect x="${b.x}" y="0" width="${b.w}" height="${barHeight}" />`)
+      .join('');
+
+    const textEl = showText
+      ? `<text x="${encoded.totalModules / 2}" y="${barHeight + fontSize + 2}" text-anchor="middle" font-family="'JetBrains Mono', monospace" font-size="${fontSize}" font-weight="700" letter-spacing="0.8" fill="#000000">${escapeXml(encoded.text)}</text>`
+      : '';
+
+    return `<svg${svgClass} xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${encoded.totalModules} ${totalHeight}" preserveAspectRatio="none" shape-rendering="crispEdges"><rect x="0" y="0" width="${encoded.totalModules}" height="${totalHeight}" fill="#FFFFFF"/><g fill="#000000">${rects}</g>${textEl}</svg>`;
+  }
+
+  function escapeXml(str) {
+    return String(str || '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&apos;');
+  }
+
+  function escapeHtmlSafe(str) {
+    return String(str || '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  // ----------------------------------------------------------------------------
+  // 2. ESTADO Y PERSISTENCIA DEL DISEÑADOR DE ETIQUETAS
+  // ----------------------------------------------------------------------------
+  const STORAGE_KEY_DESIGN = 'magaretto_label_design_v1';
+  const STORAGE_KEY_TEMPLATES = 'magaretto_label_templates_v1';
+  const STORAGE_KEY_LAST_CORR = 'magaretto_label_last_correlativo_v1';
+
+  const LABEL_SIZE_PRESETS = {
+    '100x50': { widthMm: 100, heightMm: 50, name: '100 × 50 mm (Caja Estándar)' },
+    '100x70': { widthMm: 100, heightMm: 70, name: '100 × 70 mm (Caja Grande)' },
+    '80x50':  { widthMm: 80,  heightMm: 50, name: '80 × 50 mm (Media)' },
+    '60x40':  { widthMm: 60,  heightMm: 40, name: '60 × 40 mm (Compacta)' },
+    '50x25':  { widthMm: 50,  heightMm: 25, name: '50 × 25 mm (Chica)' }
+  };
+
+  const DEFAULT_DESIGN = {
+    sizePreset: '100x50',
+    widthMm: 100,
+    heightMm: 50,
+    paddingMm: 3,
+    gapMm: 2,
+    layout: 'classic', // 'classic' | 'compact2col' | 'industrial'
+    fontScale: 'md',   // 'sm' | 'md' | 'lg'
+    showBorder: false,
+    showDividers: true,
+
+    // Encabezado
+    showHeader: true,
+    headerText: 'MAGARETTO',
+    subtitleText: 'PACKING · CONTROL DE EMPAQUE',
+
+    // Variantes del código de barras
+    showCalidad: true,
+    calidadFormat: 'full',      // 'full' | 'short' | 'code_name'
+    calidadStyle: 'inverted',   // 'inverted' | 'badge' | 'plain'
+
+    showCalibre: true,
+    calibreFormat: 'label',     // 'label' | 'cal_code' | 'code'
+
+    showEmpacador: true,
+    empacadorFormat: 'both',    // 'both' | 'code' | 'name'
+
+    showEnvase: true,
+    showCorrelativo: true,
+
+    // Extras
+    showFecha: true,
+    showTurno: false,
+    customText: '',
+
+    // Código de barras
+    barcodeHeightMm: 15,
+    showBarcodeText: true
+  };
+
+  const DEFAULT_TEMPLATES = [
+    {
+      id: 'tpl-caja-100x50',
+      name: 'Caja Exportación (100×50 mm)',
+      design: { ...DEFAULT_DESIGN }
+    },
+    {
+      id: 'tpl-industrial-100x70',
+      name: 'Industrial Grande (100×70 mm)',
+      design: {
+        ...DEFAULT_DESIGN,
+        sizePreset: '100x70',
+        widthMm: 100,
+        heightMm: 70,
+        layout: 'industrial',
+        fontScale: 'lg',
+        barcodeHeightMm: 20,
+        showTurno: true
+      }
+    },
+    {
+      id: 'tpl-compacta-60x40',
+      name: 'Etiqueta Compacta (60×40 mm)',
+      design: {
+        ...DEFAULT_DESIGN,
+        sizePreset: '60x40',
+        widthMm: 60,
+        heightMm: 40,
+        paddingMm: 2,
+        layout: 'compact2col',
+        fontScale: 'sm',
+        subtitleText: '',
+        showEnvase: false,
+        showFecha: false,
+        barcodeHeightMm: 12
+      }
+    }
+  ];
+
+  // ----------------------------------------------------------------------------
+  // 3. CONTROLADOR PRINCIPAL: LabelStudio
+  // ----------------------------------------------------------------------------
+  const LabelStudio = {
+    design: { ...DEFAULT_DESIGN },
+    templates: [],
+    batch: [],
+    previewIndex: 0,
+    initialized: false,
+
+    init() {
+      this.loadDesign();
+      this.loadTemplates();
+      this.bindEvents();
+      this.refreshVariantSelectors();
+      this.syncDesignToControls();
+      this.generateBatch();
+      this.initialized = true;
+    },
+
+    loadDesign() {
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY_DESIGN);
+        if (raw) {
+          this.design = { ...DEFAULT_DESIGN, ...JSON.parse(raw) };
+        }
+      } catch (e) {
+        console.warn('Error cargando diseño de etiqueta:', e);
+      }
+    },
+
+    saveDesign() {
+      try {
+        localStorage.setItem(STORAGE_KEY_DESIGN, JSON.stringify(this.design));
+      } catch (e) {
+        console.warn('Error guardando diseño de etiqueta:', e);
+      }
+    },
+
+    loadTemplates() {
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY_TEMPLATES);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (Array.isArray(parsed) && parsed.length > 0) {
+            this.templates = parsed;
+            return;
+          }
+        }
+      } catch (_) {}
+      this.templates = JSON.parse(JSON.stringify(DEFAULT_TEMPLATES));
+    },
+
+    saveTemplates() {
+      try {
+        localStorage.setItem(STORAGE_KEY_TEMPLATES, JSON.stringify(this.templates));
+      } catch (_) {}
+    },
+
+    getLastCorrelativo() {
+      const val = parseInt(localStorage.getItem(STORAGE_KEY_LAST_CORR) || '1', 10);
+      return isNaN(val) || val < 1 ? 1 : val;
+    },
+
+    saveLastCorrelativo(nextVal) {
+      try {
+        localStorage.setItem(STORAGE_KEY_LAST_CORR, String(nextVal));
+      } catch (_) {}
+    },
+
+    // Poblar selectores de variantes desde PickingCatalogConfig y AppState.employees
+    refreshVariantSelectors() {
+      const catalog = global.PickingCatalogConfig;
+      const employees = (global.AppState && Array.isArray(global.AppState.employees)) ? global.AppState.employees : [];
+
+      // 1. Calidades
+      const selQual = document.getElementById('lblVarCalidad');
+      if (selQual && catalog) {
+        const prev = selQual.value;
+        const activeQuals = catalog.getActiveQualities();
+        selQual.innerHTML = activeQuals.map(q =>
+          `<option value="${escapeHtmlSafe(q.code)}">${escapeHtmlSafe(q.code)} — ${escapeHtmlSafe(q.name)}</option>`
+        ).join('') + '<option value="__ALL__">Todas las calidades activas</option>';
+        if (prev && [...selQual.options].some(o => o.value === prev)) selQual.value = prev;
+      }
+
+      // 2. Calibres
+      const selCal = document.getElementById('lblVarCalibre');
+      if (selCal && catalog) {
+        const prev = selCal.value;
+        const activeCals = catalog.getActiveCalibres();
+        selCal.innerHTML = activeCals.map(c =>
+          `<option value="${escapeHtmlSafe(c.code)}">${escapeHtmlSafe(c.code)} — ${escapeHtmlSafe(c.label)}</option>`
+        ).join('') + '<option value="00">00 — Sin Calibre</option><option value="__ALL__">Todos los calibres activos</option>';
+        if (prev && [...selCal.options].some(o => o.value === prev)) selCal.value = prev;
+      }
+
+      // 3. Empacadores
+      const selEmp = document.getElementById('lblVarEmpacador');
+      if (selEmp) {
+        const prev = selEmp.value;
+        const activeEmps = employees.filter(e => e.activo !== false);
+        let opts = activeEmps.map(e =>
+          `<option value="${escapeHtmlSafe(e.codigo_empleado)}">${escapeHtmlSafe(e.codigo_empleado)} — ${escapeHtmlSafe(e.nombre_completo)}</option>`
+        ).join('');
+        opts += '<option value="__MANUAL__">Ingresar código manual...</option>';
+        selEmp.innerHTML = opts;
+        if (prev && [...selEmp.options].some(o => o.value === prev)) {
+          selEmp.value = prev;
+        }
+        this.toggleManualEmpacadorInput();
+      }
+
+      // 4. Correlativo inicial sugerido
+      const inpCorr = document.getElementById('lblVarCorrelativoStart');
+      if (inpCorr && !inpCorr.dataset.userEdited) {
+        inpCorr.value = this.getLastCorrelativo();
+      }
+
+      // 5. Plantillas guardadas
+      this.renderTemplateSelect();
+    },
+
+    toggleManualEmpacadorInput() {
+      const selEmp = document.getElementById('lblVarEmpacador');
+      const wrapManual = document.getElementById('lblVarEmpacadorManualWrap');
+      if (!selEmp || !wrapManual) return;
+      wrapManual.style.display = selEmp.value === '__MANUAL__' ? 'block' : 'none';
+    },
+
+    renderTemplateSelect() {
+      const sel = document.getElementById('lblTemplateSelect');
+      if (!sel) return;
+      sel.innerHTML = '<option value="">— Seleccionar plantilla —</option>' +
+        this.templates.map(t => `<option value="${escapeHtmlSafe(t.id)}">${escapeHtmlSafe(t.name)}</option>`).join('');
+    },
+
+    // Construir código de barras respetando PickingCatalogConfig.schema (order & lengths)
+    buildBarcodeString(calidadCode, calibreCode, empCode, correlativoNum) {
+      const catalog = global.PickingCatalogConfig;
+      const schema = (catalog && catalog.schema) ? catalog.schema : {
+        order: ['calidad', 'calibre', 'empacador', 'correlativo'],
+        lengths: { calidad: 1, calibre: 2, empacador: 4, correlativo: 4 }
+      };
+      const L = schema.lengths || { calidad: 1, calibre: 2, empacador: 4, correlativo: 4 };
+
+      const padSeg = (val, len) => {
+        if (!len || len <= 0) return '';
+        const clean = String(val || '').replace(/[^0-9A-Za-z]/g, '').toUpperCase();
+        return clean.padStart(len, '0').slice(-len);
+      };
+
+      const map = {
+        calidad: padSeg(calidadCode, L.calidad),
+        calibre: padSeg(calibreCode, L.calibre),
+        empacador: padSeg(empCode, L.empacador),
+        correlativo: padSeg(correlativoNum, L.correlativo)
+      };
+
+      return schema.order.map(seg => map[seg] || '').join('');
+    },
+
+    // Generar el lote de etiquetas en base a las variantes seleccionadas
+    generateBatch() {
+      const catalog = global.PickingCatalogConfig;
+      const employees = (global.AppState && Array.isArray(global.AppState.employees)) ? global.AppState.employees : [];
+
+      const qualVal = document.getElementById('lblVarCalidad')?.value || '1';
+      const calVal = document.getElementById('lblVarCalibre')?.value || '05';
+      const empSelVal = document.getElementById('lblVarEmpacador')?.value || '0101';
+      const manualEmpVal = document.getElementById('lblVarEmpacadorManual')?.value || '0101';
+      const corrStart = Math.max(1, parseInt(document.getElementById('lblVarCorrelativoStart')?.value || '1', 10) || 1);
+      const qty = Math.max(1, Math.min(500, parseInt(document.getElementById('lblVarCantidad')?.value || '1', 10) || 1));
+      const autoInc = document.getElementById('lblVarAutoIncrement')?.checked !== false;
+
+      // Resolver listas de variantes
+      const qualities = (qualVal === '__ALL__' && catalog)
+        ? catalog.getActiveQualities()
+        : [catalog ? (catalog.getQualityByCode(qualVal, false) || { code: qualVal, name: `Calidad ${qualVal}`, shortName: qualVal, defaultBox: 'Caja 10 kgs.' }) : { code: qualVal, name: `Calidad ${qualVal}`, shortName: qualVal, defaultBox: 'Caja 10 kgs.' }];
+
+      let calibres = [];
+      if (calVal === '__ALL__' && catalog) {
+        calibres = catalog.getActiveCalibres();
+      } else if (calVal === '00') {
+        calibres = [{ code: '00', label: 'Sin Calibre', numeric: '0' }];
+      } else {
+        const cObj = catalog ? catalog.getCalibreByCode(calVal) : null;
+        calibres = [cObj || { code: calVal, label: `Calibre ${parseInt(calVal, 10) || calVal}`, numeric: calVal }];
+      }
+
+      let empCode = empSelVal === '__MANUAL__' ? manualEmpVal : empSelVal;
+      empCode = String(empCode || '0101').trim() || '0101';
+      const empObj = employees.find(e => String(e.codigo_empleado).padStart(4, '0') === empCode.padStart(4, '0') || e.codigo_empleado === empCode);
+      const empName = empObj ? empObj.nombre_completo : `Empacador ${empCode}`;
+
+      // Calcular turno actual
+      const hour = new Date().getHours();
+      const turno = (hour >= 6 && hour < 14) ? 'Mañana' : (hour >= 14 && hour < 22 ? 'Tarde' : 'Noche');
+      const fechaStr = new Date().toLocaleDateString('es-AR');
+
+      const items = [];
+      let currentCorr = corrStart;
+
+      qualities.forEach(q => {
+        const boxInfo = (global.PackingOptions && typeof global.PackingOptions.getDetailsForQuality === 'function')
+          ? global.PackingOptions.getDetailsForQuality(q.code)
+          : { boxName: q.defaultBox || 'Caja 10 kgs.' };
+
+        calibres.forEach(cal => {
+          for (let n = 0; n < qty; n++) {
+            const corrNum = autoInc ? currentCorr++ : corrStart;
+            const L = (catalog && catalog.schema && catalog.schema.lengths) ? catalog.schema.lengths : { correlativo: 4 };
+            const corrStr = String(corrNum).padStart(L.correlativo || 4, '0');
+            const barcode = this.buildBarcodeString(q.code, cal.code, empCode, corrNum);
+
+            items.push({
+              barcode,
+              calidadCode: q.code,
+              calidadName: q.name,
+              calidadShort: q.shortName || q.name,
+              calibreCode: cal.code,
+              calibreLabel: cal.label,
+              empCode: empCode.padStart((L && L.empacador) || 4, '0'),
+              empName,
+              envase: boxInfo.boxName || q.defaultBox || 'Caja 10 kgs.',
+              correlativo: corrStr,
+              fecha: fechaStr,
+              turno
+            });
+          }
+        });
+      });
+
+      this.batch = items;
+      if (this.previewIndex >= items.length) this.previewIndex = 0;
+      this.renderBatchSummary();
+      this.renderPreview();
+    },
+
+    renderBatchSummary() {
+      const countEl = document.getElementById('lblBatchCountBadge');
+      const codeEl = document.getElementById('lblPreviewBarcodeText');
+      const breakdownEl = document.getElementById('lblPreviewBreakdown');
+      const navEl = document.getElementById('lblPreviewNavCounter');
+
+      if (countEl) {
+        countEl.textContent = `${this.batch.length} ${this.batch.length === 1 ? 'etiqueta' : 'etiquetas'}`;
+      }
+
+      const item = this.batch[this.previewIndex];
+      if (item) {
+        if (codeEl) codeEl.textContent = item.barcode;
+        if (breakdownEl) {
+          breakdownEl.innerHTML = `
+            <span class="lbl-seg-chip"><strong>Calidad:</strong> ${escapeHtmlSafe(item.calidadCode)} (${escapeHtmlSafe(item.calidadShort)})</span>
+            <span class="lbl-seg-chip"><strong>Calibre:</strong> ${escapeHtmlSafe(item.calibreCode)}</span>
+            <span class="lbl-seg-chip"><strong>Empacador:</strong> ${escapeHtmlSafe(item.empCode)}</span>
+            <span class="lbl-seg-chip"><strong>Corr:</strong> #${escapeHtmlSafe(item.correlativo)}</span>
+          `;
+        }
+      }
+      if (navEl) {
+        navEl.textContent = this.batch.length > 0 ? `${this.previewIndex + 1} / ${this.batch.length}` : '0 / 0';
+      }
+    },
+
+    // Construir HTML de una etiqueta individual según this.design
+    renderLabelHTML(item, forPrint = false) {
+      const d = this.design;
+      const scaleMap = { sm: 0.86, md: 1, lg: 1.16 };
+      const fs = scaleMap[d.fontScale] || 1;
+
+      // Textos formateados según configuración de variantes
+      let calidadText = item.calidadName;
+      if (d.calidadFormat === 'short') calidadText = item.calidadShort;
+      else if (d.calidadFormat === 'code_name') calidadText = `[${item.calidadCode}] ${item.calidadName}`;
+
+      let calibreText = item.calibreLabel;
+      if (d.calibreFormat === 'cal_code') calibreText = `CAL ${item.calibreCode}`;
+      else if (d.calibreFormat === 'code') calibreText = item.calibreCode;
+
+      let empText = `${item.empCode} · ${item.empName}`;
+      if (d.empacadorFormat === 'code') empText = `EMP ${item.empCode}`;
+      else if (d.empacadorFormat === 'name') empText = item.empName;
+
+      // Escala de barra SVG
+      const barPx = Math.max(24, Math.round(d.barcodeHeightMm * 3.2));
+      const svgMarkup = renderCode128SVG(item.barcode, {
+        barHeight: barPx,
+        showText: d.showBarcodeText,
+        textSize: Math.round(11 * fs)
+      });
+
+      const borderStyle = d.showBorder ? 'border: 1px solid #000;' : (forPrint ? 'border: none;' : 'border: 1px dashed #cbd5e1;');
+      const dividerStyle = d.showDividers ? 'border-bottom: 1px solid #000; padding-bottom: 1.2mm; margin-bottom: 1.2mm;' : 'margin-bottom: 1mm;';
+
+      // Estilos de Calidad
+      let calidadStyleCss = 'font-weight: 800; padding: 0.6mm 2mm; border-radius: 1mm; display: inline-block;';
+      if (d.calidadStyle === 'inverted') {
+        calidadStyleCss += ' background: #000; color: #fff;';
+      } else if (d.calidadStyle === 'badge') {
+        calidadStyleCss += ' border: 1.5px solid #000; color: #000;';
+      } else {
+        calidadStyleCss += ' color: #000; padding: 0;';
+      }
+
+      const headerHTML = d.showHeader ? `
+        <div style="display:flex; justify-content:space-between; align-items:baseline; ${dividerStyle}">
+          <span style="font-weight:900; font-size:${(11 * fs).toFixed(1)}pt; letter-spacing:0.4px; color:#000;">${escapeHtmlSafe(d.headerText || 'MAGARETTO')}</span>
+          ${d.subtitleText ? `<span style="font-weight:700; font-size:${(6.5 * fs).toFixed(1)}pt; color:#111; text-transform:uppercase;">${escapeHtmlSafe(d.subtitleText)}</span>` : ''}
+        </div>
+      ` : '';
+
+      const metaParts = [];
+      if (d.showFecha) metaParts.push(item.fecha);
+      if (d.showTurno) metaParts.push(`T. ${item.turno}`);
+      if (d.showCorrelativo) metaParts.push(`#${item.correlativo}`);
+      if (d.customText) metaParts.push(d.customText);
+
+      let bodyHTML = '';
+
+      if (d.layout === 'industrial') {
+        bodyHTML = `
+          ${headerHTML}
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:2mm; ${dividerStyle}">
+            <div style="display:flex; flex-direction:column; gap:0.8mm;">
+              ${d.showCalidad ? `<span style="${calidadStyleCss} font-size:${(11 * fs).toFixed(1)}pt;">${escapeHtmlSafe(calidadText)}</span>` : ''}
+              ${d.showEnvase ? `<span style="font-size:${(8 * fs).toFixed(1)}pt; font-weight:700; color:#000;">${escapeHtmlSafe(item.envase)}</span>` : ''}
+            </div>
+            ${d.showCalibre ? `<div style="text-align:right; font-weight:900; font-size:${(16 * fs).toFixed(1)}pt; line-height:1; color:#000; border:1.5px solid #000; padding:1mm 2.2mm; border-radius:1mm;">${escapeHtmlSafe(calibreText)}</div>` : ''}
+          </div>
+          ${d.showEmpacador ? `<div style="font-size:${(8.5 * fs).toFixed(1)}pt; font-weight:700; color:#000; margin-bottom:1mm; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${escapeHtmlSafe(empText)}</div>` : ''}
+        `;
+      } else if (d.layout === 'compact2col') {
+        bodyHTML = `
+          ${headerHTML}
+          <div style="display:grid; grid-template-columns:1fr auto; gap:1.5mm; align-items:center; margin-bottom:1mm;">
+            <div style="min-width:0;">
+              ${d.showCalidad ? `<div style="margin-bottom:0.6mm;"><span style="${calidadStyleCss} font-size:${(8.5 * fs).toFixed(1)}pt;">${escapeHtmlSafe(calidadText)}</span></div>` : ''}
+              ${d.showEmpacador ? `<div style="font-size:${(7.5 * fs).toFixed(1)}pt; font-weight:700; color:#000; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${escapeHtmlSafe(empText)}</div>` : ''}
+            </div>
+            <div style="text-align:right;">
+              ${d.showCalibre ? `<div style="font-weight:900; font-size:${(11.5 * fs).toFixed(1)}pt; color:#000;">${escapeHtmlSafe(calibreText)}</div>` : ''}
+              ${d.showEnvase ? `<div style="font-size:${(7 * fs).toFixed(1)}pt; font-weight:600; color:#111;">${escapeHtmlSafe(item.envase)}</div>` : ''}
+            </div>
+          </div>
+        `;
+      } else {
+        // 'classic'
+        bodyHTML = `
+          ${headerHTML}
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:2mm; margin-bottom:1mm;">
+            <div style="display:flex; align-items:center; gap:1.5mm; flex-wrap:wrap;">
+              ${d.showCalidad ? `<span style="${calidadStyleCss} font-size:${(9.5 * fs).toFixed(1)}pt;">${escapeHtmlSafe(calidadText)}</span>` : ''}
+              ${d.showCalibre ? `<span style="font-weight:900; font-size:${(10.5 * fs).toFixed(1)}pt; color:#000;">${escapeHtmlSafe(calibreText)}</span>` : ''}
+            </div>
+            ${d.showEnvase ? `<span style="font-size:${(8 * fs).toFixed(1)}pt; font-weight:700; color:#000;">${escapeHtmlSafe(item.envase)}</span>` : ''}
+          </div>
+          ${d.showEmpacador ? `<div style="font-size:${(8.5 * fs).toFixed(1)}pt; font-weight:700; color:#000; margin-bottom:1mm; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${escapeHtmlSafe(empText)}</div>` : ''}
+        `;
+      }
+
+      const footerHTML = metaParts.length > 0 ? `
+        <div style="display:flex; justify-content:space-between; align-items:center; font-size:${(6.8 * fs).toFixed(1)}pt; font-weight:700; color:#111; margin-top:0.6mm;">
+          <span>${escapeHtmlSafe(metaParts.join(' · '))}</span>
+        </div>
+      ` : '';
+
+      return `
+        <div class="thermal-label-sheet" style="
+          width: ${d.widthMm}mm;
+          height: ${d.heightMm}mm;
+          padding: ${d.paddingMm}mm;
+          box-sizing: border-box;
+          background: #FFFFFF;
+          color: #000000;
+          font-family: 'Inter', Arial, Helvetica, sans-serif;
+          display: flex;
+          flex-direction: column;
+          justify-content: space-between;
+          overflow: hidden;
+          ${borderStyle}
+        ">
+          <div>${bodyHTML}</div>
+          <div style="width:100%; display:flex; flex-direction:column; align-items:stretch;">
+            <div style="width:100%; height:${d.barcodeHeightMm}mm; display:flex; align-items:center; justify-content:center;">
+              ${svgMarkup.replace('<svg', `<svg style="width:100%; height:${d.barcodeHeightMm}mm; display:block;"`)}
+            </div>
+            ${footerHTML}
+          </div>
+        </div>
+      `;
+    },
+
+    renderPreview() {
+      const stage = document.getElementById('lblPreviewStage');
+      const dimBadge = document.getElementById('lblPreviewDimBadge');
+      if (!stage) return;
+
+      if (dimBadge) {
+        dimBadge.textContent = `${this.design.widthMm} × ${this.design.heightMm} mm`;
+      }
+
+      const item = this.batch[this.previewIndex];
+      if (!item) {
+        stage.innerHTML = '<div style="color:#64748b; padding:2rem;">No hay etiquetas generadas para previsualizar.</div>';
+        return;
+      }
+
+      stage.innerHTML = this.renderLabelHTML(item, false);
+    },
+
+    // --------------------------------------------------------------------------
+    // 4. IMPRESIÓN EN IMPRESORA TÉRMICA SCH-TEC
+    // --------------------------------------------------------------------------
+    // Método A: Impresión directa vía Driver Windows / Chrome (iframe oculto con @page exacto)
+    printViaDriver() {
+      if (!this.batch.length) {
+        if (typeof global.showToast === 'function') global.showToast('Genera al menos una etiqueta antes de imprimir.', 'warning');
+        return;
+      }
+
+      const d = this.design;
+      const pagesHTML = this.batch.map((item, idx) => {
+        const isLast = idx === this.batch.length - 1;
+        return `<div class="print-page" style="${isLast ? '' : 'page-break-after: always; break-after: page;'}">${this.renderLabelHTML(item, true)}</div>`;
+      }).join('');
+
+      let iframe = document.getElementById('thermalPrintIframe');
+      if (iframe) iframe.remove();
+
+      iframe = document.createElement('iframe');
+      iframe.id = 'thermalPrintIframe';
+      iframe.style.position = 'fixed';
+      iframe.style.right = '0';
+      iframe.style.bottom = '0';
+      iframe.style.width = '0';
+      iframe.style.height = '0';
+      iframe.style.border = '0';
+      document.body.appendChild(iframe);
+
+      const doc = iframe.contentWindow.document;
+      doc.open();
+      doc.write(`
+        <!DOCTYPE html>
+        <html lang="es">
+        <head>
+          <meta charset="UTF-8">
+          <title>Impresión Etiquetas Magaretto</title>
+          <style>
+            @page {
+              size: ${d.widthMm}mm ${d.heightMm}mm;
+              margin: 0;
+            }
+            html, body {
+              margin: 0;
+              padding: 0;
+              background: #fff;
+              -webkit-print-color-adjust: exact;
+              print-color-adjust: exact;
+            }
+            .print-page {
+              width: ${d.widthMm}mm;
+              height: ${d.heightMm}mm;
+              overflow: hidden;
+            }
+          </style>
+        </head>
+        <body>
+          ${pagesHTML}
+        </body>
+        </html>
+      `);
+      doc.close();
+
+      // Actualizar último correlativo usado si autoincrementa
+      this.advanceStoredCorrelativo();
+
+      setTimeout(() => {
+        iframe.contentWindow.focus();
+        iframe.contentWindow.print();
+      }, 150);
+    },
+
+    // Método B: Generador de comandos nativos TSPL2 (compatible con SCH-TEC / TSC)
+    buildTSPLPayload() {
+      const d = this.design;
+      const dpi = 8; // 203 DPI estándar (8 dots/mm)
+      const padDots = Math.round(d.paddingMm * dpi);
+      const widthDots = Math.round(d.widthMm * dpi);
+      const barcodeH = Math.round(d.barcodeHeightMm * dpi);
+
+      const escTSPL = (txt) => String(txt || '').replace(/"/g, '\\"');
+      const lines = [
+        `SIZE ${d.widthMm} mm, ${d.heightMm} mm`,
+        `GAP ${d.gapMm} mm, 0 mm`,
+        `DIRECTION 1`,
+        `REFERENCE 0,0`,
+        `SPEED 4`,
+        `DENSITY 10`
+      ];
+
+      this.batch.forEach(item => {
+        lines.push('CLS');
+        let y = padDots;
+
+        if (d.showHeader) {
+          lines.push(`TEXT ${padDots},${y},"3",0,1,1,"${escTSPL(d.headerText || 'MAGARETTO')}"`);
+          y += 28;
+        }
+
+        const varLine = [];
+        if (d.showCalidad) varLine.push(item.calidadShort);
+        if (d.showCalibre) varLine.push(item.calibreLabel);
+        if (d.showEnvase) varLine.push(item.envase);
+        if (varLine.length) {
+          lines.push(`TEXT ${padDots},${y},"3",0,1,1,"${escTSPL(varLine.join(' | '))}"`);
+          y += 28;
+        }
+
+        if (d.showEmpacador) {
+          lines.push(`TEXT ${padDots},${y},"2",0,1,1,"${escTSPL(item.empCode + ' ' + item.empName)}"`);
+          y += 24;
+        }
+
+        // BARCODE X,Y,"128",height,human_readable,rotation,narrow,wide,"content"
+        const human = d.showBarcodeText ? 1 : 0;
+        const narrow = widthDots >= 700 ? 3 : 2;
+        lines.push(`BARCODE ${padDots},${y},"128",${barcodeH},${human},0,${narrow},${narrow},"${escTSPL(item.barcode)}"`);
+        y += barcodeH + (human ? 24 : 8);
+
+        const footerParts = [];
+        if (d.showFecha) footerParts.push(item.fecha);
+        if (d.showCorrelativo) footerParts.push('#' + item.correlativo);
+        if (d.customText) footerParts.push(d.customText);
+        if (footerParts.length) {
+          lines.push(`TEXT ${padDots},${y},"1",0,1,1,"${escTSPL(footerParts.join(' - '))}"`);
+        }
+
+        lines.push('PRINT 1,1');
+      });
+
+      return lines.join('\r\n') + '\r\n';
+    },
+
+    downloadTSPL() {
+      if (!this.batch.length) return;
+      const tspl = this.buildTSPLPayload();
+      const blob = new Blob([tspl], { type: 'text/plain;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `etiquetas_magaretto_${this.batch[0].barcode}.prn`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      this.advanceStoredCorrelativo();
+      if (typeof global.showToast === 'function') global.showToast('Archivo TSPL (.prn) descargado para impresora SCH-TEC.', 'success');
+    },
+
+    async printViaWebSerial() {
+      if (!this.batch.length) return;
+      if (!('serial' in navigator)) {
+        if (typeof global.showToast === 'function') {
+          global.showToast('Tu navegador no soporta WebSerial. Usa "Imprimir en SCH-TEC" (Driver Windows) o "Descargar TSPL".', 'warning');
+        }
+        return;
+      }
+
+      try {
+        const port = await navigator.serial.requestPort();
+        await port.open({ baudRate: 9600 });
+        const writer = port.writable.getWriter();
+        const encoder = new TextEncoder();
+        const payload = this.buildTSPLPayload();
+        await writer.write(encoder.encode(payload));
+        writer.releaseLock();
+        await port.close();
+        this.advanceStoredCorrelativo();
+        if (typeof global.showToast === 'function') {
+          global.showToast(`✅ ${this.batch.length} etiqueta(s) enviadas directo a la impresora SCH-TEC por puerto serie/USB.`, 'success');
+        }
+      } catch (err) {
+        if (err && err.name === 'NotFoundError') return; // Usuario canceló selector
+        console.error('Error WebSerial:', err);
+        if (typeof global.showToast === 'function') {
+          global.showToast('No se pudo abrir el puerto de la impresora. Prueba con "Imprimir en SCH-TEC" (Driver Windows).', 'error');
+        }
+      }
+    },
+
+    advanceStoredCorrelativo() {
+      const autoInc = document.getElementById('lblVarAutoIncrement')?.checked !== false;
+      if (!autoInc || !this.batch.length) return;
+      const lastItem = this.batch[this.batch.length - 1];
+      const nextCorr = (parseInt(lastItem.correlativo, 10) || 0) + 1;
+      this.saveLastCorrelativo(nextCorr);
+      const inpCorr = document.getElementById('lblVarCorrelativoStart');
+      if (inpCorr) {
+        inpCorr.value = nextCorr;
+        delete inpCorr.dataset.userEdited;
+      }
+    },
+
+    // --------------------------------------------------------------------------
+    // 5. SINCRONIZACIÓN UI <-> DISEÑO
+    // --------------------------------------------------------------------------
+    syncDesignToControls() {
+      const d = this.design;
+      const setVal = (id, v) => { const el = document.getElementById(id); if (el) el.value = v; };
+      const setChk = (id, v) => { const el = document.getElementById(id); if (el) el.checked = Boolean(v); };
+
+      setVal('lblDesignSizePreset', d.sizePreset);
+      setVal('lblDesignWidthMm', d.widthMm);
+      setVal('lblDesignHeightMm', d.heightMm);
+      setVal('lblDesignPaddingMm', d.paddingMm);
+      setVal('lblDesignGapMm', d.gapMm);
+      setVal('lblDesignLayout', d.layout);
+      setVal('lblDesignFontScale', d.fontScale);
+      setChk('lblDesignShowBorder', d.showBorder);
+      setChk('lblDesignShowDividers', d.showDividers);
+
+      setChk('lblDesignShowHeader', d.showHeader);
+      setVal('lblDesignHeaderText', d.headerText);
+      setVal('lblDesignSubtitleText', d.subtitleText);
+
+      setChk('lblDesignShowCalidad', d.showCalidad);
+      setVal('lblDesignCalidadFormat', d.calidadFormat);
+      setVal('lblDesignCalidadStyle', d.calidadStyle);
+
+      setChk('lblDesignShowCalibre', d.showCalibre);
+      setVal('lblDesignCalibreFormat', d.calibreFormat);
+
+      setChk('lblDesignShowEmpacador', d.showEmpacador);
+      setVal('lblDesignEmpacadorFormat', d.empacadorFormat);
+
+      setChk('lblDesignShowEnvase', d.showEnvase);
+      setChk('lblDesignShowCorrelativo', d.showCorrelativo);
+      setChk('lblDesignShowFecha', d.showFecha);
+      setChk('lblDesignShowTurno', d.showTurno);
+      setVal('lblDesignCustomText', d.customText);
+
+      setVal('lblDesignBarcodeHeightMm', d.barcodeHeightMm);
+      const bhLabel = document.getElementById('lblDesignBarcodeHeightVal');
+      if (bhLabel) bhLabel.textContent = `${d.barcodeHeightMm} mm`;
+      setChk('lblDesignShowBarcodeText', d.showBarcodeText);
+    },
+
+    readControlsToDesign() {
+      const getVal = (id, fallback) => { const el = document.getElementById(id); return el ? el.value : fallback; };
+      const getNum = (id, fallback, min, max) => {
+        const v = parseFloat(getVal(id, fallback));
+        if (isNaN(v)) return fallback;
+        return Math.max(min, Math.min(max, v));
+      };
+      const getChk = (id, fallback) => { const el = document.getElementById(id); return el ? el.checked : fallback; };
+
+      this.design = {
+        ...this.design,
+        sizePreset: getVal('lblDesignSizePreset', '100x50'),
+        widthMm: getNum('lblDesignWidthMm', 100, 20, 200),
+        heightMm: getNum('lblDesignHeightMm', 50, 15, 200),
+        paddingMm: getNum('lblDesignPaddingMm', 3, 0, 15),
+        gapMm: getNum('lblDesignGapMm', 2, 0, 10),
+        layout: getVal('lblDesignLayout', 'classic'),
+        fontScale: getVal('lblDesignFontScale', 'md'),
+        showBorder: getChk('lblDesignShowBorder', false),
+        showDividers: getChk('lblDesignShowDividers', true),
+
+        showHeader: getChk('lblDesignShowHeader', true),
+        headerText: getVal('lblDesignHeaderText', 'MAGARETTO'),
+        subtitleText: getVal('lblDesignSubtitleText', ''),
+
+        showCalidad: getChk('lblDesignShowCalidad', true),
+        calidadFormat: getVal('lblDesignCalidadFormat', 'full'),
+        calidadStyle: getVal('lblDesignCalidadStyle', 'inverted'),
+
+        showCalibre: getChk('lblDesignShowCalibre', true),
+        calibreFormat: getVal('lblDesignCalibreFormat', 'label'),
+
+        showEmpacador: getChk('lblDesignShowEmpacador', true),
+        empacadorFormat: getVal('lblDesignEmpacadorFormat', 'both'),
+
+        showEnvase: getChk('lblDesignShowEnvase', true),
+        showCorrelativo: getChk('lblDesignShowCorrelativo', true),
+        showFecha: getChk('lblDesignShowFecha', true),
+        showTurno: getChk('lblDesignShowTurno', false),
+        customText: getVal('lblDesignCustomText', ''),
+
+        barcodeHeightMm: getNum('lblDesignBarcodeHeightMm', 15, 6, 40),
+        showBarcodeText: getChk('lblDesignShowBarcodeText', true)
+      };
+
+      const bhLabel = document.getElementById('lblDesignBarcodeHeightVal');
+      if (bhLabel) bhLabel.textContent = `${this.design.barcodeHeightMm} mm`;
+
+      this.saveDesign();
+      this.renderPreview();
+    },
+
+    bindEvents() {
+      // Eventos de Variantes (regeneran el lote)
+      const varIds = ['lblVarCalidad', 'lblVarCalibre', 'lblVarEmpacador', 'lblVarEmpacadorManual', 'lblVarCorrelativoStart', 'lblVarCantidad', 'lblVarAutoIncrement'];
+      varIds.forEach(id => {
+        const el = document.getElementById(id);
+        if (!el) return;
+        const evt = (el.tagName === 'INPUT' && el.type !== 'checkbox') ? 'input' : 'change';
+        el.addEventListener(evt, () => {
+          if (id === 'lblVarCorrelativoStart') el.dataset.userEdited = '1';
+          if (id === 'lblVarEmpacador') this.toggleManualEmpacadorInput();
+          this.generateBatch();
+        });
+      });
+
+      // Preset de tamaño
+      const selPreset = document.getElementById('lblDesignSizePreset');
+      if (selPreset) {
+        selPreset.addEventListener('change', () => {
+          const p = LABEL_SIZE_PRESETS[selPreset.value];
+          if (p) {
+            const wEl = document.getElementById('lblDesignWidthMm');
+            const hEl = document.getElementById('lblDesignHeightMm');
+            if (wEl) wEl.value = p.widthMm;
+            if (hEl) hEl.value = p.heightMm;
+          }
+          this.readControlsToDesign();
+        });
+      }
+
+      // Controles de diseño
+      const designIds = [
+        'lblDesignWidthMm', 'lblDesignHeightMm', 'lblDesignPaddingMm', 'lblDesignGapMm',
+        'lblDesignLayout', 'lblDesignFontScale', 'lblDesignShowBorder', 'lblDesignShowDividers',
+        'lblDesignShowHeader', 'lblDesignHeaderText', 'lblDesignSubtitleText',
+        'lblDesignShowCalidad', 'lblDesignCalidadFormat', 'lblDesignCalidadStyle',
+        'lblDesignShowCalibre', 'lblDesignCalibreFormat',
+        'lblDesignShowEmpacador', 'lblDesignEmpacadorFormat',
+        'lblDesignShowEnvase', 'lblDesignShowCorrelativo', 'lblDesignShowFecha', 'lblDesignShowTurno',
+        'lblDesignCustomText', 'lblDesignBarcodeHeightMm', 'lblDesignShowBarcodeText'
+      ];
+      designIds.forEach(id => {
+        const el = document.getElementById(id);
+        if (!el) return;
+        const evt = (el.tagName === 'INPUT' && (el.type === 'text' || el.type === 'number' || el.type === 'range')) ? 'input' : 'change';
+        el.addEventListener(evt, () => {
+          if (id === 'lblDesignWidthMm' || id === 'lblDesignHeightMm') {
+            const ps = document.getElementById('lblDesignSizePreset');
+            if (ps) ps.value = 'custom';
+          }
+          this.readControlsToDesign();
+        });
+      });
+
+      // Navegación de vista previa del lote
+      document.getElementById('lblBtnPrevPreview')?.addEventListener('click', () => {
+        if (!this.batch.length) return;
+        this.previewIndex = (this.previewIndex - 1 + this.batch.length) % this.batch.length;
+        this.renderBatchSummary();
+        this.renderPreview();
+      });
+
+      document.getElementById('lblBtnNextPreview')?.addEventListener('click', () => {
+        if (!this.batch.length) return;
+        this.previewIndex = (this.previewIndex + 1) % this.batch.length;
+        this.renderBatchSummary();
+        this.renderPreview();
+      });
+
+      // Plantillas
+      document.getElementById('lblTemplateSelect')?.addEventListener('change', (e) => {
+        const tpl = this.templates.find(t => t.id === e.target.value);
+        if (!tpl) return;
+        this.design = { ...DEFAULT_DESIGN, ...tpl.design };
+        this.saveDesign();
+        this.syncDesignToControls();
+        this.renderPreview();
+        if (typeof global.showToast === 'function') global.showToast(`Plantilla "${tpl.name}" aplicada.`, 'info');
+      });
+
+      document.getElementById('lblBtnSaveTemplate')?.addEventListener('click', () => {
+        const name = window.prompt('Nombre para esta plantilla de etiqueta:', `Diseño ${this.design.widthMm}x${this.design.heightMm} mm`);
+        if (!name || !name.trim()) return;
+        const newTpl = {
+          id: 'tpl-' + Date.now(),
+          name: name.trim(),
+          design: JSON.parse(JSON.stringify(this.design))
+        };
+        this.templates.push(newTpl);
+        this.saveTemplates();
+        this.renderTemplateSelect();
+        const sel = document.getElementById('lblTemplateSelect');
+        if (sel) sel.value = newTpl.id;
+        if (typeof global.showToast === 'function') global.showToast(`Plantilla "${newTpl.name}" guardada.`, 'success');
+      });
+
+      document.getElementById('lblBtnResetDesign')?.addEventListener('click', () => {
+        this.design = { ...DEFAULT_DESIGN };
+        this.saveDesign();
+        this.syncDesignToControls();
+        this.renderPreview();
+        if (typeof global.showToast === 'function') global.showToast('Diseño restablecido a valores por defecto.', 'info');
+      });
+
+      // Botones de Impresión
+      document.getElementById('lblBtnPrintDriver')?.addEventListener('click', () => this.printViaDriver());
+      document.getElementById('lblBtnPrintTSPL')?.addEventListener('click', () => this.downloadTSPL());
+      document.getElementById('lblBtnPrintSerial')?.addEventListener('click', () => this.printViaWebSerial());
+    }
+  };
+
+  global.Code128SVG = { encode: encodeCode128, render: renderCode128SVG };
+  global.LabelStudio = LabelStudio;
+
+})(window);

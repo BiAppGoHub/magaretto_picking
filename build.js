@@ -17,6 +17,7 @@ const LEGACY_ZIP_FILE = path.join(ROOT_DIR, 'agroconecta-picking-hostinger.zip')
 const ASSETS_TO_BUILD = [
   'index.html',
   'styles.css',
+  'labels.js',
   'app.js',
   'xlsx.full.min.js',
   'chart.umd.min.js',

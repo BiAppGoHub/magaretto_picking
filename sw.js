@@ -7,6 +7,7 @@ const ASSETS_TO_CACHE = [
   './',
   './index.html',
   './styles.css',
+  './labels.js',
   './app.js',
   './html5-qrcode.min.js',
   './xlsx.full.min.js',
