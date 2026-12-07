@@ -606,14 +606,16 @@
       ` : '';
 
       const useFluidPrint = forPrint && d.useDriverPaper && !d.rotate90;
-      const safePrintH = Math.max(10, d.heightMm - 2);
+      const safePrintH = Math.max(10, d.heightMm - 6);
       const sheetW = useFluidPrint ? '100%' : `${d.widthMm}mm`;
-      const sheetH = useFluidPrint ? `${safePrintH}mm` : `${d.heightMm}mm`;
+      const sheetH = useFluidPrint ? 'auto' : `${d.heightMm}mm`;
+      const flexJustify = forPrint ? 'flex-start' : 'space-between';
 
       return `
         <div class="thermal-label-sheet" style="
           width: ${sheetW};
           height: ${sheetH};
+          max-height: ${forPrint ? `${safePrintH}mm` : `${d.heightMm}mm`};
           padding: ${d.paddingMm}mm;
           box-sizing: border-box;
           background: #FFFFFF;
@@ -621,13 +623,13 @@
           font-family: 'Inter', Arial, Helvetica, sans-serif;
           display: flex;
           flex-direction: column;
-          justify-content: space-between;
+          justify-content: ${flexJustify};
           gap: 1.5mm;
           overflow: hidden;
           ${borderStyle}
         ">
           <div style="min-width:0;">${bodyHTML}</div>
-          <div style="width:100%; min-width:0; flex:1; display:flex; flex-direction:column; justify-content:flex-end;">
+          <div style="width:100%; min-width:0; ${forPrint ? '' : 'flex:1;'} display:flex; flex-direction:column; justify-content:flex-end;">
             <div style="width:100%; height:${barsHeightMm}mm; display:flex; align-items:center; justify-content:center;">
               ${svgMarkup.replace('<svg', `<svg style="width:100%; height:${barsHeightMm}mm; display:block;"`)}
             </div>
