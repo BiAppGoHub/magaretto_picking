@@ -160,7 +160,7 @@
     paddingMm: 3,
     gapMm: 2,
     rotate90: false,
-    useDriverPaper: true,
+    useDriverPaper: false,
     layout: 'classic', // 'classic' | 'compact2col' | 'industrial'
     fontScale: 'md',   // 'sm' | 'md' | 'lg'
     showBorder: false,
@@ -606,15 +606,15 @@
       ` : '';
 
       const useFluidPrint = forPrint && d.useDriverPaper && !d.rotate90;
-      const safePrintH = Math.max(10, d.heightMm - 6);
+      const safePrintH = Math.max(10, d.heightMm - 2);
       const sheetW = useFluidPrint ? '100%' : `${d.widthMm}mm`;
-      const sheetH = useFluidPrint ? 'auto' : `${d.heightMm}mm`;
-      const flexJustify = forPrint ? 'flex-start' : 'space-between';
+      const sheetH = useFluidPrint ? 'auto' : `${safePrintH}mm`;
+      const flexJustify = useFluidPrint ? 'flex-start' : 'space-between';
 
       return `
         <div class="thermal-label-sheet" style="
           width: ${sheetW};
-          height: ${sheetH};
+          height: ${forPrint ? sheetH : `${d.heightMm}mm`};
           max-height: ${forPrint ? `${safePrintH}mm` : `${d.heightMm}mm`};
           padding: ${d.paddingMm}mm;
           box-sizing: border-box;
@@ -629,7 +629,7 @@
           ${borderStyle}
         ">
           <div style="min-width:0;">${bodyHTML}</div>
-          <div style="width:100%; min-width:0; ${forPrint ? '' : 'flex:1;'} display:flex; flex-direction:column; justify-content:flex-end;">
+          <div style="width:100%; min-width:0; ${useFluidPrint ? '' : 'flex:1;'} display:flex; flex-direction:column; justify-content:flex-end;">
             <div style="width:100%; height:${barsHeightMm}mm; display:flex; align-items:center; justify-content:center;">
               ${svgMarkup.replace('<svg', `<svg style="width:100%; height:${barsHeightMm}mm; display:block;"`)}
             </div>
@@ -891,7 +891,7 @@
       setChk('lblDesignShowBorder', d.showBorder);
       setChk('lblDesignShowDividers', d.showDividers);
       setChk('lblDesignRotate90', d.rotate90);
-      setChk('lblDesignUseDriverPaper', d.useDriverPaper !== false);
+      setChk('lblDesignUseDriverPaper', Boolean(d.useDriverPaper));
 
       setChk('lblDesignShowHeader', d.showHeader);
       setVal('lblDesignHeaderText', d.headerText);
@@ -940,7 +940,7 @@
         showBorder: getChk('lblDesignShowBorder', false),
         showDividers: getChk('lblDesignShowDividers', true),
         rotate90: getChk('lblDesignRotate90', false),
-        useDriverPaper: getChk('lblDesignUseDriverPaper', true),
+        useDriverPaper: getChk('lblDesignUseDriverPaper', false),
 
         showHeader: getChk('lblDesignShowHeader', true),
         headerText: getVal('lblDesignHeaderText', 'MAGARETTO'),
