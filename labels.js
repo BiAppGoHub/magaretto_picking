@@ -111,21 +111,13 @@
     }
 
     const barHeight = options.barHeight || 48;
-    const showText = options.showText !== false;
-    const fontSize = options.textSize || 11;
-    const textGap = showText ? fontSize + 5 : 0;
-    const totalHeight = barHeight + textGap;
     const svgClass = options.className ? ` class="${options.className}"` : '';
 
     const rects = encoded.bars
       .map(b => `<rect x="${b.x}" y="0" width="${b.w}" height="${barHeight}" />`)
       .join('');
 
-    const textEl = showText
-      ? `<text x="${encoded.totalModules / 2}" y="${barHeight + fontSize + 2}" text-anchor="middle" font-family="'JetBrains Mono', monospace" font-size="${fontSize}" font-weight="700" letter-spacing="0.8" fill="#000000">${escapeXml(encoded.text)}</text>`
-      : '';
-
-    return `<svg${svgClass} xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${encoded.totalModules} ${totalHeight}" preserveAspectRatio="none" shape-rendering="crispEdges"><rect x="0" y="0" width="${encoded.totalModules}" height="${totalHeight}" fill="#FFFFFF"/><g fill="#000000">${rects}</g>${textEl}</svg>`;
+    return `<svg${svgClass} xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${encoded.totalModules} ${barHeight}" preserveAspectRatio="none" shape-rendering="crispEdges"><rect x="0" y="0" width="${encoded.totalModules}" height="${barHeight}" fill="#FFFFFF"/><g fill="#000000">${rects}</g></svg>`;
   }
 
   function escapeXml(str) {
@@ -526,11 +518,14 @@
 
       // Escala de barra SVG
       const barPx = Math.max(24, Math.round(d.barcodeHeightMm * 3.2));
+      const textHeightMm = d.showBarcodeText ? 3.5 : 0;
+      const barsHeightMm = Math.max(5, d.barcodeHeightMm - textHeightMm);
       const svgMarkup = renderCode128SVG(item.barcode, {
-        barHeight: barPx,
-        showText: d.showBarcodeText,
-        textSize: Math.round(11 * fs)
+        barHeight: barPx
       });
+      const barcodeHumanText = d.showBarcodeText
+        ? `<div style="text-align:center; font-family:'JetBrains Mono', monospace; font-size:${(8.2 * fs).toFixed(1)}pt; font-weight:800; letter-spacing:1.4px; color:#000; line-height:1.1; margin-top:0.5mm;">${escapeHtmlSafe(item.barcode)}</div>`
+        : '';
 
       const borderStyle = d.showBorder ? 'border: 1px solid #000;' : (forPrint ? 'border: none;' : 'border: 1px dashed #cbd5e1;');
       const dividerStyle = d.showDividers ? 'border-bottom: 1px solid #000; padding-bottom: 1.2mm; margin-bottom: 1.2mm;' : 'margin-bottom: 1mm;';
@@ -624,9 +619,10 @@
         ">
           <div>${bodyHTML}</div>
           <div style="width:100%; display:flex; flex-direction:column; align-items:stretch;">
-            <div style="width:100%; height:${d.barcodeHeightMm}mm; display:flex; align-items:center; justify-content:center;">
-              ${svgMarkup.replace('<svg', `<svg style="width:100%; height:${d.barcodeHeightMm}mm; display:block;"`)}
+            <div style="width:100%; height:${barsHeightMm}mm; display:flex; align-items:center; justify-content:center;">
+              ${svgMarkup.replace('<svg', `<svg style="width:100%; height:${barsHeightMm}mm; display:block;"`)}
             </div>
+            ${barcodeHumanText}
             ${footerHTML}
           </div>
         </div>
