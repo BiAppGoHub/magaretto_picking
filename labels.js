@@ -146,7 +146,8 @@
 
   const LABEL_SIZE_PRESETS = {
     '100x50': { widthMm: 100, heightMm: 50, name: '100 × 50 mm (Caja Estándar)' },
-    '100x70': { widthMm: 100, heightMm: 70, name: '100 × 70 mm (Caja Grande)' },
+    '100x70': { widthMm: 100, heightMm: 70, name: '100 × 70 mm (Horizontal)' },
+    '70x100': { widthMm: 70,  heightMm: 100, name: '70 × 100 mm (Vertical)' },
     '80x50':  { widthMm: 80,  heightMm: 50, name: '80 × 50 mm (Media)' },
     '60x40':  { widthMm: 60,  heightMm: 40, name: '60 × 40 mm (Compacta)' },
     '50x25':  { widthMm: 50,  heightMm: 25, name: '50 × 25 mm (Chica)' }
@@ -158,6 +159,7 @@
     heightMm: 50,
     paddingMm: 3,
     gapMm: 2,
+    rotate90: false,
     layout: 'classic', // 'classic' | 'compact2col' | 'industrial'
     fontScale: 'md',   // 'sm' | 'md' | 'lg'
     showBorder: false,
@@ -617,13 +619,27 @@
           overflow: hidden;
           ${borderStyle}
         ">
-          <div>${bodyHTML}</div>
-          <div style="width:100%; display:flex; flex-direction:column; align-items:stretch;">
+          <div style="min-width:0;">${bodyHTML}</div>
+          <div style="width:100%; min-width:0; display:flex; flex-direction:column; align-items:stretch;">
             <div style="width:100%; height:${barsHeightMm}mm; display:flex; align-items:center; justify-content:center;">
               ${svgMarkup.replace('<svg', `<svg style="width:100%; height:${barsHeightMm}mm; display:block;"`)}
             </div>
             ${barcodeHumanText}
             ${footerHTML}
+          </div>
+        </div>
+      `;
+    },
+
+    renderRotatedPrintHTML(item) {
+      const d = this.design;
+      const inner = this.renderLabelHTML(item, true);
+      if (!d.rotate90) return inner;
+      // Rotar 90°: el papel físico tiene ancho = d.heightMm y alto = d.widthMm
+      return `
+        <div style="width:${d.heightMm}mm; height:${d.widthMm}mm; position:relative; overflow:hidden; background:#fff;">
+          <div style="position:absolute; top:0; left:${d.heightMm}mm; width:${d.widthMm}mm; height:${d.heightMm}mm; transform:rotate(90deg); transform-origin:top left;">
+            ${inner}
           </div>
         </div>
       `;
@@ -658,9 +674,11 @@
       }
 
       const d = this.design;
+      const pageW = d.rotate90 ? d.heightMm : d.widthMm;
+      const pageH = d.rotate90 ? d.widthMm : d.heightMm;
       const pagesHTML = this.batch.map((item, idx) => {
         const isLast = idx === this.batch.length - 1;
-        return `<div class="print-page" style="${isLast ? '' : 'page-break-after: always; break-after: page;'}">${this.renderLabelHTML(item, true)}</div>`;
+        return `<div class="print-page" style="${isLast ? '' : 'page-break-after: always; break-after: page;'}">${this.renderRotatedPrintHTML(item)}</div>`;
       }).join('');
 
       let iframe = document.getElementById('thermalPrintIframe');
@@ -686,8 +704,8 @@
           <title>Impresión Etiquetas Magaretto</title>
           <style>
             @page {
-              size: ${d.widthMm}mm ${d.heightMm}mm;
-              margin: 0;
+              size: ${pageW}mm ${pageH}mm;
+              margin: 0mm;
             }
             html, body {
               margin: 0;
@@ -697,8 +715,8 @@
               print-color-adjust: exact;
             }
             .print-page {
-              width: ${d.widthMm}mm;
-              height: ${d.heightMm}mm;
+              width: ${pageW}mm;
+              height: ${pageH}mm;
               overflow: hidden;
             }
           </style>
@@ -857,6 +875,7 @@
       setVal('lblDesignFontScale', d.fontScale);
       setChk('lblDesignShowBorder', d.showBorder);
       setChk('lblDesignShowDividers', d.showDividers);
+      setChk('lblDesignRotate90', d.rotate90);
 
       setChk('lblDesignShowHeader', d.showHeader);
       setVal('lblDesignHeaderText', d.headerText);
@@ -904,6 +923,7 @@
         fontScale: getVal('lblDesignFontScale', 'md'),
         showBorder: getChk('lblDesignShowBorder', false),
         showDividers: getChk('lblDesignShowDividers', true),
+        rotate90: getChk('lblDesignRotate90', false),
 
         showHeader: getChk('lblDesignShowHeader', true),
         headerText: getVal('lblDesignHeaderText', 'MAGARETTO'),
@@ -965,10 +985,27 @@
         });
       }
 
+      // Botón intercambiar Ancho <-> Alto
+      document.getElementById('lblBtnSwapDims')?.addEventListener('click', () => {
+        const wEl = document.getElementById('lblDesignWidthMm');
+        const hEl = document.getElementById('lblDesignHeightMm');
+        const ps = document.getElementById('lblDesignSizePreset');
+        if (wEl && hEl) {
+          const tmp = wEl.value;
+          wEl.value = hEl.value;
+          hEl.value = tmp;
+          if (ps) {
+            const key = `${wEl.value}x${hEl.value}`;
+            ps.value = LABEL_SIZE_PRESETS[key] ? key : 'custom';
+          }
+          this.readControlsToDesign();
+        }
+      });
+
       // Controles de diseño
       const designIds = [
         'lblDesignWidthMm', 'lblDesignHeightMm', 'lblDesignPaddingMm', 'lblDesignGapMm',
-        'lblDesignLayout', 'lblDesignFontScale', 'lblDesignShowBorder', 'lblDesignShowDividers',
+        'lblDesignLayout', 'lblDesignFontScale', 'lblDesignShowBorder', 'lblDesignShowDividers', 'lblDesignRotate90',
         'lblDesignShowHeader', 'lblDesignHeaderText', 'lblDesignSubtitleText',
         'lblDesignShowCalidad', 'lblDesignCalidadFormat', 'lblDesignCalidadStyle',
         'lblDesignShowCalibre', 'lblDesignCalibreFormat',
