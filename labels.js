@@ -160,6 +160,7 @@
     paddingMm: 3,
     gapMm: 2,
     rotate90: false,
+    useDriverPaper: true,
     layout: 'classic', // 'classic' | 'compact2col' | 'industrial'
     fontScale: 'md',   // 'sm' | 'md' | 'lg'
     showBorder: false,
@@ -604,10 +605,14 @@
         </div>
       ` : '';
 
+      const useFluidPrint = forPrint && d.useDriverPaper && !d.rotate90;
+      const sheetW = useFluidPrint ? '100%' : `${d.widthMm}mm`;
+      const sheetH = useFluidPrint ? '100%' : `${d.heightMm}mm`;
+
       return `
         <div class="thermal-label-sheet" style="
-          width: ${d.widthMm}mm;
-          height: ${d.heightMm}mm;
+          width: ${sheetW};
+          height: ${sheetH};
           padding: ${d.paddingMm}mm;
           box-sizing: border-box;
           background: #FFFFFF;
@@ -676,6 +681,7 @@
       const d = this.design;
       const pageW = d.rotate90 ? d.heightMm : d.widthMm;
       const pageH = d.rotate90 ? d.widthMm : d.heightMm;
+      const useDriverPaper = d.useDriverPaper && !d.rotate90;
       const pagesHTML = this.batch.map((item, idx) => {
         const isLast = idx === this.batch.length - 1;
         return `<div class="print-page" style="${isLast ? '' : 'page-break-after: always; break-after: page;'}">${this.renderRotatedPrintHTML(item)}</div>`;
@@ -694,6 +700,13 @@
       iframe.style.border = '0';
       document.body.appendChild(iframe);
 
+      const pageRule = useDriverPaper
+        ? `@page { margin: 0mm; }`
+        : `@page { size: ${pageW}mm ${pageH}mm; margin: 0mm; }`;
+      const pageSizeCss = useDriverPaper
+        ? `width: 100vw; height: 100vh;`
+        : `width: ${pageW}mm; height: ${pageH}mm;`;
+
       const doc = iframe.contentWindow.document;
       doc.open();
       doc.write(`
@@ -703,10 +716,7 @@
           <meta charset="UTF-8">
           <title>Impresión Etiquetas Magaretto</title>
           <style>
-            @page {
-              size: ${pageW}mm ${pageH}mm;
-              margin: 0mm;
-            }
+            ${pageRule}
             html, body {
               margin: 0;
               padding: 0;
@@ -715,9 +725,9 @@
               print-color-adjust: exact;
             }
             .print-page {
-              width: ${pageW}mm;
-              height: ${pageH}mm;
+              ${pageSizeCss}
               overflow: hidden;
+              box-sizing: border-box;
             }
           </style>
         </head>
@@ -876,6 +886,7 @@
       setChk('lblDesignShowBorder', d.showBorder);
       setChk('lblDesignShowDividers', d.showDividers);
       setChk('lblDesignRotate90', d.rotate90);
+      setChk('lblDesignUseDriverPaper', d.useDriverPaper !== false);
 
       setChk('lblDesignShowHeader', d.showHeader);
       setVal('lblDesignHeaderText', d.headerText);
@@ -924,6 +935,7 @@
         showBorder: getChk('lblDesignShowBorder', false),
         showDividers: getChk('lblDesignShowDividers', true),
         rotate90: getChk('lblDesignRotate90', false),
+        useDriverPaper: getChk('lblDesignUseDriverPaper', true),
 
         showHeader: getChk('lblDesignShowHeader', true),
         headerText: getVal('lblDesignHeaderText', 'MAGARETTO'),
@@ -1005,7 +1017,7 @@
       // Controles de diseño
       const designIds = [
         'lblDesignWidthMm', 'lblDesignHeightMm', 'lblDesignPaddingMm', 'lblDesignGapMm',
-        'lblDesignLayout', 'lblDesignFontScale', 'lblDesignShowBorder', 'lblDesignShowDividers', 'lblDesignRotate90',
+        'lblDesignLayout', 'lblDesignFontScale', 'lblDesignShowBorder', 'lblDesignShowDividers', 'lblDesignRotate90', 'lblDesignUseDriverPaper',
         'lblDesignShowHeader', 'lblDesignHeaderText', 'lblDesignSubtitleText',
         'lblDesignShowCalidad', 'lblDesignCalidadFormat', 'lblDesignCalidadStyle',
         'lblDesignShowCalibre', 'lblDesignCalibreFormat',
