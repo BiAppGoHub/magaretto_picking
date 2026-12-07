@@ -606,8 +606,9 @@
       ` : '';
 
       const useFluidPrint = forPrint && d.useDriverPaper && !d.rotate90;
+      const safePrintH = Math.max(10, d.heightMm - 2);
       const sheetW = useFluidPrint ? '100%' : `${d.widthMm}mm`;
-      const sheetH = useFluidPrint ? '100%' : `${d.heightMm}mm`;
+      const sheetH = useFluidPrint ? `${safePrintH}mm` : `${d.heightMm}mm`;
 
       return `
         <div class="thermal-label-sheet" style="
@@ -700,11 +701,12 @@
       iframe.style.border = '0';
       document.body.appendChild(iframe);
 
+      const safePrintH = Math.max(10, d.heightMm - 2);
       const pageRule = useDriverPaper
         ? `@page { margin: 0mm; }`
         : `@page { size: ${pageW}mm ${pageH}mm; margin: 0mm; }`;
       const pageSizeCss = useDriverPaper
-        ? `width: 100vw; height: 100vh;`
+        ? `width: 100%; max-width: ${d.widthMm}mm; height: ${safePrintH}mm;`
         : `width: ${pageW}mm; height: ${pageH}mm;`;
 
       const doc = iframe.contentWindow.document;
