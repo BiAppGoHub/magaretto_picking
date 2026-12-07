@@ -621,7 +621,8 @@
           font-family: 'Inter', Arial, Helvetica, sans-serif;
           display: flex;
           flex-direction: column;
-          justify-content: space-between;
+          justify-content: flex-start;
+          gap: 2mm;
           overflow: hidden;
           ${borderStyle}
         ">
