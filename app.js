@@ -5427,7 +5427,7 @@ async function calculatePayroll(periodType = 'este_mes') {
   };
 }
 
-// Exportar liquidación a CSV / Excel
+// Exportar liquidación a Excel (.xlsx) con fallback a CSV
 function exportPayrollToCSV() {
   if (!AppState.currentPayrollData || !AppState.currentPayrollData.items) {
     showToast('Calcule primero la liquidación para exportar.', 'warning');
@@ -5435,14 +5435,88 @@ function exportPayrollToCSV() {
   }
 
   const { startDate, endDate, items } = AppState.currentPayrollData;
-  let csvContent = 'data:text/csv;charset=utf-8,\uFEFF'; // UTF-8 BOM para tildes en Excel
-  csvContent += `EMPRESA;MAGARETTO - CONTROL DE EMPAQUE Y PICKING\n`;
-  csvContent += `LIQUIDACION DE PAGO A DESTAJO;DESDE ${startDate} HASTA ${endDate}\n\n`;
-  csvContent += `CODIGO;EMPLEADO;DNI_RUT;TOTAL_CAJAS;TARIFA_PROMEDIO;TOTAL_A_PAGAR\n`;
+  const sortedItems = [...items].sort((a, b) => b.boxes - a.boxes);
+  const dateRangeHeader = `Rango de fechas: ${startDate} al ${endDate}`;
+  const columns = [
+    'Nombre Empacador',
+    'Cantidad Cajas',
+    'Precio unitario caja',
+    'Total',
+    'Firma',
+    'Aclaración Firma'
+  ];
 
-  items.forEach(item => {
-    const avgRate = item.boxes > 0 ? (item.totalAmount / item.boxes).toFixed(2) : '0';
-    csvContent += `"${item.employee.codigo_empleado}";"${item.employee.nombre_completo}";"${item.employee.dni_rut || ''}";${item.boxes};${avgRate};${item.totalAmount.toFixed(2)}\n`;
+  const dataRows = sortedItems.map(item => {
+    const unitPrice = item.boxes > 0
+      ? Number((item.totalAmount / item.boxes).toFixed(2))
+      : Number(APP_CONFIG.TARIFA_BASE.toFixed(2));
+    const total = Number(item.totalAmount.toFixed(2));
+    return [
+      item.employee.nombre_completo || '',
+      item.boxes,
+      unitPrice,
+      total,
+      '',
+      ''
+    ];
+  });
+
+  if (typeof XLSX !== 'undefined') {
+    try {
+      const sheetData = [
+        [dateRangeHeader],
+        [],
+        columns,
+        ...dataRows
+      ];
+
+      const wb = XLSX.utils.book_new();
+      const ws = XLSX.utils.aoa_to_sheet(sheetData);
+
+      ws['!merges'] = [{ s: { r: 0, c: 0 }, e: { r: 0, c: columns.length - 1 } }];
+      ws['!cols'] = [
+        { wch: 28 },
+        { wch: 16 },
+        { wch: 22 },
+        { wch: 16 },
+        { wch: 24 },
+        { wch: 26 }
+      ];
+
+      XLSX.utils.book_append_sheet(wb, ws, 'Liquidación RRHH');
+
+      const fileName = `MAGARETTO_Liquidacion_${startDate}_al_${endDate}.xlsx`;
+      try {
+        XLSX.writeFile(wb, fileName);
+      } catch (writeErr) {
+        console.warn('XLSX.writeFile bloqueado por navegador, descargando vía Blob binario...', writeErr);
+        const wbout = XLSX.write(wb, { bookType: 'xlsx', type: 'array' });
+        const blob = new Blob([wbout], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = fileName;
+        document.body.appendChild(a);
+        a.click();
+        setTimeout(() => {
+          document.body.removeChild(a);
+          URL.revokeObjectURL(url);
+        }, 1500);
+      }
+
+      showToast('Planilla Excel descargada con éxito.', 'success');
+      return;
+    } catch (err) {
+      console.error('Error generando Excel de liquidación, usando respaldo CSV:', err);
+    }
+  }
+
+  let csvContent = 'data:text/csv;charset=utf-8,\uFEFF'; // UTF-8 BOM para tildes en Excel
+  csvContent += `"${dateRangeHeader}"\n\n`;
+  csvContent += `${columns.join(';')}\n`;
+
+  dataRows.forEach(row => {
+    csvContent += `"${String(row[0]).replace(/"/g, '""')}";${row[1]};${row[2].toFixed(2)};${row[3].toFixed(2)};"";""\n`;
   });
 
   const encodedUri = encodeURI(csvContent);
