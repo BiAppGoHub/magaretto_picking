@@ -97,7 +97,7 @@
   </script>
 
   <!-- Custom Styles -->
-  <link rel="stylesheet" href="styles.css?v=3.14.0">
+  <link rel="stylesheet" href="styles.css?v=3.15.0">
 
   <!-- Estilos embebidos de máxima prioridad: Filtros de Dashboard Finca en una sola línea horizontal -->
   <style id="dash-finca-filters-inline-style">
@@ -3447,44 +3447,44 @@
             </div>
 
             <!-- KPIs de Asistencia -->
-            <div class="kpi-grid" style="margin-bottom: 1.5rem;">
-              <div class="kpi-card">
-                <div class="kpi-icon" style="background: rgba(37, 99, 235, 0.12); color: var(--accent-primary);">
+            <div class="finca-kpi-grid asistencia-kpi-grid" style="margin-bottom: 1.5rem;">
+              <div class="finca-kpi-card">
+                <div class="finca-kpi-icon">
                   <i class="fa-solid fa-clock"></i>
                 </div>
-                <div class="kpi-content">
-                  <div class="kpi-label">Total Horas Trabajadas</div>
-                  <div class="kpi-value" id="kpiAsistenciaHorasTotales">0.00 hs</div>
+                <div class="finca-kpi-body">
+                  <div class="finca-kpi-label">Total Horas Trabajadas</div>
+                  <div class="finca-kpi-val" id="kpiAsistenciaHorasTotales">0.00 hs</div>
                 </div>
               </div>
 
-              <div class="kpi-card">
-                <div class="kpi-icon" style="background: rgba(22, 163, 74, 0.12); color: var(--status-success);">
+              <div class="finca-kpi-card">
+                <div class="finca-kpi-icon success">
                   <i class="fa-solid fa-users"></i>
                 </div>
-                <div class="kpi-content">
-                  <div class="kpi-label">Empleados con Asistencia</div>
-                  <div class="kpi-value" id="kpiAsistenciaEmpleados">0</div>
+                <div class="finca-kpi-body">
+                  <div class="finca-kpi-label">Empleados con Asistencia</div>
+                  <div class="finca-kpi-val" id="kpiAsistenciaEmpleados">0</div>
                 </div>
               </div>
 
-              <div class="kpi-card">
-                <div class="kpi-icon" style="background: rgba(234, 179, 8, 0.14); color: var(--status-warning);">
+              <div class="finca-kpi-card">
+                <div class="finca-kpi-icon warning">
                   <i class="fa-solid fa-fingerprint"></i>
                 </div>
-                <div class="kpi-content">
-                  <div class="kpi-label">Total Marcaciones</div>
-                  <div class="kpi-value" id="kpiAsistenciaMarcaciones">0</div>
+                <div class="finca-kpi-body">
+                  <div class="finca-kpi-label">Total Marcaciones</div>
+                  <div class="finca-kpi-val" id="kpiAsistenciaMarcaciones">0</div>
                 </div>
               </div>
 
-              <div class="kpi-card">
-                <div class="kpi-icon" style="background: rgba(14, 165, 233, 0.12); color: var(--status-info);">
+              <div class="finca-kpi-card">
+                <div class="finca-kpi-icon info">
                   <i class="fa-solid fa-chart-line"></i>
                 </div>
-                <div class="kpi-content">
-                  <div class="kpi-label">Promedio Horas / Empleado</div>
-                  <div class="kpi-value" id="kpiAsistenciaPromedio">0.00 hs</div>
+                <div class="finca-kpi-body">
+                  <div class="finca-kpi-label">Promedio Horas / Empleado</div>
+                  <div class="finca-kpi-val" id="kpiAsistenciaPromedio">0.00 hs</div>
                 </div>
               </div>
             </div>
@@ -4667,6 +4667,6 @@
 
   <!-- Script de la Aplicación -->
   <script src="labels.js?v=1.0.4"></script>
-  <script src="app.js?v=3.14.0"></script>
+  <script src="app.js?v=3.15.0"></script>
 </body>
 </html>

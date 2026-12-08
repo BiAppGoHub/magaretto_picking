@@ -2,7 +2,7 @@
 // VETE - SERVICE WORKER (PWA Offline & Realtime Sync Support)
 // ==============================================================================
 
-const CACHE_NAME = 'magaretto-v3.14.0';
+const CACHE_NAME = 'magaretto-v3.15.0';
 const ASSETS_TO_CACHE = [
   './',
   './index.html',
