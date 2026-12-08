@@ -3758,7 +3758,6 @@
             <!-- Campos eliminados de la vista, preservados como hidden para integridad de datos -->
             <input type="hidden" id="valScanPesada" value="">
             <input type="hidden" id="fincaScan1" value="">
-            <input type="hidden" id="fincaOrigen" value="EL CORDÓN">
 
             <div class="finca-form-grid-2col">
               <div class="form-group">
@@ -3785,6 +3784,18 @@
               <label class="form-label" for="fincaNrNro">Nr. Nro. (N° Remito / Ticket)</label>
               <input type="text" id="fincaNrNro" class="form-control" placeholder="Ej: 0001-0004523" required>
             </div>
+
+            <div class="finca-form-grid-2col" style="margin-top:0.75rem;">
+              <div class="form-group">
+                <label class="form-label" for="fincaEncargadoCorte">Encargado del corte</label>
+                <input type="text" id="fincaEncargadoCorte" class="form-control" placeholder="Nombre del encargado">
+              </div>
+
+              <div class="form-group">
+                <label class="form-label" for="fincaDepositoCaballete">Depósito Caballete</label>
+                <input type="text" id="fincaDepositoCaballete" class="form-control" placeholder="Ej: Caballete 1 / Depósito A">
+              </div>
+            </div>
           </div>
 
           <!-- PARTE 2: CLASIFICACIÓN DE AJO Y MERCADERÍA -->
@@ -3809,6 +3820,32 @@
               </select>
             </div>
 
+            <div class="finca-form-grid-2col" style="margin-top:0.75rem;">
+              <div class="form-group">
+                <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:0.35rem;">
+                  <label class="form-label" for="fincaOrigen" style="margin-bottom:0;">Origen</label>
+                  <button type="button" class="btn-text-link" id="btnQuickAddOrigen" style="font-size:0.78rem; color:var(--accent-primary); background:none; border:none; cursor:pointer;">
+                    <i class="fa-solid fa-plus"></i> + Nuevo Origen
+                  </button>
+                </div>
+                <select id="fincaOrigen" class="form-control" required>
+                  <option value="" disabled selected>-- Selecciona un Origen --</option>
+                </select>
+              </div>
+
+              <div class="form-group">
+                <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:0.35rem;">
+                  <label class="form-label" for="fincaDestino" style="margin-bottom:0;">Destino</label>
+                  <button type="button" class="btn-text-link" id="btnQuickAddDestino" style="font-size:0.78rem; color:var(--accent-primary); background:none; border:none; cursor:pointer;">
+                    <i class="fa-solid fa-plus"></i> + Nuevo Destino
+                  </button>
+                </div>
+                <select id="fincaDestino" class="form-control">
+                  <option value="" selected>-- Selecciona un Destino --</option>
+                </select>
+              </div>
+            </div>
+
             <div class="form-group" style="margin-top:0.75rem;">
               <label class="form-label">Variedad</label>
               <div class="segmented-control" id="groupVariedad">
@@ -3824,9 +3861,19 @@
               <div class="segmented-control" id="groupTipoAjo">
                 <button type="button" class="segmented-btn active" data-val="Tratado">Tratado</button>
                 <button type="button" class="segmented-btn" data-val="Común">Común</button>
-                <button type="button" class="segmented-btn" data-val="Inducido">Inducido</button>
+                <button type="button" class="segmented-btn" data-val="P/Semilla">P/Semilla</button>
               </div>
               <input type="hidden" id="fincaTipoAjo" value="Tratado">
+            </div>
+
+            <div class="form-group" style="margin-top:0.75rem;">
+              <label class="form-label">Características</label>
+              <div class="segmented-control" id="groupCaracteristicasAjo">
+                <button type="button" class="segmented-btn active" data-val="Bueno">Bueno</button>
+                <button type="button" class="segmented-btn" data-val="Húmedo">Húmedo</button>
+                <button type="button" class="segmented-btn" data-val="Manchado">Manchado</button>
+              </div>
+              <input type="hidden" id="fincaCaracteristicasAjo" value="Bueno">
             </div>
 
             <div class="form-group" style="margin-top:0.75rem;">
@@ -4188,6 +4235,38 @@
         <div class="modal-footer">
           <button type="button" class="btn-secondary" id="btnCancelOrigenModal" onclick="FincaManager.closeOrigenModal()">Cancelar</button>
           <button type="submit" class="btn-primary" id="btnSaveOrigen"><i class="fa-solid fa-save"></i> Guardar Origen</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ========================================================================
+       MODAL: NUEVO / EDITAR DESTINO
+       ======================================================================== -->
+  <div class="modal-backdrop" id="modalFincaDestino" role="dialog" aria-modal="true">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3 id="modalDestinoTitle" class="modal-title-group">
+          <span class="card-icon-badge"><i class="fa-solid fa-map-pin"></i></span>
+          <span>Nuevo Destino</span>
+        </h3>
+        <button type="button" class="btn-close-modal" id="btnCloseDestinoModal" aria-label="Cerrar modal" onclick="FincaManager.closeDestinoModal()">&times;</button>
+      </div>
+      <form id="formDestino" onsubmit="return false;">
+        <input type="hidden" id="destinoFormId">
+        <div class="modal-body">
+          <div class="form-group">
+            <label class="form-label" for="destinoFormNombre">Nombre del Destino</label>
+            <input type="text" id="destinoFormNombre" class="form-control" placeholder="Ej: GALPÓN CENTRAL" required>
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="destinoFormDesc">Descripción / Ubicación</label>
+            <input type="text" id="destinoFormDesc" class="form-control" placeholder="Ej: Planta de Empaque Principal">
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn-secondary" id="btnCancelDestinoModal" onclick="FincaManager.closeDestinoModal()">Cancelar</button>
+          <button type="submit" class="btn-primary" id="btnSaveDestino"><i class="fa-solid fa-save"></i> Guardar Destino</button>
         </div>
       </form>
     </div>

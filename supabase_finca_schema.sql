@@ -23,6 +23,22 @@ VALUES
     ('FINCA SAN JOSÉ', 'Finca San José')
 ON CONFLICT (nombre) DO NOTHING;
 
+-- 2B. TABLA DE DESTINOS
+CREATE TABLE IF NOT EXISTS public.finca_destinos (
+    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    nombre VARCHAR(100) NOT NULL UNIQUE,
+    descripcion TEXT,
+    activo BOOLEAN DEFAULT TRUE,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
+);
+
+INSERT INTO public.finca_destinos (nombre, descripcion)
+VALUES
+    ('GALPÓN CENTRAL', 'Planta de Empaque Principal'),
+    ('CÁMARA FRIGORÍFICA', 'Cámara de Conservación'),
+    ('SECADERO', 'Sector de Secado')
+ON CONFLICT (nombre) DO NOTHING;
+
 -- 3. TABLA DE PRODUCTORES DE AJO
 CREATE TABLE IF NOT EXISTS public.finca_productores (
     id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
@@ -68,12 +84,16 @@ CREATE TABLE IF NOT EXISTS public.finca_movimientos (
     scan_pesada_url TEXT,
     scan_codigo VARCHAR(100),
     tipo_operacion VARCHAR(60) NOT NULL,
+    encargado_corte VARCHAR(120),
+    deposito_caballete VARCHAR(120),
     origen VARCHAR(100) NOT NULL DEFAULT 'EL CORDÓN',
+    destino VARCHAR(100),
     numero_remito VARCHAR(60),
     productor_id UUID REFERENCES public.finca_productores(id) ON DELETE SET NULL,
     productor_nombre VARCHAR(150) NOT NULL,
     variedad VARCHAR(50) NOT NULL,
     tipo_ajo VARCHAR(50) NOT NULL,
+    caracteristicas VARCHAR(50) DEFAULT 'Bueno',
     estado_ajo VARCHAR(50) NOT NULL,
     tipo_problema TEXT[],
     tipo_mercaderia VARCHAR(50) NOT NULL,
@@ -104,9 +124,13 @@ CREATE TABLE IF NOT EXISTS public.finca_movimientos (
     updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
 );
 
--- Compatibilidad con columnas dinámicas de Cajas (si la tabla ya existía):
+-- Compatibilidad con columnas dinámicas (si la tabla ya existía):
 ALTER TABLE public.finca_movimientos ADD COLUMN IF NOT EXISTS cantidad_cajas NUMERIC(10, 2);
 ALTER TABLE public.finca_movimientos ADD COLUMN IF NOT EXISTS peso_cajas NUMERIC(10, 2);
+ALTER TABLE public.finca_movimientos ADD COLUMN IF NOT EXISTS encargado_corte VARCHAR(120);
+ALTER TABLE public.finca_movimientos ADD COLUMN IF NOT EXISTS deposito_caballete VARCHAR(120);
+ALTER TABLE public.finca_movimientos ADD COLUMN IF NOT EXISTS destino VARCHAR(100);
+ALTER TABLE public.finca_movimientos ADD COLUMN IF NOT EXISTS caracteristicas VARCHAR(50) DEFAULT 'Bueno';
 
 -- 6. ÍNDICES DE ALTO RENDIMIENTO
 CREATE INDEX IF NOT EXISTS idx_finca_mov_fecha ON public.finca_movimientos (fecha_movimiento DESC);
@@ -125,12 +149,16 @@ ALTER TABLE public.usuarios_sistema ADD CONSTRAINT usuarios_sistema_rol_check
 
 -- 8. POLÍTICAS ROW LEVEL SECURITY (RLS)
 ALTER TABLE public.finca_origenes ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.finca_destinos ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.finca_productores ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.finca_fleteros ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.finca_movimientos ENABLE ROW LEVEL SECURITY;
 
 DROP POLICY IF EXISTS "Permitir origenes" ON public.finca_origenes;
 CREATE POLICY "Permitir origenes" ON public.finca_origenes FOR ALL USING (true) WITH CHECK (true);
+
+DROP POLICY IF EXISTS "Permitir destinos" ON public.finca_destinos;
+CREATE POLICY "Permitir destinos" ON public.finca_destinos FOR ALL USING (true) WITH CHECK (true);
 
 DROP POLICY IF EXISTS "Permitir productores" ON public.finca_productores;
 CREATE POLICY "Permitir productores" ON public.finca_productores FOR ALL USING (true) WITH CHECK (true);
@@ -155,7 +183,7 @@ ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON ROUTINES TO anon, authent
 DO $$
 DECLARE
   tbl text;
-  tablas text[] := ARRAY['finca_movimientos', 'finca_productores', 'finca_fleteros', 'finca_origenes'];
+  tablas text[] := ARRAY['finca_movimientos', 'finca_productores', 'finca_fleteros', 'finca_origenes', 'finca_destinos'];
 BEGIN
   FOREACH tbl IN ARRAY tablas LOOP
     IF NOT EXISTS (

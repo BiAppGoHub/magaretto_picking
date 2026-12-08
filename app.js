@@ -72,6 +72,7 @@ const AppState = {
     productores: [],
     fleteros: [],
     origenes: [],
+    destinos: [],
     filters: {
       temporada: '2026',
       productor: 'todos',
@@ -8930,6 +8931,12 @@ const FincaManager = window.FincaManager = {
     { id: 'orig-3', nombre: 'FINCA SAN JOSÉ', descripcion: 'Finca San José - Sector Norte', activo: true }
   ],
 
+  DEFAULT_DESTINOS: [
+    { id: 'dest-1', nombre: 'GALPÓN CENTRAL', descripcion: 'Planta de Empaque Principal', activo: true },
+    { id: 'dest-2', nombre: 'CÁMARA FRIGORÍFICA', descripcion: 'Cámara de Conservación', activo: true },
+    { id: 'dest-3', nombre: 'SECADERO', descripcion: 'Sector de Secado', activo: true }
+  ],
+
   DEFAULT_MOVIMIENTOS: [
     {
       id: 'mov-demo-1',
@@ -9128,9 +9135,13 @@ const FincaManager = window.FincaManager = {
           .upsert([payload])
           .select();
 
-        if (res.error && (res.error.code === 'PGRST204' || (res.error.message && res.error.message.includes('cajas')))) {
+        if (res.error && (res.error.code === 'PGRST204' || (res.error.message && (res.error.message.includes('cajas') || res.error.message.includes('schema cache'))))) {
           delete payload.cantidad_cajas;
           delete payload.peso_cajas;
+          delete payload.encargado_corte;
+          delete payload.deposito_caballete;
+          delete payload.destino;
+          delete payload.caracteristicas;
           res = await AppState.supabaseClient
             .from('finca_movimientos')
             .upsert([payload])
@@ -9187,12 +9198,16 @@ const FincaManager = window.FincaManager = {
 
       const savedOrigs = localStorage.getItem('magaretto_finca_origenes');
       AppState.finca.origenes = savedOrigs ? JSON.parse(savedOrigs) : this.DEFAULT_ORIGENES;
+
+      const savedDests = localStorage.getItem('magaretto_finca_destinos');
+      AppState.finca.destinos = savedDests ? JSON.parse(savedDests) : this.DEFAULT_DESTINOS;
     } catch (e) {
       console.warn('Error cargando Finca desde localStorage:', e);
       AppState.finca.movimientos = this.DEFAULT_MOVIMIENTOS;
       AppState.finca.productores = this.DEFAULT_PRODUCTORES;
       AppState.finca.fleteros = this.DEFAULT_FLETEROS;
       AppState.finca.origenes = this.DEFAULT_ORIGENES;
+      AppState.finca.destinos = this.DEFAULT_DESTINOS;
     }
   },
 
@@ -9202,6 +9217,7 @@ const FincaManager = window.FincaManager = {
       localStorage.setItem('magaretto_finca_productores', JSON.stringify(AppState.finca.productores));
       localStorage.setItem('magaretto_finca_fleteros', JSON.stringify(AppState.finca.fleteros));
       localStorage.setItem('magaretto_finca_origenes', JSON.stringify(AppState.finca.origenes));
+      localStorage.setItem('magaretto_finca_destinos', JSON.stringify(AppState.finca.destinos));
     } catch (e) {
       console.warn('Error guardando Finca en localStorage:', e);
     }
@@ -9238,6 +9254,17 @@ const FincaManager = window.FincaManager = {
       if (!errOrig && origs && origs.length > 0) {
         AppState.finca.origenes = origs;
       }
+
+      // 3B. Destinos
+      try {
+        const { data: dests, error: errDest } = await AppState.supabaseClient
+          .from('finca_destinos')
+          .select('*')
+          .order('nombre', { ascending: true });
+        if (!errDest && dests && dests.length > 0) {
+          AppState.finca.destinos = dests;
+        }
+      } catch (eDest) {}
 
       // 4. Movimientos
       const { data: movs, error: errMov } = await AppState.supabaseClient
@@ -9419,6 +9446,10 @@ const FincaManager = window.FincaManager = {
 
     const btnNewOrig = document.getElementById('btnNuevoOrigenModal');
     if (btnNewOrig) btnNewOrig.addEventListener('click', () => this.openOrigenModal(null));
+    const btnQuickOrig = document.getElementById('btnQuickAddOrigen');
+    if (btnQuickOrig) btnQuickOrig.addEventListener('click', () => this.openOrigenModal(null));
+    const btnQuickDest = document.getElementById('btnQuickAddDestino');
+    if (btnQuickDest) btnQuickDest.addEventListener('click', () => this.openDestinoModal(null));
 
     // Cierres de Modales Maestros
     ['btnCloseProductorModal', 'btnCancelProductorModal'].forEach(id => {
@@ -9441,6 +9472,8 @@ const FincaManager = window.FincaManager = {
     if (formFlet) formFlet.addEventListener('submit', () => this.saveFletero());
     const formOrig = document.getElementById('formOrigen');
     if (formOrig) formOrig.addEventListener('submit', () => this.saveOrigen());
+    const formDest = document.getElementById('formDestino');
+    if (formDest) formDest.addEventListener('submit', () => this.saveDestino());
 
     // Cierre modal detalle
     ['btnCloseFincaDetalleModal', 'btnCloseFincaDetalleBtn'].forEach(id => {
@@ -9519,6 +9552,14 @@ const FincaManager = window.FincaManager = {
 
   closeOrigenModal() {
     const modal = document.getElementById('modalFincaOrigen');
+    if (modal) {
+      modal.style.display = 'none';
+      modal.classList.remove('open');
+    }
+  },
+
+  closeDestinoModal() {
+    const modal = document.getElementById('modalFincaDestino');
     if (modal) {
       modal.style.display = 'none';
       modal.classList.remove('open');
@@ -9668,6 +9709,7 @@ const FincaManager = window.FincaManager = {
       { containerId: 'groupTipoOperacion', inputId: 'fincaTipoOperacion' },
       { containerId: 'groupVariedad', inputId: 'fincaVariedad' },
       { containerId: 'groupTipoAjo', inputId: 'fincaTipoAjo' },
+      { containerId: 'groupCaracteristicasAjo', inputId: 'fincaCaracteristicasAjo' },
       { containerId: 'groupEstadoAjo', inputId: 'fincaEstadoAjo' },
       { containerId: 'groupTipoMercaderia', inputId: 'fincaTipoMercaderia' },
       { containerId: 'groupTipoCamion', inputId: 'fincaTipoCamion' }
@@ -9872,9 +9914,26 @@ const FincaManager = window.FincaManager = {
 
     // 3. Orígenes
     const selOrig = document.getElementById('fincaOrigen');
-    const origs = AppState.finca.origenes.filter(o => o.activo !== false);
+    const origs = (AppState.finca.origenes || []).filter(o => o.activo !== false);
     if (selOrig) {
-      selOrig.innerHTML = origs.map(o => `<option value="${escapeHtml(o.nombre)}">${escapeHtml(o.nombre)}</option>`).join('');
+      const currentOrig = selOrig.value;
+      selOrig.innerHTML = '<option value="" disabled selected>-- Selecciona un Origen --</option>' +
+        origs.map(o => `<option value="${escapeHtml(o.nombre)}">${escapeHtml(o.nombre)}</option>`).join('');
+      if (currentOrig && origs.some(o => o.nombre === currentOrig)) {
+        selOrig.value = currentOrig;
+      }
+    }
+
+    // 4. Destinos
+    const selDest = document.getElementById('fincaDestino');
+    const dests = (AppState.finca.destinos || []).filter(d => d.activo !== false);
+    if (selDest) {
+      const currentDest = selDest.value;
+      selDest.innerHTML = '<option value="" selected>-- Selecciona un Destino --</option>' +
+        dests.map(d => `<option value="${escapeHtml(d.nombre)}">${escapeHtml(d.nombre)}</option>`).join('');
+      if (currentDest && dests.some(d => d.nombre === currentDest)) {
+        selDest.value = currentDest;
+      }
     }
   },
 
@@ -10079,6 +10138,12 @@ const FincaManager = window.FincaManager = {
       document.getElementById('fincaMesDelAnio').value = mov.mes_del_anio || currentMonth;
       document.getElementById('fincaScan1').value = mov.scan_codigo || '';
       document.getElementById('fincaOrigen').value = mov.origen || 'EL CORDÓN';
+      const destEl = document.getElementById('fincaDestino');
+      if (destEl) destEl.value = mov.destino || '';
+      const encEl = document.getElementById('fincaEncargadoCorte');
+      if (encEl) encEl.value = mov.encargado_corte || '';
+      const depEl = document.getElementById('fincaDepositoCaballete');
+      if (depEl) depEl.value = mov.deposito_caballete || '';
       document.getElementById('fincaNrNro').value = mov.numero_remito || '';
       document.getElementById('fincaProductor').value = mov.productor_id || '';
       document.getElementById('fincaKilosNetos').value = mov.kilos_netos_finca || 0;
@@ -10100,6 +10165,7 @@ const FincaManager = window.FincaManager = {
       this.setSegmentedValue('groupTipoOperacion', 'fincaTipoOperacion', mov.tipo_operacion || 'Productor a Finca');
       this.setSegmentedValue('groupVariedad', 'fincaVariedad', mov.variedad || 'Morado');
       this.setSegmentedValue('groupTipoAjo', 'fincaTipoAjo', mov.tipo_ajo || 'Tratado');
+      this.setSegmentedValue('groupCaracteristicasAjo', 'fincaCaracteristicasAjo', mov.caracteristicas || 'Bueno');
       this.setSegmentedValue('groupEstadoAjo', 'fincaEstadoAjo', mov.estado_ajo || 'Rama/Verde');
       this.setSegmentedValue('groupTipoMercaderia', 'fincaTipoMercaderia', mov.tipo_mercaderia || 'Cajas');
       this.setSegmentedValue('groupTipoCamion', 'fincaTipoCamion', mov.tipo_camion || 'Batea');
@@ -10122,6 +10188,16 @@ const FincaManager = window.FincaManager = {
 
       document.getElementById('fincaFecha').value = todayStr;
       document.getElementById('fincaMesDelAnio').value = currentMonth;
+      const encEl = document.getElementById('fincaEncargadoCorte');
+      if (encEl) encEl.value = '';
+      const depEl = document.getElementById('fincaDepositoCaballete');
+      if (depEl) depEl.value = '';
+      const origEl = document.getElementById('fincaOrigen');
+      if (origEl && origEl.options.length > 1) {
+        origEl.selectedIndex = 1;
+      }
+      const destEl = document.getElementById('fincaDestino');
+      if (destEl) destEl.value = '';
       document.getElementById('fincaKilosNetos').value = 0;
       const cantCajasEl = document.getElementById('fincaCantidadCajas');
       const pesoCajasEl = document.getElementById('fincaPesoCajas');
@@ -10137,6 +10213,7 @@ const FincaManager = window.FincaManager = {
       this.setSegmentedValue('groupTipoOperacion', 'fincaTipoOperacion', 'Productor a Finca');
       this.setSegmentedValue('groupVariedad', 'fincaVariedad', 'Morado');
       this.setSegmentedValue('groupTipoAjo', 'fincaTipoAjo', 'Tratado');
+      this.setSegmentedValue('groupCaracteristicasAjo', 'fincaCaracteristicasAjo', 'Bueno');
       this.setSegmentedValue('groupEstadoAjo', 'fincaEstadoAjo', 'Rama/Verde');
       this.setSegmentedValue('groupTipoMercaderia', 'fincaTipoMercaderia', 'Cajas');
       this.setSegmentedValue('groupTipoCamion', 'fincaTipoCamion', 'Batea');
@@ -10247,11 +10324,15 @@ const FincaManager = window.FincaManager = {
       scan_codigo: document.getElementById('fincaScan1')?.value?.trim() || '',
       tipo_operacion: document.getElementById('fincaTipoOperacion')?.value || 'Productor a Finca',
       origen: document.getElementById('fincaOrigen')?.value || 'EL CORDÓN',
+      destino: document.getElementById('fincaDestino')?.value || '',
+      encargado_corte: document.getElementById('fincaEncargadoCorte')?.value?.trim() || '',
+      deposito_caballete: document.getElementById('fincaDepositoCaballete')?.value?.trim() || '',
       numero_remito: nroRemito,
       productor_id: prodObj?.id || null,
       productor_nombre: productorNombre,
       variedad: document.getElementById('fincaVariedad')?.value || 'Morado',
       tipo_ajo: document.getElementById('fincaTipoAjo')?.value || 'Tratado',
+      caracteristicas: document.getElementById('fincaCaracteristicasAjo')?.value || 'Bueno',
       estado_ajo: document.getElementById('fincaEstadoAjo')?.value || 'Rama/Verde',
       tipo_problema: problemas,
       tipo_mercaderia: document.getElementById('fincaTipoMercaderia')?.value || 'Cajas',
@@ -10312,9 +10393,13 @@ const FincaManager = window.FincaManager = {
         const upsertPromise = AppState.supabaseClient.from('finca_movimientos').upsert([payload]).select();
 
         let { data, error } = await Promise.race([upsertPromise, timeoutPromise]);
-        if (error && (error.code === 'PGRST204' || (error.message && error.message.includes('cajas')))) {
+        if (error && (error.code === 'PGRST204' || (error.message && (error.message.includes('cajas') || error.message.includes('schema cache'))))) {
           delete payload.cantidad_cajas;
           delete payload.peso_cajas;
+          delete payload.encargado_corte;
+          delete payload.deposito_caballete;
+          delete payload.destino;
+          delete payload.caracteristicas;
           const retryPromise = AppState.supabaseClient.from('finca_movimientos').upsert([payload]).select();
           const retryResult = await Promise.race([retryPromise, timeoutPromise]);
           data = retryResult.data;
@@ -10404,16 +10489,22 @@ const FincaManager = window.FincaManager = {
           <div class="val">${escapeHtml(mov.fecha_movimiento || '-')} (Mes ${mov.mes_del_anio || '-'})</div>
         </div>
         <div class="finca-detail-box">
-          <div class="label">Operación y Origen</div>
-          <div class="val">${escapeHtml(mov.tipo_operacion || '-')} · ${escapeHtml(mov.origen || '-')}</div>
+          <div class="label">Operación, Origen y Destino</div>
+          <div class="val">${escapeHtml(mov.tipo_operacion || '-')} · ${escapeHtml(mov.origen || '-')}${mov.destino ? ` → ${escapeHtml(mov.destino)}` : ''}</div>
         </div>
+        ${(mov.encargado_corte || mov.deposito_caballete) ? `
+        <div class="finca-detail-box">
+          <div class="label">Encargado del Corte y Depósito Caballete</div>
+          <div class="val">${escapeHtml(mov.encargado_corte || '-')} · ${escapeHtml(mov.deposito_caballete || '-')}</div>
+        </div>
+        ` : ''}
         <div class="finca-detail-box">
           <div class="label">Productor</div>
           <div class="val" style="color:var(--accent-primary);">${escapeHtml(mov.productor_nombre || '-')}</div>
         </div>
         <div class="finca-detail-box">
           <div class="label">Clasificación Ajo</div>
-          <div class="val">${escapeHtml(mov.variedad)} · ${escapeHtml(mov.tipo_ajo)} · ${escapeHtml(mov.estado_ajo)}</div>
+          <div class="val">${escapeHtml(mov.variedad)} · ${escapeHtml(mov.tipo_ajo)}${mov.caracteristicas ? ` · ${escapeHtml(mov.caracteristicas)}` : ''} · ${escapeHtml(mov.estado_ajo)}</div>
         </div>
         <div class="finca-detail-box">
           <div class="label">Mercadería & Problemas</div>
@@ -11567,7 +11658,7 @@ const FincaManager = window.FincaManager = {
       ['MAGARETTO - REPORTE GENERAL DE COSECHA EN FINCA'],
       ['FECHA DE REPORTE:', new Date().toLocaleString('es-AR')],
       [],
-      ['Fecha', 'Mes', 'N° Remito', 'Operación', 'Origen', 'Productor', 'Variedad', 'Tipo Ajo', 'Estado', 'Problemas', 'Mercadería', 'Cant. Cajas', 'Peso Caja (kg)', 'Kilos Netos', '% Descuento', 'Kilos Liquidados', 'Precio $/kg', 'Total $', 'Fletero', 'Patente', 'Tipo Camión', 'Total Flete', 'Temporada', 'Observaciones']
+      ['Fecha', 'Mes', 'N° Remito', 'Operación', 'Encargado Corte', 'Depósito Caballete', 'Origen', 'Destino', 'Productor', 'Variedad', 'Tipo Ajo', 'Características', 'Estado', 'Problemas', 'Mercadería', 'Cant. Cajas', 'Peso Caja (kg)', 'Kilos Netos', '% Descuento', 'Kilos Liquidados', 'Precio $/kg', 'Total $', 'Fletero', 'Patente', 'Tipo Camión', 'Total Flete', 'Temporada', 'Observaciones']
     ];
 
     items.forEach(m => {
@@ -11576,10 +11667,14 @@ const FincaManager = window.FincaManager = {
         m.mes_del_anio || '',
         m.numero_remito || '',
         m.tipo_operacion || '',
+        m.encargado_corte || '',
+        m.deposito_caballete || '',
         m.origen || '',
+        m.destino || '',
         m.productor_nombre || '',
         m.variedad || '',
         m.tipo_ajo || '',
+        m.caracteristicas || '',
         m.estado_ajo || '',
         Array.isArray(m.tipo_problema) ? m.tipo_problema.join(', ') : (m.tipo_problema || ''),
         m.tipo_mercaderia || '',
@@ -12205,7 +12300,9 @@ const FincaManager = window.FincaManager = {
     this.saveToLocalStorage();
     this.populateSelects();
     this.renderOrigenesTable();
-    document.getElementById('modalFincaOrigen')?.classList.remove('open');
+    const selOrig = document.getElementById('fincaOrigen');
+    if (selOrig) selOrig.value = nombre;
+    this.closeOrigenModal();
 
     if (AppState.supabaseClient && AppState.supabaseConnected) {
       try {
@@ -12216,6 +12313,69 @@ const FincaManager = window.FincaManager = {
     }
 
     showToast(`Origen "${nombre}" guardado.`, 'success');
+  },
+
+  openDestinoModal(destId = null) {
+    const modal = document.getElementById('modalFincaDestino');
+    const title = document.getElementById('modalDestinoTitle');
+    const hiddenId = document.getElementById('destinoFormId');
+    const form = document.getElementById('formDestino');
+    if (form) form.reset();
+
+    if (destId) {
+      const d = (AppState.finca.destinos || []).find(x => x.id === destId);
+      if (!d) return;
+      if (title) title.innerHTML = '<span class="card-icon-badge"><i class="fa-solid fa-pen-to-square"></i></span><span>Editar Destino</span>';
+      if (hiddenId) hiddenId.value = d.id;
+      document.getElementById('destinoFormNombre').value = d.nombre || '';
+      document.getElementById('destinoFormDesc').value = d.descripcion || '';
+    } else {
+      if (title) title.innerHTML = '<span class="card-icon-badge"><i class="fa-solid fa-map-pin"></i></span><span>Nuevo Destino</span>';
+      if (hiddenId) hiddenId.value = '';
+    }
+
+    if (modal) { modal.style.display = 'flex'; modal.classList.add('open'); }
+  },
+
+  async saveDestino() {
+    const destId = document.getElementById('destinoFormId')?.value;
+    const nombre = document.getElementById('destinoFormNombre')?.value?.trim().toUpperCase();
+    if (!nombre) {
+      showToast('Ingresa el nombre del destino.', 'error');
+      return;
+    }
+
+    const record = {
+      id: destId || ('dest_' + Date.now()),
+      nombre: nombre,
+      descripcion: document.getElementById('destinoFormDesc')?.value?.trim() || '',
+      activo: true,
+      created_at: new Date().toISOString()
+    };
+
+    if (!Array.isArray(AppState.finca.destinos)) AppState.finca.destinos = [];
+    if (destId) {
+      const idx = AppState.finca.destinos.findIndex(d => d.id === destId);
+      if (idx !== -1) AppState.finca.destinos[idx] = { ...AppState.finca.destinos[idx], ...record };
+    } else {
+      AppState.finca.destinos.push(record);
+    }
+
+    this.saveToLocalStorage();
+    this.populateSelects();
+    const selDest = document.getElementById('fincaDestino');
+    if (selDest) selDest.value = nombre;
+    this.closeDestinoModal();
+
+    if (AppState.supabaseClient && AppState.supabaseConnected) {
+      try {
+        const payload = { ...record };
+        if (String(payload.id).startsWith('dest_')) delete payload.id;
+        await AppState.supabaseClient.from('finca_destinos').upsert([payload]);
+      } catch (e) {}
+    }
+
+    showToast(`Destino "${nombre}" guardado.`, 'success');
   },
 
   async deleteOrigen(origId) {
