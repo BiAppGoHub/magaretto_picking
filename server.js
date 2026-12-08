@@ -22,17 +22,44 @@ const MIME_TYPES = {
   '.ttf': 'font/ttf'
 };
 
+const BLOCKED_PATH_PATTERNS = [
+  /(^|[\/\\])\./,
+  /\.sql$/i,
+  /^scratch([\/\\]|$)/i
+];
+
 const server = http.createServer((req, res) => {
   // CORS & No-Cache for dev
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
 
-  let safePath = path.normalize(decodeURIComponent(req.url.split('?')[0])).replace(/^(\.\.[\/\\])+/, '');
-  if (safePath === '/' || safePath === '\\') {
-    safePath = '/index.html';
+  let decodedUrl;
+  try {
+    decodedUrl = decodeURIComponent((req.url || '/').split('?')[0]);
+  } catch (e) {
+    res.writeHead(400, { 'Content-Type': 'text/plain; charset=utf-8' });
+    res.end('400 Bad Request');
+    return;
   }
 
-  const filePath = path.join(ROOT_DIR, safePath);
+  let relPath = decodedUrl.replace(/^[\/\\]+/, '');
+  if (!relPath) {
+    relPath = 'index.html';
+  }
+
+  if (BLOCKED_PATH_PATTERNS.some(rx => rx.test(relPath))) {
+    res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' });
+    res.end('403 Forbidden');
+    return;
+  }
+
+  const rootResolved = path.resolve(ROOT_DIR);
+  const filePath = path.resolve(rootResolved, relPath);
+  if (filePath !== rootResolved && !filePath.startsWith(rootResolved + path.sep)) {
+    res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' });
+    res.end('403 Forbidden');
+    return;
+  }
 
   fs.stat(filePath, (err, stats) => {
     if (err || !stats.isFile()) {

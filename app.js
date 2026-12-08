@@ -94,7 +94,7 @@ const DEFAULT_SYSTEM_USERS = [
     id: 'user-nico',
     username: 'nico',
     nombre_completo: 'Nico',
-    password_hash: 'e6d5e47d930591f026ca645226934cb5f4bf45d961da19b828c0f7f1ca34da8d', // chicho
+    password_hash: 'e6d5e47d930591f026ca645226934cb5f4bf45d961da19b828c0f7f1ca34da8d',
     rol: 'Administrador',
     activo: true,
     created_at: new Date().toISOString()
@@ -103,7 +103,7 @@ const DEFAULT_SYSTEM_USERS = [
     id: 'user-maxi',
     username: 'maxi',
     nombre_completo: 'Maxi',
-    password_hash: 'c2ace54483fa9912ac7c5ada176910c40a0d527cd9f26bc5ada6ddfc96f9da37', // magaretto
+    password_hash: 'c2ace54483fa9912ac7c5ada176910c40a0d527cd9f26bc5ada6ddfc96f9da37',
     rol: 'Administrador',
     activo: true,
     created_at: new Date().toISOString()
@@ -112,7 +112,7 @@ const DEFAULT_SYSTEM_USERS = [
     id: 'user-admin',
     username: 'admin',
     nombre_completo: 'Administrador General Magaretto',
-    password_hash: '8fb05ad764196bb1ebd6305e1242cea66965e52f0584ad54db39d85596c7c219', // magaretto2026 (también acepta admin2026 y vete2026)
+    password_hash: '8fb05ad764196bb1ebd6305e1242cea66965e52f0584ad54db39d85596c7c219',
     rol: 'Administrador',
     activo: true,
     created_at: new Date().toISOString()
@@ -121,7 +121,7 @@ const DEFAULT_SYSTEM_USERS = [
     id: 'user-ejecutivo',
     username: 'ejecutivo',
     nombre_completo: 'Dirección Ejecutiva',
-    password_hash: 'c1a0286d7a9093f1eb4d06339654f548d101ccd24a5c92a14efd64116fa8696d', // ejecutivo2026
+    password_hash: 'c1a0286d7a9093f1eb4d06339654f548d101ccd24a5c92a14efd64116fa8696d',
     rol: 'Ejecutivo',
     activo: true,
     created_at: new Date().toISOString()
@@ -130,7 +130,7 @@ const DEFAULT_SYSTEM_USERS = [
     id: 'user-rrhh',
     username: 'rrhh',
     nombre_completo: 'Recursos Humanos',
-    password_hash: '20e60c92cadd6d8a7fb5d07a7ccf1f0560e42974f597ac963e65e3f92158750b', // rrhh2026
+    password_hash: '20e60c92cadd6d8a7fb5d07a7ccf1f0560e42974f597ac963e65e3f92158750b',
     rol: 'RRHH',
     activo: true,
     created_at: new Date().toISOString()
@@ -139,7 +139,7 @@ const DEFAULT_SYSTEM_USERS = [
     id: 'user-encargado-finca',
     username: 'finca_admin',
     nombre_completo: 'Encargado General de Finca',
-    password_hash: 'ac3270b37b6cd3a5db6176aa19964a48ba304b72f678ad312ed6da28038c3070', // finca2026
+    password_hash: 'ac3270b37b6cd3a5db6176aa19964a48ba304b72f678ad312ed6da28038c3070',
     rol: 'Encargado Finca',
     activo: true,
     created_at: new Date().toISOString()
@@ -148,7 +148,7 @@ const DEFAULT_SYSTEM_USERS = [
     id: 'user-operador-finca',
     username: 'finca',
     nombre_completo: 'Operador Cosecha Finca',
-    password_hash: 'ac3270b37b6cd3a5db6176aa19964a48ba304b72f678ad312ed6da28038c3070', // finca2026
+    password_hash: 'ac3270b37b6cd3a5db6176aa19964a48ba304b72f678ad312ed6da28038c3070',
     rol: 'Finca',
     activo: true,
     created_at: new Date().toISOString()
@@ -157,12 +157,21 @@ const DEFAULT_SYSTEM_USERS = [
     id: 'user-operador',
     username: 'operador',
     nombre_completo: 'Operador de Empaque',
-    password_hash: '1725165c9a0b3698a3d01016e0d8205155820b8d7f21835ca64c0f81c728d880', // operador123
+    password_hash: '1725165c9a0b3698a3d01016e0d8205155820b8d7f21835ca64c0f81c728d880',
     rol: 'Usuario',
     activo: true,
     created_at: new Date().toISOString()
   }
 ];
+
+function getLocalDateString(dateObj = new Date()) {
+  const d = dateObj instanceof Date ? dateObj : new Date(dateObj);
+  if (isNaN(d.getTime())) return getLocalDateString(new Date());
+  const yyyy = d.getFullYear();
+  const mm = String(d.getMonth() + 1).padStart(2, '0');
+  const dd = String(d.getDate()).padStart(2, '0');
+  return `${yyyy}-${mm}-${dd}`;
+}
 
 // Función Criptográfica SHA-256 Segura (Soporta Web Crypto API y Fallback puro para HTTP en red local/celular)
 function sha256_pure(ascii) {
@@ -1689,7 +1698,7 @@ const BoxReturnManager = window.BoxReturnManager = {
     updateAllDashboardStats();
     renderLiveScansList();
 
-    SoundSynth.playSuccessBeep();
+    if (typeof AudioPlayer !== 'undefined') AudioPlayer.playSuccessBeep();
     const deletedMsg = matchedScans.length > 0
       ? `Escaneo eliminado (${matchedScans.length}) para permitir su reingreso.`
       : 'Registrada en control de devoluciones.';
@@ -2994,6 +3003,17 @@ class BarcodeScannerDriver {
     document.addEventListener('keydown', (e) => {
       if (e.ctrlKey || e.metaKey || e.altKey) return;
 
+      // No capturar teclado si no hay sesión activa o si el login / algún modal está abierto
+      const loginOverlay = document.getElementById('authLoginOverlay');
+      const isLoginOpen = !AppState.currentUser || (loginOverlay && !loginOverlay.classList.contains('hidden'));
+      if (isLoginOpen) return;
+
+      const isAnyModalOpen = document.querySelector('.modal-backdrop.open') ||
+        (document.getElementById('duplicateAlertModal')?.style.display === 'flex') ||
+        (document.getElementById('mobileCameraModal')?.style.display === 'flex') ||
+        (document.getElementById('searchPaletteModal')?.style.display === 'flex');
+      if (isAnyModalOpen) return;
+
       const activeEl = document.activeElement;
       const isTypingInInput = activeEl &&
         (activeEl.tagName === 'INPUT' || activeEl.tagName === 'TEXTAREA' || activeEl.tagName === 'SELECT') &&
@@ -3001,6 +3021,7 @@ class BarcodeScannerDriver {
 
       // Si el usuario está editando un formulario o un input de zona dedicado, no interceptar
       if (isTypingInInput) return;
+      if (AppState.activeTab !== 'tab-scanner' && (!activeEl || activeEl.id !== 'barcodeInput')) return;
 
       const currentTime = Date.now();
       const timeDiff = currentTime - this.lastKeyTime;
@@ -3052,11 +3073,15 @@ class BarcodeScannerDriver {
 
     // Auto-focus continuo en el campo de escaneo al hacer clic en cualquier lugar seguro (solo en PC)
     document.addEventListener('click', (e) => {
+      if (!AppState.currentUser) return;
+      const loginOverlay = document.getElementById('authLoginOverlay');
+      if (loginOverlay && !loginOverlay.classList.contains('hidden')) return;
       if (AppState.activeTab === 'tab-scanner') {
         if (MobileCameraScanner.isMobile()) return; // En móvil no auto-enfocar para no forzar la cámara ni el teclado
         const isModalOpen = document.querySelector('.modal-backdrop.open') ||
                             (document.getElementById('duplicateAlertModal')?.style.display === 'flex') ||
-                            (document.getElementById('mobileCameraModal')?.style.display === 'flex');
+                            (document.getElementById('mobileCameraModal')?.style.display === 'flex') ||
+                            (document.getElementById('searchPaletteModal')?.style.display === 'flex');
         const isButton = e.target.closest('button, input, select, a, .zone-card');
         if (!isModalOpen && !isButton) {
           const barcodeInput = document.getElementById('barcodeInput');
@@ -3368,10 +3393,17 @@ class DatabaseEngine {
     };
     request.onsuccess = (event) => {
       this.db = event.target.result;
-      // Limpiar cola residual antigua para evitar bucles de sincronización
+      // Preservar cola offline pendiente y actualizar estado del indicador
       try {
-        const clearTx = this.db.transaction(['scans_queue'], 'readwrite');
-        clearTx.objectStore('scans_queue').clear();
+        const checkTx = this.db.transaction(['scans_queue'], 'readonly');
+        const reqAll = checkTx.objectStore('scans_queue').getAll();
+        reqAll.onsuccess = () => {
+          const pending = (reqAll.result || []).filter(item => !item.synced);
+          this.updateSyncBadge(pending.length === 0);
+          if (pending.length > 0 && AppState.supabaseConnected && AppState.supabaseClient && !this._isFlushing) {
+            this.flushPendingQueue();
+          }
+        };
       } catch (e) {}
       this.loadLocalEmployees();
     };
@@ -3733,6 +3765,22 @@ class DatabaseEngine {
     }
   }
 
+  // Paginación automática para superar el límite por defecto de 1.000 filas de Supabase PostgREST
+  async fetchAllSupabaseRows(buildQueryFn, pageSize = 1000) {
+    const allRows = [];
+    let from = 0;
+    while (true) {
+      const query = buildQueryFn().range(from, from + pageSize - 1);
+      const { data, error } = await query;
+      if (error) return { data: null, error };
+      if (!data || data.length === 0) break;
+      allRows.push(...data);
+      if (data.length < pageSize) break;
+      from += pageSize;
+    }
+    return { data: allRows, error: null };
+  }
+
   // Worker en segundo plano: sincronización bidireccional continua PC <-> Celulares cada 3 seg
   startSyncWorker() {
     if (this._syncWorkerInterval) clearInterval(this._syncWorkerInterval);
@@ -3742,6 +3790,7 @@ class DatabaseEngine {
         if (this.db && !this._isFlushing) {
           this.flushPendingQueue();
         }
+        if (!AppState.currentUser) return;
         // 2. Traer escaneos frescos de hoy registrados en otros dispositivos (PC o móvil)
         await this.loadTodayScans();
         // 3. Sincronizar el envase activo de la jornada si fue cambiado en otro dispositivo
@@ -3850,19 +3899,23 @@ class DatabaseEngine {
 
   // Cargar estadísticas de hoy y globales desde Supabase
   async loadTodayScans() {
+    if (this._isLoadingToday) return;
+    this._isLoadingToday = true;
     const today = new Date();
     const utcDateStr = today.toISOString().split('T')[0];
-    const localDateStr = today.toLocaleDateString('en-CA');
+    const localDateStr = getLocalDateString(today);
     const targetDates = Array.from(new Set([utcDateStr, localDateStr]));
 
-    if (AppState.supabaseConnected && AppState.supabaseClient) {
-      try {
-        // 1. Escaneos de la jornada de hoy (cubre fecha local y UTC)
-        const { data: todayData, error: todayErr } = await AppState.supabaseClient
-          .from('registros_cajas')
-          .select('*')
-          .in('fecha_dia', targetDates)
-          .order('fecha_hora', { ascending: false });
+    try {
+      if (AppState.supabaseConnected && AppState.supabaseClient) {
+        // 1. Escaneos de la jornada de hoy (paginado para >1000 cajas/día)
+        const { data: todayData, error: todayErr } = await this.fetchAllSupabaseRows(() =>
+          AppState.supabaseClient
+            .from('registros_cajas')
+            .select('*')
+            .in('fecha_dia', targetDates)
+            .order('fecha_hora', { ascending: false })
+        );
 
         if (!todayErr && todayData) {
           AppState.todayScans = todayData;
@@ -3899,18 +3952,23 @@ class DatabaseEngine {
         if (AppState.todayScans.length > 0) {
           refreshHeroCardIfVisible(true);
         }
-      } catch (e) {
-        console.warn('Error cargando escaneos desde Supabase:', e);
       }
+    } catch (e) {
+      console.warn('Error cargando escaneos desde Supabase:', e);
+    } finally {
+      this._isLoadingToday = false;
     }
   }
 
   async loadHistoricalTotals() {
     if (!AppState.supabaseConnected || !AppState.supabaseClient) return;
     try {
-      const { data, error } = await AppState.supabaseClient
-        .from('registros_cajas')
-        .select('id, empleado_id, codigo_empleado_extraido, codigo_barra_leido, empleado_nombre_snapshot, fecha_dia, fecha_hora, numero_correlativo, codigo_calidad, nombre_calidad, nombre_tipo_caja');
+      const { data, error } = await this.fetchAllSupabaseRows(() =>
+        AppState.supabaseClient
+          .from('registros_cajas')
+          .select('id, empleado_id, codigo_empleado_extraido, codigo_barra_leido, empleado_nombre_snapshot, fecha_dia, fecha_hora, numero_correlativo, codigo_calidad, nombre_calidad, nombre_tipo_caja')
+          .order('fecha_hora', { ascending: false })
+      );
 
       if (!error && data) {
         AppState.historicalScansMeta = data;
@@ -4201,7 +4259,7 @@ function handleBarcodeScanned(barcode, options = {}) {
     empleado_nombre_snapshot: matchedEmployee.nombre_completo,
     tarifa_aplicada: appliedRate,
     fecha_hora: currentDate.toISOString(),
-    fecha_dia: currentDate.toISOString().split('T')[0],
+    fecha_dia: getLocalDateString(currentDate),
     turno: turno,
     linea_empaque: resolved.zoneName,
     origen_dispositivo: resolved.deviceLabel,
@@ -5070,7 +5128,7 @@ function renderProductionRankings(empCounts = {}, totalBoxes = 0) {
   const maxBoxes = sorted[0][1] || 1;
 
   container.innerHTML = sorted.map(([name, count], index) => {
-    const percentage = Math.round((count / maxBoxes) * 100);
+    const percentage = maxBoxes > 0 ? Math.round((count / maxBoxes) * 100) : 0;
     const shareOfTotal = totalBoxes > 0 ? ((count / totalBoxes) * 100).toFixed(1) : 0;
     const medalIcon = index === 0 ? '🥇' : index === 1 ? '🥈' : index === 2 ? '🥉' : `#${index + 1}`;
 
@@ -5113,24 +5171,27 @@ async function renderProductionCharts() {
   } else if (AppState.supabaseConnected && AppState.supabaseClient) {
     try {
       const now = new Date();
-      let startStr = new Date(now.getFullYear(), now.getMonth(), 1).toISOString().split('T')[0];
-      let endStr = now.toISOString().split('T')[0];
+      let startStr = getLocalDateString(new Date(now.getFullYear(), now.getMonth(), 1));
+      let endStr = getLocalDateString(now);
 
       if (period === 'esta_semana') {
         const currentDay = now.getDay();
         const diffToMonday = currentDay === 0 ? -6 : 1 - currentDay;
         const monday = new Date(now);
         monday.setDate(now.getDate() + diffToMonday);
-        startStr = monday.toISOString().split('T')[0];
+        startStr = getLocalDateString(monday);
       } else if (period === 'todo') {
         startStr = '2024-01-01';
       }
 
-      const { data, error } = await AppState.supabaseClient
-        .from('registros_cajas')
-        .select('*')
-        .gte('fecha_dia', startStr)
-        .lte('fecha_dia', endStr);
+      const { data, error } = await DB.fetchAllSupabaseRows(() =>
+        AppState.supabaseClient
+          .from('registros_cajas')
+          .select('*')
+          .gte('fecha_dia', startStr)
+          .lte('fecha_dia', endStr)
+          .order('fecha_hora', { ascending: true })
+      );
 
       if (!error && data) {
         records = data;
@@ -5274,12 +5335,12 @@ async function calculatePayroll(periodType = 'este_mes') {
   const now = new Date();
 
   if (periodType === 'hoy') {
-    startDate = now.toISOString().split('T')[0];
+    startDate = getLocalDateString(now);
     endDate = startDate;
   } else if (periodType === 'ayer') {
     const y = new Date();
     y.setDate(y.getDate() - 1);
-    startDate = y.toISOString().split('T')[0];
+    startDate = getLocalDateString(y);
     endDate = startDate;
   } else if (periodType === 'esta_semana') {
     const curr = new Date();
@@ -5287,22 +5348,22 @@ async function calculatePayroll(periodType = 'este_mes') {
     const diffToMonday = currentDay === 0 ? -6 : 1 - currentDay;
     const monday = new Date(curr);
     monday.setDate(curr.getDate() + diffToMonday);
-    startDate = monday.toISOString().split('T')[0];
-    endDate = new Date().toISOString().split('T')[0];
+    startDate = getLocalDateString(monday);
+    endDate = getLocalDateString(now);
   } else if (periodType === 'este_mes') {
-    startDate = new Date(now.getFullYear(), now.getMonth(), 1).toISOString().split('T')[0];
-    endDate = now.toISOString().split('T')[0];
+    startDate = getLocalDateString(new Date(now.getFullYear(), now.getMonth(), 1));
+    endDate = getLocalDateString(now);
   } else if (periodType === 'ultimos_30') {
     const d30 = new Date(now);
     d30.setDate(now.getDate() - 29);
-    startDate = d30.toISOString().split('T')[0];
-    endDate = now.toISOString().split('T')[0];
+    startDate = getLocalDateString(d30);
+    endDate = getLocalDateString(now);
   } else if (periodType === 'todo') {
     startDate = '2024-01-01';
     endDate = '2099-12-31';
   } else {
-    startDate = dateFromInput?.value || now.toISOString().split('T')[0];
-    endDate = dateToInput?.value || now.toISOString().split('T')[0];
+    startDate = dateFromInput?.value || getLocalDateString(now);
+    endDate = dateToInput?.value || getLocalDateString(now);
   }
 
   if (dateFromInput) dateFromInput.value = startDate;
@@ -5312,27 +5373,37 @@ async function calculatePayroll(periodType = 'este_mes') {
     bannerSubtitle.innerText = `Período desde ${startDate} hasta ${endDate}`;
   }
 
-  // Obtener datos (desde Supabase o desde memoria local)
+  if (tbody) {
+    tbody.innerHTML = '<tr><td colspan="9" style="text-align:center; padding:1.5rem; color:var(--text-muted);"><i class="fa-solid fa-spinner fa-spin"></i> Calculando liquidación...</td></tr>';
+  }
+
+  // Obtener datos (desde Supabase con paginación completa o desde memoria local)
   let scanRecords = [];
 
   if (AppState.supabaseConnected && AppState.supabaseClient) {
     try {
-      const { data, error } = await AppState.supabaseClient
-        .from('registros_cajas')
-        .select('*')
-        .gte('fecha_dia', startDate)
-        .lte('fecha_dia', endDate)
-        .order('fecha_hora', { ascending: true });
+      const { data, error } = await DB.fetchAllSupabaseRows(() =>
+        AppState.supabaseClient
+          .from('registros_cajas')
+          .select('*')
+          .gte('fecha_dia', startDate)
+          .lte('fecha_dia', endDate)
+          .order('fecha_hora', { ascending: true })
+      );
 
       if (!error && data) {
         scanRecords = data;
+      } else {
+        console.warn('Error calculando liquidación en Supabase:', error);
+        showToast('No se pudo consultar Supabase; mostrando registros locales disponibles.', 'warning');
+        scanRecords = (AppState.todayScans || []).filter(s => !s.fecha_dia || (s.fecha_dia >= startDate && s.fecha_dia <= endDate));
       }
     } catch (e) {
       console.warn('Error calculando liquidación en Supabase, usando datos locales:', e);
-      scanRecords = AppState.todayScans;
+      scanRecords = (AppState.todayScans || []).filter(s => !s.fecha_dia || (s.fecha_dia >= startDate && s.fecha_dia <= endDate));
     }
   } else {
-    scanRecords = AppState.todayScans;
+    scanRecords = (AppState.todayScans || []).filter(s => !s.fecha_dia || (s.fecha_dia >= startDate && s.fecha_dia <= endDate));
   }
 
   // Agrupar por empleado
@@ -5410,7 +5481,7 @@ async function calculatePayroll(periodType = 'este_mes') {
           <td style="text-align:center; font-family:var(--font-mono); font-size:0.85rem; color:var(--text-secondary);">${firstStr}</td>
           <td style="text-align:center; font-family:var(--font-mono); font-size:0.85rem; color:var(--text-secondary);">${lastStr}</td>
           <td style="text-align:right;">
-            <button class="btn-primary" style="padding:0.3rem 0.6rem; font-size:0.78rem; display:inline-flex;" onclick="generateReceiptModal('${escapeHtml(item.employee.nombre_completo)}', '${escapeHtml(item.employee.codigo_empleado)}', '${escapeHtml(item.employee.dni_rut || '')}', ${item.boxes}, ${item.totalAmount}, '${startDate}', '${endDate}')">
+            <button type="button" class="btn-primary btn-payroll-receipt" style="padding:0.3rem 0.6rem; font-size:0.78rem; display:inline-flex;" data-emp-name="${escapeHtml(item.employee.nombre_completo)}" data-emp-code="${escapeHtml(item.employee.codigo_empleado)}" data-emp-dni="${escapeHtml(item.employee.dni_rut || '')}" data-boxes="${item.boxes}" data-total="${item.totalAmount}" data-start="${escapeHtml(startDate)}" data-end="${escapeHtml(endDate)}">
               <i class="fa-solid fa-receipt"></i> Recibo
             </button>
           </td>
@@ -5418,7 +5489,25 @@ async function calculatePayroll(periodType = 'este_mes') {
       `);
     });
 
-  if (tbody) tbody.innerHTML = rowsHtml.join('');
+  if (tbody) {
+    tbody.innerHTML = rowsHtml.join('');
+    if (!tbody.dataset.receiptDelegated) {
+      tbody.dataset.receiptDelegated = '1';
+      tbody.addEventListener('click', (ev) => {
+        const btn = ev.target.closest('.btn-payroll-receipt');
+        if (!btn) return;
+        generateReceiptModal(
+          btn.dataset.empName || '',
+          btn.dataset.empCode || '',
+          btn.dataset.empDni || '',
+          parseInt(btn.dataset.boxes, 10) || 0,
+          parseFloat(btn.dataset.total) || 0,
+          btn.dataset.start || '',
+          btn.dataset.end || ''
+        );
+      });
+    }
+  }
   if (bannerTotal) bannerTotal.innerText = `$ ${grandTotalAmount.toLocaleString('es-AR', { minimumFractionDigits: 2 })}`;
   if (bannerBoxes) bannerBoxes.innerText = `${grandTotalBoxes.toLocaleString('es-AR')} cajas embaladas`;
 
@@ -5727,11 +5816,14 @@ function switchTab(targetTabId) {
   if (sidebar && sidebar.classList.contains('mobile-open')) {
     sidebar.classList.remove('mobile-open');
     if (backdrop) backdrop.classList.remove('active');
+    document.body.classList.remove('mobile-menu-open');
   }
 
   if (targetTabId === 'tab-scanner') {
-    const barcodeInput = document.getElementById('barcodeInput');
-    if (barcodeInput) barcodeInput.focus();
+    if (AppState.currentUser) {
+      const barcodeInput = document.getElementById('barcodeInput');
+      if (barcodeInput) barcodeInput.focus();
+    }
   } else if (targetTabId === 'tab-waste') {
     if (typeof DescarteManager !== 'undefined') DescarteManager.renderView();
   } else if (targetTabId === 'tab-dashboard') {
@@ -5832,6 +5924,7 @@ function initSidebarController() {
     btnMobile.addEventListener('click', () => {
       if (sidebar) sidebar.classList.add('mobile-open');
       if (backdrop) backdrop.classList.add('active');
+      document.body.classList.add('mobile-menu-open');
     });
   }
 
@@ -5840,6 +5933,7 @@ function initSidebarController() {
     backdrop.addEventListener('click', () => {
       if (sidebar) sidebar.classList.remove('mobile-open');
       backdrop.classList.remove('active');
+      document.body.classList.remove('mobile-menu-open');
     });
   }
 }
@@ -5925,10 +6019,18 @@ const AuthManager = {
     }
 
     if (loginForm) {
+      const clearErr = () => {
+        const errBox = document.getElementById('loginErrorAlert');
+        if (errBox) errBox.style.display = 'none';
+      };
+      document.getElementById('loginUsername')?.addEventListener('input', clearErr);
+      document.getElementById('loginPassword')?.addEventListener('input', clearErr);
+
       loginForm.addEventListener('submit', async (e) => {
         e.preventDefault();
-        const userVal = document.getElementById('loginUsername').value.trim();
-        const pwdVal = document.getElementById('loginPassword').value;
+        if (this._isLoggingIn) return;
+        const userVal = (document.getElementById('loginUsername')?.value || '').trim();
+        const pwdVal = document.getElementById('loginPassword')?.value || '';
         await this.login(userVal, pwdVal);
       });
     }
@@ -5976,13 +6078,17 @@ const AuthManager = {
   },
 
   async login(username, password) {
+    if (this._isLoggingIn) return;
     const submitBtn = document.getElementById('btnSubmitLogin');
+    const errBox = document.getElementById('loginErrorAlert');
+    if (errBox) errBox.style.display = 'none';
 
     if (!username || !password) {
       this.showLoginError('Por favor ingrese usuario y contraseña.');
       return;
     }
 
+    this._isLoggingIn = true;
     if (submitBtn) {
       submitBtn.disabled = true;
       submitBtn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Verificando...';
@@ -6020,14 +6126,19 @@ const AuthManager = {
         }
       }
 
-      // 2. Si no se encontró en Supabase o estamos offline, probar contra la lista en memoria/defaults
+      // 2. Si no se encontró en Supabase o estamos offline, probar contra la lista en memoria y fallback por defecto
       if (!matchedUser) {
-        const pool = AppState.users && AppState.users.length > 0 ? AppState.users : DEFAULT_SYSTEM_USERS;
-        matchedUser = pool.find(u => {
-          if (u.username.toLowerCase() !== username.trim().toLowerCase() || u.activo === false) return false;
+        const memoryPool = Array.isArray(AppState.users) ? AppState.users : [];
+        const targetLower = username.trim().toLowerCase();
+        // Priorizar registros de AppState.users si existen para ese username; si no existe ahí, permitir DEFAULT_SYSTEM_USERS
+        const memMatch = memoryPool.find(u => u.username && u.username.toLowerCase() === targetLower);
+        const candidates = memMatch ? [memMatch] : DEFAULT_SYSTEM_USERS.filter(u => u.username.toLowerCase() === targetLower);
+
+        matchedUser = candidates.find(u => {
+          if (u.activo === false) return false;
           if (u.username.toLowerCase() === 'admin' && ADMIN_HASHES.includes(inputHash)) return true;
           return u.password_hash === inputHash;
-        });
+        }) || null;
       }
 
       if (matchedUser) {
@@ -6040,6 +6151,7 @@ const AuthManager = {
       console.error('Error durante el inicio de sesión:', err);
       this.showLoginError('Error verificando credenciales.');
     } finally {
+      this._isLoggingIn = false;
       if (submitBtn) {
         submitBtn.disabled = false;
         submitBtn.innerHTML = '<i class="fa-solid fa-right-to-bracket"></i> Iniciar Sesión';
@@ -6155,6 +6267,7 @@ const AuthManager = {
   logout() {
     localStorage.removeItem(this.sessionKey);
     AppState.currentUser = null;
+    AppState.users = [];
     this.showLoginOverlay();
     switchTab('tab-scanner');
     showToast('Sesión cerrada correctamente.', 'info');
@@ -6633,11 +6746,13 @@ const DescarteManager = window.DescarteManager = {
 
     form.addEventListener('submit', async (e) => {
       e.preventDefault();
+      if (this._isSubmitting) return;
 
       const select = document.getElementById('wasteEmployeeSelect');
       const dateInput = document.getElementById('wasteDate');
       const timeInput = document.getElementById('wasteTime');
       const qtyInput = document.getElementById('wasteQuantity');
+      const submitBtn = form.querySelector('button[type="submit"]');
 
       const empVal = select ? select.value : '';
       if (!empVal) {
@@ -6655,71 +6770,87 @@ const DescarteManager = window.DescarteManager = {
 
       const dateStr = dateInput && dateInput.value ? dateInput.value : this.getLocalDateString();
       const timeStr = timeInput && timeInput.value ? timeInput.value : this.getLocalTimeString();
-      const qty = parseInt(qtyInput ? qtyInput.value : '1', 10) || 1;
+      const qty = parseInt(qtyInput ? qtyInput.value : '1', 10);
 
-      if (qty <= 0) {
+      if (isNaN(qty) || qty <= 0) {
         showToast('⚠️ La cantidad debe ser al menos 1 caja.', 'warning');
         return;
       }
 
-      // Determinar turno según hora
-      const hour = parseInt(timeStr.split(':')[0], 10) || 12;
-      let turno = 'Mañana';
-      if (hour >= 14 && hour < 22) turno = 'Tarde';
-      else if (hour >= 22 || hour < 6) turno = 'Noche';
+      this._isSubmitting = true;
+      const prevBtnHtml = submitBtn ? submitBtn.innerHTML : '';
+      if (submitBtn) {
+        submitBtn.disabled = true;
+        submitBtn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Registrando...';
+      }
 
-      let timestamp;
       try {
-        const fullTimeStr = timeStr.length === 5 ? `${timeStr}:00` : timeStr;
-        timestamp = new Date(`${dateStr}T${fullTimeStr}`).toISOString();
-      } catch (_) {
-        timestamp = new Date().toISOString();
-      }
+        // Determinar turno según hora
+        const hour = parseInt(timeStr.split(':')[0], 10) || 12;
+        let turno = 'Mañana';
+        if (hour >= 14 && hour < 22) turno = 'Tarde';
+        else if (hour >= 22 || hour < 6) turno = 'Noche';
 
-      const now = Date.now();
-      const records = [];
+        let timestamp;
+        try {
+          const fullTimeStr = timeStr.length === 5 ? `${timeStr}:00` : timeStr;
+          const dtParsed = new Date(`${dateStr}T${fullTimeStr}`);
+          timestamp = isNaN(dtParsed.getTime()) ? new Date().toISOString() : dtParsed.toISOString();
+        } catch (_) {
+          timestamp = new Date().toISOString();
+        }
 
-      for (let i = 0; i < qty; i++) {
-        const rec = {
-          id: 'waste_' + now + '_' + i + '_' + Math.random().toString(36).substr(2, 6),
-          empleado_id: emp.id,
-          codigo_barra_leido: `${emp.codigo_empleado || '0000'}DESC`,
-          codigo_empleado_extraido: emp.codigo_empleado || '0000',
-          codigo_calidad: 'DS',
-          nombre_calidad: 'Descarte',
-          codigo_tipo_caja: 'DESCARTE',
-          nombre_tipo_caja: 'Descarte',
-          empleado_nombre_snapshot: emp.nombre_completo,
-          tarifa_aplicada: 0.00,
-          fecha_hora: timestamp,
-          fecha_dia: dateStr,
-          turno: turno,
-          linea_empaque: 'Línea Descarte',
-          origen_dispositivo: 'Registro Manual Descarte',
-          numero_correlativo: ''
-        };
-        records.push(rec);
-      }
+        const now = Date.now();
+        const records = [];
 
-      // Guardar cada registro de forma persistente en Supabase y memoria
-      for (const rec of records) {
-        await DB.recordScan(rec);
-        this.wasteRecords.unshift(rec);
-      }
-      this.saveWasteToLocalStorage();
+        for (let i = 0; i < qty; i++) {
+          const rec = {
+            id: 'waste_' + now + '_' + i + '_' + Math.random().toString(36).substr(2, 6),
+            empleado_id: emp.id,
+            codigo_barra_leido: `${emp.codigo_empleado || '0000'}DESC`,
+            codigo_empleado_extraido: emp.codigo_empleado || '0000',
+            codigo_calidad: 'DS',
+            nombre_calidad: 'Descarte',
+            codigo_tipo_caja: 'DESCARTE',
+            nombre_tipo_caja: 'Descarte',
+            empleado_nombre_snapshot: emp.nombre_completo,
+            tarifa_aplicada: 0.00,
+            fecha_hora: timestamp,
+            fecha_dia: dateStr,
+            turno: turno,
+            linea_empaque: 'Línea Descarte',
+            origen_dispositivo: 'Registro Manual Descarte',
+            numero_correlativo: ''
+          };
+          records.push(rec);
+        }
 
-      showToast(`🗑️ Registradas ${qty} ${qty === 1 ? 'caja' : 'cajas'} de descarte para ${emp.nombre_completo}.`, 'success');
+        // Guardar cada registro de forma persistente en Supabase y memoria
+        for (const rec of records) {
+          await DB.recordScan(rec);
+          this.wasteRecords.unshift(rec);
+        }
+        this.saveWasteToLocalStorage();
 
-      if (qtyInput) qtyInput.value = '1';
-      this.setupDateAndTimeDefaults(true); // Refresca con la hora exacta en que se da de alta
-      this.renderTable();
-      updateAllDashboardStats();
-      
-      // Recargar registros frescos de Supabase para obtener IDs oficiales y sincronizar el Tablero
-      await this.loadWasteRecords();
-      await DB.loadTodayScans();
-      if (typeof DashboardManager !== 'undefined') {
-        DashboardManager.loadDataAndRender(true);
+        showToast(`🗑️ Registradas ${qty} ${qty === 1 ? 'caja' : 'cajas'} de descarte para ${emp.nombre_completo}.`, 'success');
+
+        if (qtyInput) qtyInput.value = '1';
+        this.setupDateAndTimeDefaults(true); // Refresca con la hora exacta en que se da de alta
+        this.renderTable();
+        updateAllDashboardStats();
+
+        // Recargar registros frescos de Supabase para obtener IDs oficiales y sincronizar el Tablero
+        await this.loadWasteRecords();
+        await DB.loadTodayScans();
+        if (typeof DashboardManager !== 'undefined') {
+          DashboardManager.loadDataAndRender(true);
+        }
+      } finally {
+        this._isSubmitting = false;
+        if (submitBtn) {
+          submitBtn.disabled = false;
+          submitBtn.innerHTML = prevBtnHtml;
+        }
       }
     });
   },
@@ -7472,21 +7603,32 @@ const DashboardManager = window.DashboardManager = {
   },
 
   async loadDataAndRender(forceRemote = false) {
-    if (this.isLoading) return;
+    if (this.isLoading) {
+      this._pendingReload = true;
+      this._pendingForceRemote = Boolean(this._pendingForceRemote || forceRemote);
+      return;
+    }
     this.isLoading = true;
+    this._pendingReload = false;
+    this._pendingForceRemote = false;
+
+    const badge = document.getElementById('dashFilteredCountBadge');
+    if (badge) badge.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Cargando...';
 
     try {
       if (this.filters.period === 'hoy' && !forceRemote && AppState.todayScans.length > 0) {
         this.cachedScans = [...AppState.todayScans];
       } else if (AppState.supabaseConnected && AppState.supabaseClient) {
-        let query = AppState.supabaseClient
-          .from('registros_cajas')
-          .select('*')
-          .gte('fecha_dia', this.filters.dateFrom)
-          .lte('fecha_dia', this.filters.dateTo)
-          .order('fecha_hora', { ascending: false });
-
-        const { data, error } = await query;
+        const dateFrom = this.filters.dateFrom;
+        const dateTo = this.filters.dateTo;
+        const { data, error } = await DB.fetchAllSupabaseRows(() =>
+          AppState.supabaseClient
+            .from('registros_cajas')
+            .select('*')
+            .gte('fecha_dia', dateFrom)
+            .lte('fecha_dia', dateTo)
+            .order('fecha_hora', { ascending: false })
+        );
         if (!error && data) {
           this.cachedScans = data;
           if (this.filters.period === 'hoy') {
@@ -7507,6 +7649,12 @@ const DashboardManager = window.DashboardManager = {
       console.error('Error cargando estadísticas para el dashboard:', err);
     } finally {
       this.isLoading = false;
+      if (this._pendingReload) {
+        const nextForce = this._pendingForceRemote;
+        this._pendingReload = false;
+        this._pendingForceRemote = false;
+        this.loadDataAndRender(nextForce);
+      }
     }
   },
 
@@ -7948,7 +8096,7 @@ const DashboardManager = window.DashboardManager = {
     }).join('');
 
     if (segBar) {
-      if (total === 0) {
+      if (total <= 0) {
         segBar.innerHTML = `<div class="bento-seg-piece" style="width: 100%; background: #27272A;"></div>`;
       } else {
         segBar.innerHTML = ranked.map((c, idx) => {
@@ -7991,7 +8139,7 @@ const DashboardManager = window.DashboardManager = {
 
     container.innerHTML = Array.from(calCounts.entries()).map(([code, cnt]) => {
       const meta = activeCalibres.find(c => c.code === code) || { label: `Calibre ${code}`, numeric: code };
-      const pct = scans.length > 0 ? Math.round((cnt / total) * 100) : 0;
+      const pct = scans.length > 0 && total > 0 ? Math.round((cnt / total) * 100) : 0;
       const barPct = cnt > 0 ? Math.max(10, Math.round((cnt / maxCnt) * 100)) : 0;
       return `
         <div class="calibre-stat-pill" style="background:var(--bg-elevated, rgba(255,255,255,0.03)); border:1px solid var(--border-color, rgba(255,255,255,0.08)); border-radius:10px; padding:10px 12px; display:flex; flex-direction:column; gap:6px;">
@@ -8355,7 +8503,7 @@ const DashboardManager = window.DashboardManager = {
         const empName = s.empleado_nombre_snapshot || 'Empacador ' + empCode;
         const date = new Date(s.fecha_hora || Date.now());
         const timeStr = date.toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
-        const dateStr = s.fecha_dia || date.toISOString().split('T')[0];
+        const dateStr = s.fecha_dia || getLocalDateString(date);
         const tarifa = parseFloat(s.tarifa_aplicada) || APP_CONFIG.TARIFA_BASE;
 
         return {
@@ -8540,7 +8688,7 @@ const DashboardManager = window.DashboardManager = {
       return [
         `"${barcode}"`,
         `"${det.correlativo || ''}"`,
-        `"${s.fecha_dia || date.toISOString().split('T')[0]}"`,
+        `"${s.fecha_dia || getLocalDateString(date)}"`,
         `"${timeStr}"`,
         `"${det.empCode}"`,
         `"${(s.empleado_nombre_snapshot || '').replace(/"/g, '""')}"`,
@@ -8955,7 +9103,7 @@ const FincaManager = window.FincaManager = {
   DEFAULT_MOVIMIENTOS: [
     {
       id: 'mov-demo-1',
-      fecha_movimiento: new Date().toISOString().split('T')[0],
+      fecha_movimiento: getLocalDateString(),
       mes_del_anio: new Date().getMonth() + 1,
       scan_pesada_url: '',
       scan_codigo: 'REM-2026-001',
@@ -8989,7 +9137,7 @@ const FincaManager = window.FincaManager = {
     },
     {
       id: 'mov-demo-2',
-      fecha_movimiento: new Date().toISOString().split('T')[0],
+      fecha_movimiento: getLocalDateString(),
       mes_del_anio: new Date().getMonth() + 1,
       scan_pesada_url: '',
       scan_codigo: 'REM-2026-002',
@@ -9286,11 +9434,13 @@ const FincaManager = window.FincaManager = {
         }
       } catch (eDest) {}
 
-      // 4. Movimientos
-      const { data: movs, error: errMov } = await AppState.supabaseClient
-        .from('finca_movimientos')
-        .select('*')
-        .order('fecha_movimiento', { ascending: false });
+      // 4. Movimientos (paginado para superar el límite de 1000 filas de Supabase)
+      const { data: movs, error: errMov } = await DB.fetchAllSupabaseRows(() =>
+        AppState.supabaseClient
+          .from('finca_movimientos')
+          .select('*')
+          .order('fecha_movimiento', { ascending: false })
+      );
       if (!errMov && movs) {
         AppState.finca.movimientos = movs;
       }
@@ -9308,9 +9458,10 @@ const FincaManager = window.FincaManager = {
     }
   },
 
-  // Configuración de Realtime para Finca
+  // Configuración de Realtime para Finca (suscripción única)
   setupRealtime() {
-    if (!AppState.supabaseClient || !AppState.supabaseConnected) return;
+    if (this._realtimeSubscribed || !AppState.supabaseClient || !AppState.supabaseConnected) return;
+    this._realtimeSubscribed = true;
     try {
       AppState.supabaseClient
         .channel('finca-realtime-channel')
@@ -9319,10 +9470,12 @@ const FincaManager = window.FincaManager = {
           { event: '*', schema: 'public', table: 'finca_movimientos' },
           async (payload) => {
             console.log('⚡ Finca Realtime:', payload);
-            const { data } = await AppState.supabaseClient
-              .from('finca_movimientos')
-              .select('*')
-              .order('fecha_movimiento', { ascending: false });
+            const { data } = await DB.fetchAllSupabaseRows(() =>
+              AppState.supabaseClient
+                .from('finca_movimientos')
+                .select('*')
+                .order('fecha_movimiento', { ascending: false })
+            );
             if (data) {
               AppState.finca.movimientos = data;
               this.saveToLocalStorage();
@@ -9335,7 +9488,9 @@ const FincaManager = window.FincaManager = {
           }
         )
         .subscribe();
-    } catch (e) {}
+    } catch (e) {
+      this._realtimeSubscribed = false;
+    }
   },
 
   // Renders de Pestañas
@@ -10074,7 +10229,7 @@ const FincaManager = window.FincaManager = {
     const totalLiq = filtered.reduce((acc, m) => acc + (parseFloat(m.kilos_liquidados) || 0), 0);
     const descAvg = totalNeto > 0 ? ((1 - (totalLiq / totalNeto)) * 100).toFixed(1) : '0';
 
-    const todayStr = new Date().toISOString().split('T')[0];
+    const todayStr = getLocalDateString();
     const todayMovs = filtered.filter(m => m.fecha_movimiento === todayStr);
 
     // Variedad Predominante
@@ -10251,7 +10406,7 @@ const FincaManager = window.FincaManager = {
     this.clearSignaturePad('FirmaEncargadoCorte');
     this.clearSignaturePad('FirmaPersonalCorte');
 
-    const todayStr = new Date().toISOString().split('T')[0];
+    const todayStr = getLocalDateString();
     const currentMonth = new Date().getMonth() + 1;
 
     if (movId) {
@@ -10401,6 +10556,8 @@ const FincaManager = window.FincaManager = {
 
   // Guardar movimiento (Alta o Edición) - 100% Offline-First
   async saveMovimiento() {
+    if (this._isSavingMov) return;
+
     const movId = document.getElementById('fincaMovId')?.value;
     const fecha = document.getElementById('fincaFecha')?.value;
     const nroRemito = document.getElementById('fincaNrNro')?.value?.trim();
@@ -10419,162 +10576,189 @@ const FincaManager = window.FincaManager = {
       return;
     }
 
-    const prodObj = AppState.finca.productores.find(p => p.id === productorId || p.nombre === productorId);
-    const productorNombre = prodObj ? prodObj.nombre : productorId;
-
-    const fleteroId = document.getElementById('fincaFletero')?.value;
-    const fletObj = AppState.finca.fleteros.find(f => f.id === fleteroId || f.nombre === fleteroId);
-    const fleteroNombre = fletObj ? fletObj.nombre : '';
-
     const kilosNetos = parseFloat(document.getElementById('fincaKilosNetos')?.value) || 0;
     const porcDesc = parseFloat(document.getElementById('fincaPorcDescuento')?.value) || 0;
-    const kilosLiq = Math.max(0, Math.round(kilosNetos * (1 - (porcDesc / 100)) * 100) / 100);
-
     const precioKilo = parseFloat(document.getElementById('fincaPrecioPorKilo')?.value) || 0;
-    let precioTotal = parseFloat(document.getElementById('fincaPrecioTotal')?.value) || 0;
-    if (precioTotal <= 0 && precioKilo > 0) {
-      precioTotal = Math.round(kilosLiq * precioKilo * 100) / 100;
-    }
-
     const tarifaFlete = parseFloat(document.getElementById('fincaTarifaFlete')?.value) || 0;
-    let totalFlete = parseFloat(document.getElementById('fincaTotalFlete')?.value) || 0;
-    if (totalFlete <= 0 && tarifaFlete > 0) {
-      totalFlete = tarifaFlete > 100 ? tarifaFlete : Math.round(kilosNetos * tarifaFlete * 100) / 100;
+
+    if (kilosNetos < 0 || precioKilo < 0 || tarifaFlete < 0) {
+      showToast('Los kilos, precios y tarifas no pueden ser valores negativos.', 'error');
+      return;
+    }
+    if (porcDesc < 0 || porcDesc > 100) {
+      showToast('El porcentaje de descuento debe estar entre 0% y 100%.', 'error');
+      return;
     }
 
-    // Problemas seleccionados
-    const problemas = [];
-    document.querySelectorAll('#groupTipoProblema .finca-chip.selected').forEach(c => {
-      problemas.push(c.dataset.val);
-    });
-
-    const isUUID = (str) => typeof str === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(str);
-
-    const cantCajasVal = parseFloat(document.getElementById('fincaCantidadCajas')?.value);
-    const pesoCajasVal = parseFloat(document.getElementById('fincaPesoCajas')?.value);
-    const cantCajas = !isNaN(cantCajasVal) ? cantCajasVal : null;
-    const pesoCajas = !isNaN(pesoCajasVal) ? pesoCajasVal : null;
-
-    const record = {
-      id: movId || ('mov_' + Date.now() + '_' + Math.random().toString(36).substr(2, 5)),
-      fecha_movimiento: fecha,
-      mes_del_anio: parseInt(document.getElementById('fincaMesDelAnio')?.value, 10) || (new Date(fecha).getMonth() + 1),
-      scan_pesada_url: document.getElementById('valScanPesada')?.value || '',
-      scan_codigo: document.getElementById('fincaScan1')?.value?.trim() || '',
-      tipo_operacion: document.getElementById('fincaTipoOperacion')?.value || 'Productor a Finca',
-      origen: document.getElementById('fincaOrigen')?.value || 'EL CORDÓN',
-      destino: document.getElementById('fincaDestino')?.value || '',
-      encargado_corte: document.getElementById('fincaEncargadoCorte')?.value?.trim() || '',
-      deposito_caballete: document.getElementById('fincaDepositoCaballete')?.value?.trim() || '',
-      numero_remito: nroRemito,
-      productor_id: prodObj?.id || null,
-      productor_nombre: productorNombre,
-      variedad: document.getElementById('fincaVariedad')?.value || 'Morado',
-      tipo_ajo: document.getElementById('fincaTipoAjo')?.value || 'Tratado',
-      caracteristicas: document.getElementById('fincaCaracteristicasAjo')?.value || 'Bueno',
-      estado_ajo: document.getElementById('fincaEstadoAjo')?.value || 'Rama/Verde',
-      tipo_problema: problemas,
-      tipo_mercaderia: document.getElementById('fincaTipoMercaderia')?.value || 'Cajas',
-      cantidad_cajas: cantCajas,
-      peso_cajas: pesoCajas,
-      foto_pesada_finca_url: document.getElementById('valFotoPesadaFinca')?.value || '',
-      kilos_netos_finca: kilosNetos,
-      porcentaje_descuento_finca: porcDesc,
-      kilos_liquidados: kilosLiq,
-      observaciones: document.getElementById('fincaObservaciones')?.value?.trim() || '',
-      fletero_id: fletObj?.id || null,
-      fletero_nombre: fleteroNombre,
-      nro_remito_balanza: document.getElementById('fincaNroRemitoBalanza')?.value?.trim() || '',
-      patente_camion: document.getElementById('fincaPatente')?.value?.trim() || '',
-      patente_acoplado: document.getElementById('fincaPatenteAcoplado')?.value?.trim() || '',
-      tipo_camion: document.getElementById('fincaTipoCamion')?.value || 'Batea',
-      foto_dtve_1_url: document.getElementById('valFotoDtve1')?.value || '',
-      foto_dtve_2_url: document.getElementById('valFotoDtve2')?.value || '',
-      firma_encargado_corte_url: document.getElementById('valFirmaEncargadoCorte')?.value || '',
-      firma_personal_corte_url: document.getElementById('valFirmaPersonalCorte')?.value || '',
-      precio_por_kilo: precioKilo,
-      precio_total: precioTotal,
-      tarifa_flete: tarifaFlete,
-      total_flete: totalFlete,
-      temporada: document.getElementById('fincaTemporada')?.value || '2026',
-      creado_por: AppState.currentUser?.username || 'operador',
-      synced: false,
-      updated_at: new Date().toISOString()
-    };
-
-    // 1. Guardar de inmediato localmente en memoria y localStorage (100% offline-ready)
-    if (movId) {
-      const idx = AppState.finca.movimientos.findIndex(m => m.id === movId);
-      if (idx !== -1) AppState.finca.movimientos[idx] = record;
-      else AppState.finca.movimientos.unshift(record);
-    } else {
-      record.created_at = new Date().toISOString();
-      AppState.finca.movimientos.unshift(record);
+    const saveBtn = document.querySelector('#fincaMovimientoForm button[type="submit"]');
+    const prevSaveHtml = saveBtn ? saveBtn.innerHTML : '';
+    this._isSavingMov = true;
+    if (saveBtn) {
+      saveBtn.disabled = true;
+      saveBtn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Guardando...';
     }
 
-    this.saveToLocalStorage();
-    this.closeMovimientoModal();
-    this.renderKPIs();
-    this.renderMovimientosTable();
-    if (AppState.activeTab === 'tab-finca-dashboard' || document.getElementById('tab-finca-dashboard')?.classList.contains('active')) {
-      this.renderDashboard();
-    }
-    AudioFeedback.playSuccess();
+    try {
+      const prodObj = AppState.finca.productores.find(p => p.id === productorId || p.nombre === productorId);
+      const productorNombre = prodObj ? prodObj.nombre : productorId;
 
-    // 2. Intentar persistencia inmediata si hay conexión a internet y Supabase
-    let uploadedToSupabase = false;
-    if (navigator.onLine && AppState.supabaseClient && AppState.supabaseConnected) {
-      try {
-        const payload = { ...record };
-        delete payload.kilos_liquidados; // columna generada en PostgreSQL
-        delete payload.synced;
-        if (!isUUID(payload.id)) delete payload.id;
-        if (!isUUID(payload.productor_id)) payload.productor_id = null;
-        if (!isUUID(payload.fletero_id)) payload.fletero_id = null;
+      const fleteroId = document.getElementById('fincaFletero')?.value;
+      const fletObj = AppState.finca.fleteros.find(f => f.id === fleteroId || f.nombre === fleteroId);
+      const fleteroNombre = fletObj ? fletObj.nombre : '';
 
-        const timeoutPromise = new Promise((_, reject) => setTimeout(() => reject(new Error('Timeout de red Supabase')), 4000));
-        const upsertPromise = AppState.supabaseClient.from('finca_movimientos').upsert([payload]).select();
+      const kilosLiq = Math.max(0, Math.round(kilosNetos * (1 - (porcDesc / 100)) * 100) / 100);
 
-        let { data, error } = await Promise.race([upsertPromise, timeoutPromise]);
-        if (error && (error.code === 'PGRST204' || (error.message && (error.message.includes('cajas') || error.message.includes('schema cache'))))) {
-          delete payload.cantidad_cajas;
-          delete payload.peso_cajas;
-          delete payload.encargado_corte;
-          delete payload.deposito_caballete;
-          delete payload.destino;
-          delete payload.caracteristicas;
-          delete payload.patente_acoplado;
-          delete payload.nro_remito_balanza;
-          delete payload.firma_encargado_corte_url;
-          delete payload.firma_personal_corte_url;
-          const retryPromise = AppState.supabaseClient.from('finca_movimientos').upsert([payload]).select();
-          const retryResult = await Promise.race([retryPromise, timeoutPromise]);
-          data = retryResult.data;
-          error = retryResult.error;
+      let precioTotal = parseFloat(document.getElementById('fincaPrecioTotal')?.value) || 0;
+      if (precioTotal <= 0 && precioKilo > 0) {
+        precioTotal = Math.round(kilosLiq * precioKilo * 100) / 100;
+      }
+
+      let totalFlete = parseFloat(document.getElementById('fincaTotalFlete')?.value) || 0;
+      if (totalFlete <= 0 && tarifaFlete > 0) {
+        totalFlete = tarifaFlete > 100 ? tarifaFlete : Math.round(kilosNetos * tarifaFlete * 100) / 100;
+      }
+
+      // Problemas seleccionados
+      const problemas = [];
+      document.querySelectorAll('#groupTipoProblema .finca-chip.selected').forEach(c => {
+        problemas.push(c.dataset.val);
+      });
+
+      const isUUID = (str) => typeof str === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(str);
+
+      const cantCajasVal = parseFloat(document.getElementById('fincaCantidadCajas')?.value);
+      const pesoCajasVal = parseFloat(document.getElementById('fincaPesoCajas')?.value);
+      const cantCajas = !isNaN(cantCajasVal) && cantCajasVal >= 0 ? cantCajasVal : null;
+      const pesoCajas = !isNaN(pesoCajasVal) && pesoCajasVal >= 0 ? pesoCajasVal : null;
+      const parsedMes = parseInt(document.getElementById('fincaMesDelAnio')?.value, 10) || parseInt(String(fecha).split('-')[1], 10) || (new Date().getMonth() + 1);
+
+      const record = {
+        id: movId || ('mov_' + Date.now() + '_' + Math.random().toString(36).substr(2, 5)),
+        fecha_movimiento: fecha,
+        mes_del_anio: parsedMes,
+        scan_pesada_url: document.getElementById('valScanPesada')?.value || '',
+        scan_codigo: document.getElementById('fincaScan1')?.value?.trim() || '',
+        tipo_operacion: document.getElementById('fincaTipoOperacion')?.value || 'Productor a Finca',
+        origen: document.getElementById('fincaOrigen')?.value || 'EL CORDÓN',
+        destino: document.getElementById('fincaDestino')?.value || '',
+        encargado_corte: document.getElementById('fincaEncargadoCorte')?.value?.trim() || '',
+        deposito_caballete: document.getElementById('fincaDepositoCaballete')?.value?.trim() || '',
+        numero_remito: nroRemito,
+        productor_id: prodObj?.id || null,
+        productor_nombre: productorNombre,
+        variedad: document.getElementById('fincaVariedad')?.value || 'Morado',
+        tipo_ajo: document.getElementById('fincaTipoAjo')?.value || 'Tratado',
+        caracteristicas: document.getElementById('fincaCaracteristicasAjo')?.value || 'Bueno',
+        estado_ajo: document.getElementById('fincaEstadoAjo')?.value || 'Rama/Verde',
+        tipo_problema: problemas,
+        tipo_mercaderia: document.getElementById('fincaTipoMercaderia')?.value || 'Cajas',
+        cantidad_cajas: cantCajas,
+        peso_cajas: pesoCajas,
+        foto_pesada_finca_url: document.getElementById('valFotoPesadaFinca')?.value || '',
+        kilos_netos_finca: kilosNetos,
+        porcentaje_descuento_finca: porcDesc,
+        kilos_liquidados: kilosLiq,
+        observaciones: document.getElementById('fincaObservaciones')?.value?.trim() || '',
+        fletero_id: fletObj?.id || null,
+        fletero_nombre: fleteroNombre,
+        nro_remito_balanza: document.getElementById('fincaNroRemitoBalanza')?.value?.trim() || '',
+        patente_camion: document.getElementById('fincaPatente')?.value?.trim() || '',
+        patente_acoplado: document.getElementById('fincaPatenteAcoplado')?.value?.trim() || '',
+        tipo_camion: document.getElementById('fincaTipoCamion')?.value || 'Batea',
+        foto_dtve_1_url: document.getElementById('valFotoDtve1')?.value || '',
+        foto_dtve_2_url: document.getElementById('valFotoDtve2')?.value || '',
+        firma_encargado_corte_url: document.getElementById('valFirmaEncargadoCorte')?.value || '',
+        firma_personal_corte_url: document.getElementById('valFirmaPersonalCorte')?.value || '',
+        precio_por_kilo: precioKilo,
+        precio_total: precioTotal,
+        tarifa_flete: tarifaFlete,
+        total_flete: totalFlete,
+        temporada: document.getElementById('fincaTemporada')?.value || '2026',
+        creado_por: AppState.currentUser?.username || 'operador',
+        synced: false,
+        updated_at: new Date().toISOString()
+      };
+
+      // 1. Guardar de inmediato localmente en memoria y localStorage (100% offline-ready)
+      if (movId) {
+        const idx = AppState.finca.movimientos.findIndex(m => m.id === movId);
+        if (idx !== -1) AppState.finca.movimientos[idx] = record;
+        else AppState.finca.movimientos.unshift(record);
+      } else {
+        record.created_at = new Date().toISOString();
+        AppState.finca.movimientos.unshift(record);
+      }
+
+      this.saveToLocalStorage();
+      this.closeMovimientoModal();
+      this.renderKPIs();
+      this.renderMovimientosTable();
+      if (AppState.activeTab === 'tab-finca-dashboard' || document.getElementById('tab-finca-dashboard')?.classList.contains('active')) {
+        this.renderDashboard();
+      }
+      if (typeof AudioPlayer !== 'undefined') AudioPlayer.playSuccessBeep();
+
+      // 2. Intentar persistencia inmediata si hay conexión a internet y Supabase
+      let uploadedToSupabase = false;
+      if (navigator.onLine && AppState.supabaseClient && AppState.supabaseConnected) {
+        try {
+          const payload = { ...record };
+          delete payload.kilos_liquidados; // columna generada en PostgreSQL
+          delete payload.synced;
+          if (!isUUID(payload.id)) delete payload.id;
+          if (!isUUID(payload.productor_id)) payload.productor_id = null;
+          if (!isUUID(payload.fletero_id)) payload.fletero_id = null;
+
+          const timeoutPromise = new Promise((_, reject) => setTimeout(() => reject(new Error('Timeout de red Supabase')), 4000));
+          const upsertPromise = AppState.supabaseClient.from('finca_movimientos').upsert([payload]).select();
+
+          let { data, error } = await Promise.race([upsertPromise, timeoutPromise]);
+          if (error && (error.code === 'PGRST204' || (error.message && (error.message.includes('cajas') || error.message.includes('schema cache'))))) {
+            delete payload.cantidad_cajas;
+            delete payload.peso_cajas;
+            delete payload.encargado_corte;
+            delete payload.deposito_caballete;
+            delete payload.destino;
+            delete payload.caracteristicas;
+            delete payload.patente_acoplado;
+            delete payload.nro_remito_balanza;
+            delete payload.firma_encargado_corte_url;
+            delete payload.firma_personal_corte_url;
+            const retryPromise = AppState.supabaseClient.from('finca_movimientos').upsert([payload]).select();
+            const retryResult = await Promise.race([retryPromise, timeoutPromise]);
+            data = retryResult.data;
+            error = retryResult.error;
+          }
+
+          if (!error && data && data[0] && data[0].id) {
+            record.id = data[0].id;
+            record.synced = true;
+            uploadedToSupabase = true;
+            this.saveToLocalStorage();
+          }
+        } catch (err) {
+          console.warn('Conexión débil o fallo temporal al enviar a Supabase:', err);
         }
+      }
 
-        if (!error && data && data[0] && data[0].id) {
-          record.id = data[0].id;
-          record.synced = true;
-          uploadedToSupabase = true;
-          this.saveToLocalStorage();
-        }
-      } catch (err) {
-        console.warn('Conexión débil o fallo temporal al enviar a Supabase:', err);
+      if (uploadedToSupabase) {
+        showToast(`✅ Movimiento ${nroRemito} guardado y sincronizado (${kilosNetos.toLocaleString('es-AR')} kg).`, 'success');
+      } else {
+        if (!AppState.finca.pendingQueue) AppState.finca.pendingQueue = [];
+        const existsInQueue = AppState.finca.pendingQueue.some(x => x.id === record.id);
+        if (!existsInQueue) AppState.finca.pendingQueue.push(record);
+        this.savePendingQueue();
+        showToast(`✅ Guardado en el dispositivo (Modo Offline). Se sincronizará automáticamente cuando vuelva la señal.`, 'info');
+      }
+
+      this.updateSyncUI();
+    } finally {
+      this._isSavingMov = false;
+      if (saveBtn) {
+        saveBtn.disabled = false;
+        saveBtn.innerHTML = prevSaveHtml;
       }
     }
-
-    if (uploadedToSupabase) {
-      showToast(`✅ Movimiento ${nroRemito} guardado y sincronizado (${kilosNetos.toLocaleString('es-AR')} kg).`, 'success');
-    } else {
-      if (!AppState.finca.pendingQueue) AppState.finca.pendingQueue = [];
-      const existsInQueue = AppState.finca.pendingQueue.some(x => x.id === record.id);
-      if (!existsInQueue) AppState.finca.pendingQueue.push(record);
-      this.savePendingQueue();
-      showToast(`✅ Guardado en el dispositivo (Modo Offline). Se sincronizará automáticamente cuando vuelva la señal.`, 'info');
-    }
-
-    this.updateSyncUI();
   },
 
   // Eliminar movimiento
@@ -10690,10 +10874,10 @@ const FincaManager = window.FincaManager = {
         </div>
       ` : `
         <div class="finca-gallery-grid">
-          ${photos.map(p => `
+          ${photos.filter(p => /^(https?:\/\/|data:image\/)/i.test(String(p.url || '').trim())).map(p => `
             <div class="finca-gallery-item">
-              <a href="${p.url}" target="_blank" rel="noopener noreferrer" title="Clic para ampliar en nueva pestaña">
-                <img src="${p.url}" alt="${escapeHtml(p.title)}">
+              <a href="${escapeHtml(p.url)}" target="_blank" rel="noopener noreferrer" title="Clic para ampliar en nueva pestaña">
+                <img src="${escapeHtml(p.url)}" alt="${escapeHtml(p.title)}">
               </a>
               <div class="title">${escapeHtml(p.title)}</div>
             </div>
@@ -11658,7 +11842,7 @@ const FincaManager = window.FincaManager = {
     const wsMovs = XLSX.utils.aoa_to_sheet(movRows);
     XLSX.utils.book_append_sheet(wb, wsMovs, 'Detalle_Movimientos');
 
-    const fileName = `Magaretto_Dashboard_Finca_${temporada}_${new Date().toISOString().split('T')[0]}.xlsx`;
+    const fileName = `Magaretto_Dashboard_Finca_${temporada}_${getLocalDateString()}.xlsx`;
     XLSX.writeFile(wb, fileName);
     showToast('Reporte Excel generado y descargado con éxito.', 'success');
   },
@@ -11845,7 +12029,7 @@ const FincaManager = window.FincaManager = {
       ]);
     });
 
-    const filename = `Magaretto_Movimientos_Finca_${new Date().toISOString().split('T')[0]}`;
+    const filename = `Magaretto_Movimientos_Finca_${getLocalDateString()}`;
 
     if (typeof XLSX !== 'undefined') {
       const ws = XLSX.utils.aoa_to_sheet(data);
@@ -12918,6 +13102,7 @@ const AsistenciaManager = {
   },
 
   async registrarMarcacion() {
+    if (this._isSavingMarcacion) return;
     const tipo = document.getElementById('asistenciaTipo')?.value || 'ENTRADA';
     const empKey = document.getElementById('asistenciaEmpleadoId')?.value;
 
@@ -12949,51 +13134,67 @@ const AsistenciaManager = {
       return;
     }
 
-    const isUUID = (str) => typeof str === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(str);
-    const record = {
-      id: (typeof crypto !== 'undefined' && crypto.randomUUID) ? crypto.randomUUID() : ('asist_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7)),
-      fecha,
-      hora,
-      timestamp_iso: timestampIso,
-      tipo,
-      empleado_id: isUUID(emp.id) ? emp.id : null,
-      codigo_empleado: emp.codigo_empleado || '',
-      nombre_empleado: emp.nombre_completo || '',
-      registrado_por: AppState.currentUser?.nombre_completo || AppState.currentUser?.username || 'operador',
-      created_at: timestampIso
-    };
+    const submitBtn = document.querySelector('#asistenciaForm button[type="submit"]');
+    const prevHtml = submitBtn ? submitBtn.innerHTML : '';
+    this._isSavingMarcacion = true;
+    if (submitBtn) {
+      submitBtn.disabled = true;
+      submitBtn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Registrando...';
+    }
 
-    AppState.asistencia.registros.unshift(record);
-    this.saveToLocalStorage();
-    this.renderTodayTable();
-    this.renderDashboard();
-    this.updateBadge();
-    this.updateEmployeeStatusBanner(emp);
+    try {
+      const isUUID = (str) => typeof str === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(str);
+      const record = {
+        id: (typeof crypto !== 'undefined' && crypto.randomUUID) ? crypto.randomUUID() : ('asist_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7)),
+        fecha,
+        hora,
+        timestamp_iso: timestampIso,
+        tipo,
+        empleado_id: isUUID(emp.id) ? emp.id : null,
+        codigo_empleado: emp.codigo_empleado || '',
+        nombre_empleado: emp.nombre_completo || '',
+        registrado_por: AppState.currentUser?.nombre_completo || AppState.currentUser?.username || 'operador',
+        created_at: timestampIso
+      };
 
-    if (typeof AudioFeedback !== 'undefined') AudioFeedback.playSuccess();
+      AppState.asistencia.registros.unshift(record);
+      this.saveToLocalStorage();
+      this.renderTodayTable();
+      this.renderDashboard();
+      this.updateBadge();
+      this.updateEmployeeStatusBanner(emp);
 
-    let synced = false;
-    if (navigator.onLine && AppState.supabaseClient && AppState.supabaseConnected) {
-      try {
-        const { error } = await AppState.supabaseClient.from('asistencia_personal').upsert([record]);
-        if (!error) synced = true;
-      } catch (e) {
-        console.warn('No se pudo sincronizar asistencia con Supabase:', e);
+      if (typeof AudioPlayer !== 'undefined') AudioPlayer.playSuccessBeep();
+
+      let synced = false;
+      if (navigator.onLine && AppState.supabaseClient && AppState.supabaseConnected) {
+        try {
+          const { error } = await AppState.supabaseClient.from('asistencia_personal').upsert([record]);
+          if (!error) synced = true;
+        } catch (e) {
+          console.warn('No se pudo sincronizar asistencia con Supabase:', e);
+        }
+      }
+
+      if (!synced) {
+        if (!Array.isArray(AppState.asistencia.pendingQueue)) AppState.asistencia.pendingQueue = [];
+        AppState.asistencia.pendingQueue.push(record);
+        this.saveToLocalStorage();
+      }
+
+      showToast(`${tipo} registrada: ${emp.nombre_completo} (${hora})`, 'success');
+
+      // Limpiar selección para la siguiente persona
+      this.selectEmployee(null);
+      const searchInput = document.getElementById('asistenciaEmpSearch');
+      if (searchInput) searchInput.value = '';
+    } finally {
+      this._isSavingMarcacion = false;
+      if (submitBtn) {
+        submitBtn.disabled = false;
+        submitBtn.innerHTML = prevHtml;
       }
     }
-
-    if (!synced) {
-      if (!Array.isArray(AppState.asistencia.pendingQueue)) AppState.asistencia.pendingQueue = [];
-      AppState.asistencia.pendingQueue.push(record);
-      this.saveToLocalStorage();
-    }
-
-    showToast(`${tipo} registrada: ${emp.nombre_completo} (${hora})`, 'success');
-
-    // Limpiar selección para la siguiente persona
-    this.selectEmployee(null);
-    const searchInput = document.getElementById('asistenciaEmpSearch');
-    if (searchInput) searchInput.value = '';
   },
 
   formatHoursHM(decimalHours) {
@@ -13579,13 +13780,25 @@ function initializeApp() {
   if (empForm) {
     empForm.addEventListener('submit', async (e) => {
       e.preventDefault();
+      const code = document.getElementById('empFormCode').value.trim().toUpperCase();
+      const name = document.getElementById('empFormName').value.trim();
+      if (!code || !name) {
+        showToast('Código de empleado y nombre completo son obligatorios.', 'error');
+        return;
+      }
+      const rawRate = document.getElementById('empFormRate').value.trim();
+      const parsedRate = rawRate === '' ? null : parseFloat(rawRate);
+      if (parsedRate !== null && (isNaN(parsedRate) || parsedRate < 0)) {
+        showToast('La tarifa personalizada no puede ser negativa.', 'error');
+        return;
+      }
       const newEmpData = {
         id: document.getElementById('empFormId').value || undefined,
-        codigo_empleado: document.getElementById('empFormCode').value.trim().toUpperCase(),
-        nombre_completo: document.getElementById('empFormName').value.trim(),
+        codigo_empleado: code,
+        nombre_completo: name,
         dni_rut: document.getElementById('empFormDni').value.trim(),
         telefono: document.getElementById('empFormPhone').value.trim(),
-        tarifa_personalizada: parseFloat(document.getElementById('empFormRate').value) || null,
+        tarifa_personalizada: parsedRate,
         activo: document.getElementById('empFormActive').checked
       };
 
@@ -13780,7 +13993,7 @@ function initializeApp() {
   const btnTestBeepSettings = document.getElementById('btnTestBeepSettings');
   if (btnTestBeepSettings) {
     btnTestBeepSettings.addEventListener('click', () => {
-      SoundSynth.playSuccessBeep();
+      if (typeof AudioPlayer !== 'undefined') AudioPlayer.playSuccessBeep();
       showToast('🔊 Beep emitido con éxito.', 'success');
     });
   }

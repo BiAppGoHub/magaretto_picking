@@ -12,6 +12,7 @@
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="MAGARETTO">
+  <link rel="icon" type="image/png" sizes="64x64" href="favicon.png">
   <link rel="icon" type="image/svg+xml" href="icon.svg">
   <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
   <link rel="apple-touch-icon" href="apple-touch-icon.png">
@@ -26,12 +27,12 @@
     (function() {
       try {
         const isSecureOrLocal = window.location.protocol === 'https:' || window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
-        const TARGET_VERSION = 'v3.11.0';
+        const TARGET_VERSION = 'v3.16.0';
         if (localStorage.getItem('magaretto_ui_version') !== TARGET_VERSION) {
           localStorage.setItem('magaretto_ui_version', TARGET_VERSION);
           localStorage.setItem('magaretto_theme', 'dark');
         }
-        if (isSecureOrLocal && localStorage.getItem('vete_pwa_version') !== TARGET_VERSION) {
+        if (isSecureOrLocal && localStorage.getItem('magaretto_pwa_version') !== TARGET_VERSION) {
           if ('caches' in window) {
             caches.keys().then(function(keys) {
               keys.forEach(function(key) {
@@ -44,7 +45,7 @@
               regs.forEach(function(r) { r.update(); });
             }).catch(function() {});
           }
-          localStorage.setItem('vete_pwa_version', TARGET_VERSION);
+          localStorage.setItem('magaretto_pwa_version', TARGET_VERSION);
         }
       } catch (_) {}
     })();
@@ -202,7 +203,7 @@
         <p>Control de Empaque y Monitoreo de Planta</p>
       </div>
 
-      <form id="loginForm" onsubmit="return false;">
+      <form id="loginForm">
         <div class="form-group">
           <label class="form-label" for="loginUsername">Usuario</label>
           <input type="text" id="loginUsername" class="form-control" placeholder="Ingrese su usuario..." autocomplete="username" autofocus required>
@@ -1055,13 +1056,13 @@
               <button type="button" class="btn-secondary" id="btnRefreshDashboard" title="Recargar estadísticas">
                 <i class="fa-solid fa-arrows-rotate"></i> Actualizar
               </button>
-              <button type="button" class="btn-success" id="btnExportDashboardExcel" onclick="DashboardManager.exportExcel()" title="Exportar reporte detallado a formato Excel (.xlsx)">
+              <button type="button" class="btn-success" id="btnExportDashboardExcel" title="Exportar reporte detallado a formato Excel (.xlsx)">
                 <i class="fa-solid fa-file-excel"></i> Exportar Excel
               </button>
-              <button type="button" class="btn-secondary" id="btnExportDashboardCSV" onclick="DashboardManager.exportCSV()" title="Exportar datos a CSV">
+              <button type="button" class="btn-secondary" id="btnExportDashboardCSV" title="Exportar datos a CSV">
                 <i class="fa-solid fa-file-csv"></i> Exportar CSV
               </button>
-              <button type="button" class="btn-secondary" id="btnPrintDashboard" onclick="window.print()" title="Imprimir reporte del tablero">
+              <button type="button" class="btn-secondary" id="btnPrintDashboard" title="Imprimir reporte del tablero">
                 <i class="fa-solid fa-print"></i> Imprimir Reporte
               </button>
             </div>
@@ -2436,7 +2437,7 @@
                   <label class="form-label" for="cfgDuplicateScope">Alcance del Anti-Duplicado</label>
                   <select id="cfgDuplicateScope" class="form-control">
                     <option value="zone" selected>Por Zona (Permite mismo código simultáneo en distintas zonas)</option>
-                    <option value="scanner">Por Escáner Individual (Permite mismo código entre los 2 escáneres de la misma zona)</option>
+                    <option value="scanner">Por Escáner Individual (4 escáneres por zona, sin cruce entre sí)</option>
                   </select>
                 </div>
 
@@ -2921,9 +2922,9 @@
               <label class="filter-label" for="fincaFilterOperacion">Operación</label>
               <select id="fincaFilterOperacion" class="filter-select">
                 <option value="todas" selected>Todas</option>
+                <option value="Productor a Finca">Productor a Finca</option>
+                <option value="Finca a Galpón">Finca a Galpón</option>
                 <option value="Fincas a Cordón">Fincas a Cordón</option>
-                <option value="Cordón a VETE">Cordón a VETE</option>
-                <option value="Fincas a VeTe">Fincas a VeTe</option>
               </select>
             </div>
 
@@ -2943,10 +2944,10 @@
                 </button>
               </div>
 
-              <button type="button" class="btn-primary" id="btnNuevoMovimientoFinca" onclick="FincaManager.openMovimientoModal()">
+              <button type="button" class="btn-primary" id="btnNuevoMovimientoFinca">
                 <i class="fa-solid fa-plus-circle"></i> Nuevo Movimiento
               </button>
-              <button type="button" class="btn-success" id="btnExportFincaExcel" onclick="FincaManager.exportMovimientosExcel()">
+              <button type="button" class="btn-success" id="btnExportFincaExcel">
                 <i class="fa-solid fa-file-excel"></i> Exportar a Excel
               </button>
             </div>
@@ -2988,10 +2989,10 @@
 
           <!-- Selector de Tipo de Liquidación -->
           <div class="finca-subtabs-bar">
-            <button type="button" class="finca-subtab-btn active" id="btnSubtabLiqProductores" data-target="liqProductoresView" onclick="FincaManager.switchLiquidacionesSubtab('productores')">
+            <button type="button" class="finca-subtab-btn active" id="btnSubtabLiqProductores" data-target="liqProductoresView">
               <i class="fa-solid fa-user-tie"></i> Liquidación a Productores
             </button>
-            <button type="button" class="finca-subtab-btn" id="btnSubtabLiqFleteros" data-target="liqFleterosView" onclick="FincaManager.switchLiquidacionesSubtab('fleteros')">
+            <button type="button" class="finca-subtab-btn" id="btnSubtabLiqFleteros" data-target="liqFleterosView">
               <i class="fa-solid fa-truck-moving"></i> Liquidación a Fleteros
             </button>
           </div>
@@ -3025,15 +3026,15 @@
                 <input type="date" id="liqProdDateTo" class="filter-date">
               </div>
 
-              <button type="button" class="btn-primary filter-action-end" id="btnCalcularLiqProd" onclick="FincaManager.calcularLiquidacionProductor()">
+              <button type="button" class="btn-primary filter-action-end" id="btnCalcularLiqProd">
                 <i class="fa-solid fa-calculator"></i> Calcular Liquidación
               </button>
 
               <div class="filter-actions-right">
-                <button type="button" class="btn-success" id="btnExportLiqProdExcel" onclick="FincaManager.exportLiquidacionProductorExcel()">
+                <button type="button" class="btn-success" id="btnExportLiqProdExcel">
                   <i class="fa-solid fa-file-excel"></i> Exportar a Excel
                 </button>
-                <button type="button" class="btn-secondary" id="btnPrintLiqProdVoucher" onclick="FincaManager.imprimirLiquidacionProductor()">
+                <button type="button" class="btn-secondary" id="btnPrintLiqProdVoucher">
                   <i class="fa-solid fa-print"></i> Imprimir Liquidación
                 </button>
               </div>
@@ -3108,15 +3109,15 @@
                 <input type="date" id="liqFletDateTo" class="filter-date">
               </div>
 
-              <button type="button" class="btn-primary filter-action-end" id="btnCalcularLiqFlet" onclick="FincaManager.calcularLiquidacionFletero()">
+              <button type="button" class="btn-primary filter-action-end" id="btnCalcularLiqFlet">
                 <i class="fa-solid fa-calculator"></i> Calcular Fletes
               </button>
 
               <div class="filter-actions-right">
-                <button type="button" class="btn-success" id="btnExportLiqFletExcel" onclick="FincaManager.exportLiquidacionFleteroExcel()">
+                <button type="button" class="btn-success" id="btnExportLiqFletExcel">
                   <i class="fa-solid fa-file-excel"></i> Exportar a Excel
                 </button>
-                <button type="button" class="btn-secondary" id="btnPrintLiqFletVoucher" onclick="FincaManager.imprimirLiquidacionFletero()">
+                <button type="button" class="btn-secondary" id="btnPrintLiqFletVoucher">
                   <i class="fa-solid fa-print"></i> Imprimir Liquidación
                 </button>
               </div>
@@ -3189,7 +3190,7 @@
                 <h2 class="section-heading-text">Productores de Ajo</h2>
                 <span class="ui-badge ui-badge-success" id="badgeTotalProductores">0 Activos</span>
               </div>
-              <button type="button" class="btn-primary" id="btnNuevoProductorModal" onclick="FincaManager.openProductorModal()">
+              <button type="button" class="btn-primary" id="btnNuevoProductorModal">
                 <i class="fa-solid fa-plus-circle"></i> Nuevo Productor
               </button>
             </div>
@@ -3220,7 +3221,7 @@
                 <h2 class="section-heading-text">Fleteros y Transportistas</h2>
                 <span class="ui-badge ui-badge-info" id="badgeTotalFleteros">0 Activos</span>
               </div>
-              <button type="button" class="btn-primary" id="btnNuevoFleteroModal" onclick="FincaManager.openFleteroModal()">
+              <button type="button" class="btn-primary" id="btnNuevoFleteroModal">
                 <i class="fa-solid fa-plus-circle"></i> Nuevo Fletero
               </button>
             </div>
@@ -3251,7 +3252,7 @@
                 <div class="card-icon-badge"><i class="fa-solid fa-location-dot"></i></div>
                 <h2 class="section-heading-text">Orígenes y Fincas de Cosecha</h2>
               </div>
-              <button type="button" class="btn-primary" id="btnNuevoOrigenModal" onclick="FincaManager.openOrigenModal()">
+              <button type="button" class="btn-primary" id="btnNuevoOrigenModal">
                 <i class="fa-solid fa-plus-circle"></i> Nuevo Origen
               </button>
             </div>
@@ -4023,7 +4024,7 @@
           <span class="card-icon-badge"><i class="fa-solid fa-wheat-awn"></i></span>
           <span>Alta de Movimiento en Finca (Cosecha de Ajo)</span>
         </h3>
-        <button type="button" class="btn-close-modal" id="btnCloseFincaMovModal" aria-label="Cerrar modal" onclick="FincaManager.closeMovimientoModal()">&times;</button>
+        <button type="button" class="btn-close-modal" id="btnCloseFincaMovModal" aria-label="Cerrar modal">&times;</button>
       </div>
 
       <form id="fincaMovimientoForm" onsubmit="return false;">
@@ -4419,7 +4420,7 @@
         </div>
 
         <div class="modal-footer">
-          <button type="button" class="btn-secondary" id="btnCancelFincaMovModal" onclick="FincaManager.closeMovimientoModal()">Cancelar</button>
+          <button type="button" class="btn-secondary" id="btnCancelFincaMovModal">Cancelar</button>
           <button type="submit" class="btn-primary" id="btnSaveFincaMovimiento">
             <i class="fa-solid fa-floppy-disk"></i> Guardar Movimiento de Finca
           </button>
