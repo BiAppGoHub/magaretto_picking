@@ -7293,3 +7293,186 @@ button, input, select, textarea {
     grid-template-columns: 1fr;
   }
 }
+
+
+/* ==============================================================================
+   MÓDULO ASISTENCIA PERSONAL (MOBILE-FIRST + COMBOBOX BUSCADOR)
+   ============================================================================== */
+.asistencia-registro-layout {
+  display: grid;
+  grid-template-columns: minmax(320px, 520px) 1fr;
+  gap: 1.25rem;
+  align-items: start;
+}
+
+.asistencia-tipo-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.75rem;
+}
+
+.asistencia-tipo-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.4rem;
+  padding: 1rem 0.75rem;
+  border-radius: var(--radius-md);
+  border: 2px solid var(--border-color);
+  background: var(--bg-secondary);
+  color: var(--text-secondary);
+  font-weight: 700;
+  font-size: 1rem;
+  cursor: pointer;
+  transition: all 0.15s ease;
+  min-height: 76px;
+}
+
+.asistencia-tipo-btn i {
+  font-size: 1.35rem;
+}
+
+.asistencia-tipo-btn.entrada.active {
+  border-color: var(--status-success);
+  background: rgba(22, 163, 74, 0.12);
+  color: var(--status-success);
+  box-shadow: 0 0 0 3px rgba(22, 163, 74, 0.15);
+}
+
+.asistencia-tipo-btn.salida.active {
+  border-color: var(--status-warning);
+  background: rgba(234, 179, 8, 0.14);
+  color: #b45309;
+  box-shadow: 0 0 0 3px rgba(234, 179, 8, 0.18);
+}
+
+.asistencia-locked-input {
+  background: var(--bg-secondary) !important;
+  font-family: var(--font-mono);
+  font-weight: 700;
+  color: var(--text-primary) !important;
+  cursor: not-allowed;
+  opacity: 0.95;
+}
+
+.asistencia-combo {
+  position: relative;
+}
+
+.asistencia-combo-trigger {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.75rem 0.9rem;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  background: var(--bg-card);
+  color: var(--text-primary);
+  font-size: 0.95rem;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+  min-height: 46px;
+}
+
+.asistencia-combo-trigger .placeholder {
+  color: var(--text-muted);
+  font-weight: 500;
+}
+
+.asistencia-combo-dropdown {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  right: 0;
+  z-index: 60;
+  background: var(--bg-card);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-lg);
+  overflow: hidden;
+}
+
+.asistencia-combo-search-wrap {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.6rem 0.75rem;
+  border-bottom: 1px solid var(--border-color);
+  background: var(--bg-secondary);
+  color: var(--text-muted);
+}
+
+.asistencia-combo-search {
+  width: 100%;
+  border: none;
+  background: transparent;
+  color: var(--text-primary);
+  font-size: 0.92rem;
+  outline: none;
+}
+
+.asistencia-combo-list {
+  max-height: 240px;
+  overflow-y: auto;
+}
+
+.asistencia-combo-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.7rem 0.85rem;
+  border: none;
+  border-bottom: 1px solid var(--border-color);
+  background: transparent;
+  color: var(--text-primary);
+  text-align: left;
+  cursor: pointer;
+  font-size: 0.9rem;
+}
+
+.asistencia-combo-item:last-child {
+  border-bottom: none;
+}
+
+.asistencia-combo-item:hover,
+.asistencia-combo-item.selected {
+  background: var(--accent-light-bg);
+}
+
+.asistencia-combo-empty {
+  padding: 1rem;
+  text-align: center;
+  color: var(--text-muted);
+  font-size: 0.88rem;
+}
+
+.asistencia-status-banner {
+  margin-top: 0.65rem;
+  padding: 0.65rem 0.85rem;
+  border-radius: var(--radius-md);
+  font-size: 0.85rem;
+  font-weight: 600;
+  background: var(--bg-secondary);
+  border: 1px solid var(--border-color);
+  color: var(--text-secondary);
+}
+
+.asistencia-submit-btn {
+  width: 100%;
+  min-height: 50px;
+  font-size: 1rem;
+  font-weight: 700;
+  justify-content: center;
+}
+
+@media (max-width: 960px) {
+  .asistencia-registro-layout {
+    grid-template-columns: 1fr;
+  }
+}

@@ -97,7 +97,7 @@
   </script>
 
   <!-- Custom Styles -->
-  <link rel="stylesheet" href="styles.css?v=3.13.0">
+  <link rel="stylesheet" href="styles.css?v=3.14.0">
 
   <!-- Estilos embebidos de máxima prioridad: Filtros de Dashboard Finca en una sola línea horizontal -->
   <style id="dash-finca-filters-inline-style">
@@ -337,6 +337,15 @@
             </span>
             <span class="nav-tab-side">
               <kbd class="ui-kbd">⌘6</kbd>
+            </span>
+          </button>
+          <button class="nav-tab" data-tab="tab-asistencia" data-roles="Administrador,Ejecutivo,RRHH,Encargado Finca,Finca,Operador Finca,Usuario" role="tab" title="Asistencia Personal">
+            <span class="nav-tab-main">
+              <i class="fa-solid fa-user-clock"></i>
+              <span class="nav-tab-label">Asistencia Personal</span>
+            </span>
+            <span class="nav-tab-side">
+              <span class="nav-tab-badge" id="navAsistenciaBadge">0</span>
             </span>
           </button>
         </div>
@@ -3264,6 +3273,283 @@
 
         </div>
 
+        <!-- ======================================================================
+             PESTAÑA: ASISTENCIA PERSONAL (REGISTRO MÓVIL + TABLERO DE HORAS)
+             ====================================================================== -->
+        <div class="tab-content" id="tab-asistencia" style="display:none;">
+
+          <!-- Sub-navegación del módulo -->
+          <div class="finca-subtabs" style="margin-bottom: 1.25rem;">
+            <button type="button" class="finca-subtab-btn active" id="btnSubtabAsistenciaRegistro" data-target="asistenciaRegistroView">
+              <i class="fa-solid fa-fingerprint"></i> Registro de Asistencia
+            </button>
+            <button type="button" class="finca-subtab-btn" id="btnSubtabAsistenciaTablero" data-target="asistenciaTableroView">
+              <i class="fa-solid fa-chart-column"></i> Tablero y Horas Trabajadas
+            </button>
+          </div>
+
+          <!-- VISTA 1: REGISTRO DE ASISTENCIA (OPTIMIZADO PARA CELULAR EN MANO) -->
+          <div id="asistenciaRegistroView">
+            <div class="asistencia-registro-layout">
+
+              <div class="card asistencia-form-card">
+                <div class="card-header">
+                  <div>
+                    <h2 class="card-title">
+                      <span class="card-icon-badge"><i class="fa-solid fa-user-check"></i></span>
+                      <span>Control de Asistencia en Terreno</span>
+                    </h2>
+                    <p class="card-subtitle">Seleccione Entrada o Salida y luego busque al empleado. La fecha y hora son automáticas.</p>
+                  </div>
+                </div>
+
+                <form id="asistenciaForm" onsubmit="return false;" style="padding: 1.25rem;">
+                  <!-- 1. Selección ENTRADA / SALIDA -->
+                  <div class="form-group">
+                    <label class="form-label">1. Tipo de Marcación</label>
+                    <div class="asistencia-tipo-grid" id="groupAsistenciaTipo">
+                      <button type="button" class="asistencia-tipo-btn active entrada" data-val="ENTRADA" id="btnAsistenciaTipoEntrada">
+                        <i class="fa-solid fa-right-to-bracket"></i>
+                        <span>ENTRADA</span>
+                      </button>
+                      <button type="button" class="asistencia-tipo-btn salida" data-val="SALIDA" id="btnAsistenciaTipoSalida">
+                        <i class="fa-solid fa-right-from-bracket"></i>
+                        <span>SALIDA</span>
+                      </button>
+                    </div>
+                    <input type="hidden" id="asistenciaTipo" value="ENTRADA">
+                  </div>
+
+                  <!-- 2. Fecha y Hora Automáticas (No editables) -->
+                  <div class="finca-form-grid-2col" style="margin-top: 1rem;">
+                    <div class="form-group">
+                      <label class="form-label" for="asistenciaFecha">
+                        <i class="fa-solid fa-calendar-day" style="color:var(--accent-primary);"></i> Fecha del Día (Automática)
+                      </label>
+                      <input type="text" id="asistenciaFecha" class="form-control asistencia-locked-input" readonly disabled>
+                    </div>
+                    <div class="form-group">
+                      <label class="form-label" for="asistenciaHora" id="lblAsistenciaHora">
+                        <i class="fa-solid fa-clock" style="color:var(--status-success);"></i> Hora de Entrada (Automática)
+                      </label>
+                      <input type="text" id="asistenciaHora" class="form-control asistencia-locked-input" readonly disabled>
+                    </div>
+                  </div>
+
+                  <!-- 3. Selector de Empleado con Buscador + Alta Rápida -->
+                  <div class="form-group" style="margin-top: 1rem;">
+                    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:0.4rem; gap:0.5rem; flex-wrap:wrap;">
+                      <label class="form-label" style="margin-bottom:0;">2. Seleccionar Empleado</label>
+                      <button type="button" class="btn-text-link" id="btnAsistenciaNuevoEmpleado" style="font-size:0.85rem; font-weight:600; color:var(--accent-primary); background:none; border:none; cursor:pointer; padding:0.2rem 0.4rem;">
+                        <i class="fa-solid fa-user-plus"></i> + Nuevo Empleado
+                      </button>
+                    </div>
+
+                    <div class="asistencia-combo" id="asistenciaEmpCombo">
+                      <input type="hidden" id="asistenciaEmpleadoId" value="">
+                      <button type="button" class="asistencia-combo-trigger" id="btnAsistenciaEmpTrigger" aria-expanded="false">
+                        <span id="lblAsistenciaEmpSelected" class="placeholder">-- Toca para buscar y elegir empleado --</span>
+                        <i class="fa-solid fa-chevron-down"></i>
+                      </button>
+
+                      <div class="asistencia-combo-dropdown" id="asistenciaEmpDropdown" style="display:none;">
+                        <div class="asistencia-combo-search-wrap">
+                          <i class="fa-solid fa-magnifying-glass"></i>
+                          <input type="search" id="asistenciaEmpSearch" class="asistencia-combo-search" placeholder="Buscar por nombre, código o DNI..." autocomplete="off">
+                        </div>
+                        <div class="asistencia-combo-list" id="asistenciaEmpList"></div>
+                      </div>
+                    </div>
+
+                    <!-- Estado de jornada actual del empleado seleccionado -->
+                    <div id="asistenciaEmpStatusBanner" class="asistencia-status-banner" style="display:none;"></div>
+                  </div>
+
+                  <div style="margin-top: 1.25rem;">
+                    <button type="submit" class="btn-primary asistencia-submit-btn" id="btnRegistrarAsistencia">
+                      <i class="fa-solid fa-check-circle"></i>
+                      <span id="lblBtnRegistrarAsistencia">Registrar ENTRADA</span>
+                    </button>
+                  </div>
+                </form>
+              </div>
+
+              <!-- Marcaciones de Hoy -->
+              <div class="card">
+                <div class="card-header">
+                  <div>
+                    <h3 class="card-title">
+                      <span class="card-icon-badge"><i class="fa-solid fa-list-check"></i></span>
+                      <span>Marcaciones de Hoy</span>
+                    </h3>
+                    <p class="card-subtitle" id="asistenciaHoySubtitle">Últimos registros del día corriente</p>
+                  </div>
+                </div>
+                <div class="table-responsive">
+                  <table class="data-table" id="tableAsistenciaHoy">
+                    <thead>
+                      <tr>
+                        <th>Hora</th>
+                        <th>Tipo</th>
+                        <th>Empleado</th>
+                        <th>Horas Jornada</th>
+                        <th class="text-right">Acción</th>
+                      </tr>
+                    </thead>
+                    <tbody id="tableAsistenciaHoyBody"></tbody>
+                  </table>
+                </div>
+              </div>
+
+            </div>
+          </div>
+
+          <!-- VISTA 2: TABLERO DE ASISTENCIA Y EXPORTACIÓN EXCEL -->
+          <div id="asistenciaTableroView" style="display:none;">
+
+            <!-- Barra de Filtros -->
+            <div class="filter-bar">
+              <div class="filter-group">
+                <label class="filter-label" for="asistenciaDashPeriod">Período</label>
+                <select id="asistenciaDashPeriod" class="filter-select">
+                  <option value="hoy">Hoy</option>
+                  <option value="esta_semana">Esta Semana</option>
+                  <option value="este_mes" selected>Este Mes</option>
+                  <option value="ultimos_30">Últimos 30 Días</option>
+                  <option value="personalizado">Personalizado</option>
+                </select>
+              </div>
+
+              <div class="filter-group">
+                <label class="filter-label" for="asistenciaDashFrom">Desde</label>
+                <input type="date" id="asistenciaDashFrom" class="filter-date">
+              </div>
+
+              <div class="filter-group">
+                <label class="filter-label" for="asistenciaDashTo">Hasta</label>
+                <input type="date" id="asistenciaDashTo" class="filter-date">
+              </div>
+
+              <div class="filter-group">
+                <label class="filter-label" for="asistenciaDashSearch">Buscar Empleado</label>
+                <input type="search" id="asistenciaDashSearch" class="filter-select" placeholder="Nombre o código...">
+              </div>
+
+              <button type="button" class="btn-primary filter-action-end" id="btnApplyAsistenciaFilter">
+                <i class="fa-solid fa-filter"></i> Filtrar
+              </button>
+
+              <div class="filter-actions-right">
+                <button type="button" class="btn-success" id="btnExportAsistenciaExcel">
+                  <i class="fa-solid fa-file-excel"></i> Exportar a Excel
+                </button>
+              </div>
+            </div>
+
+            <!-- KPIs de Asistencia -->
+            <div class="kpi-grid" style="margin-bottom: 1.5rem;">
+              <div class="kpi-card">
+                <div class="kpi-icon" style="background: rgba(37, 99, 235, 0.12); color: var(--accent-primary);">
+                  <i class="fa-solid fa-clock"></i>
+                </div>
+                <div class="kpi-content">
+                  <div class="kpi-label">Total Horas Trabajadas</div>
+                  <div class="kpi-value" id="kpiAsistenciaHorasTotales">0.00 hs</div>
+                </div>
+              </div>
+
+              <div class="kpi-card">
+                <div class="kpi-icon" style="background: rgba(22, 163, 74, 0.12); color: var(--status-success);">
+                  <i class="fa-solid fa-users"></i>
+                </div>
+                <div class="kpi-content">
+                  <div class="kpi-label">Empleados con Asistencia</div>
+                  <div class="kpi-value" id="kpiAsistenciaEmpleados">0</div>
+                </div>
+              </div>
+
+              <div class="kpi-card">
+                <div class="kpi-icon" style="background: rgba(234, 179, 8, 0.14); color: var(--status-warning);">
+                  <i class="fa-solid fa-fingerprint"></i>
+                </div>
+                <div class="kpi-content">
+                  <div class="kpi-label">Total Marcaciones</div>
+                  <div class="kpi-value" id="kpiAsistenciaMarcaciones">0</div>
+                </div>
+              </div>
+
+              <div class="kpi-card">
+                <div class="kpi-icon" style="background: rgba(14, 165, 233, 0.12); color: var(--status-info);">
+                  <i class="fa-solid fa-chart-line"></i>
+                </div>
+                <div class="kpi-content">
+                  <div class="kpi-label">Promedio Horas / Empleado</div>
+                  <div class="kpi-value" id="kpiAsistenciaPromedio">0.00 hs</div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Tabla Resumen de Horas Trabajadas por Empleado -->
+            <div class="card" style="margin-bottom: 1.5rem;">
+              <div class="card-header">
+                <div>
+                  <h3 class="card-title">
+                    <span class="card-icon-badge"><i class="fa-solid fa-business-time"></i></span>
+                    <span>Resumen de Horas Trabajadas por Empleado</span>
+                  </h3>
+                  <p class="card-subtitle" id="asistenciaDashSubtitle">Período filtrado</p>
+                </div>
+              </div>
+              <div class="table-responsive">
+                <table class="data-table" id="tableAsistenciaResumen">
+                  <thead>
+                    <tr>
+                      <th>Código</th>
+                      <th>Empleado</th>
+                      <th style="text-align:center;">Días Trabajados</th>
+                      <th style="text-align:center;">Entradas</th>
+                      <th style="text-align:center;">Salidas</th>
+                      <th>Estado Actual</th>
+                      <th style="text-align:right;">Horas Trabajadas</th>
+                    </tr>
+                  </thead>
+                  <tbody id="tableAsistenciaResumenBody"></tbody>
+                </table>
+              </div>
+            </div>
+
+            <!-- Tabla Detalle de Marcaciones -->
+            <div class="card">
+              <div class="card-header">
+                <div>
+                  <h3 class="card-title">
+                    <span class="card-icon-badge"><i class="fa-solid fa-clock-rotate-left"></i></span>
+                    <span>Detalle de Marcaciones (Entradas y Salidas)</span>
+                  </h3>
+                </div>
+              </div>
+              <div class="table-responsive">
+                <table class="data-table" id="tableAsistenciaDetalle">
+                  <thead>
+                    <tr>
+                      <th>Fecha</th>
+                      <th>Hora</th>
+                      <th>Tipo</th>
+                      <th>Código</th>
+                      <th>Empleado</th>
+                      <th>Registrado Por</th>
+                      <th class="text-right">Acciones</th>
+                    </tr>
+                  </thead>
+                  <tbody id="tableAsistenciaDetalleBody"></tbody>
+                </table>
+              </div>
+            </div>
+
+          </div>
+
+        </div>
+
       </main>
     </div><!-- /.app-viewport -->
   </div><!-- /.app-layout -->
@@ -4381,6 +4667,6 @@
 
   <!-- Script de la Aplicación -->
   <script src="labels.js?v=1.0.4"></script>
-  <script src="app.js?v=3.13.0"></script>
+  <script src="app.js?v=3.14.0"></script>
 </body>
 </html>

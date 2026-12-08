@@ -81,6 +81,10 @@ const AppState = {
       query: ''
     },
     currentEditingMov: null
+  },
+  asistencia: {
+    registros: [],
+    pendingQueue: []
   }
 };
 
@@ -5700,6 +5704,7 @@ function switchTab(targetTabId) {
     'tab-labels': { title: 'Etiquetas y Códigos de Barra', subtitle: 'Diseño de etiquetas térmicas por variantes e impresión SCH-TEC' },
     'tab-production': { title: 'Producción en Vivo', subtitle: 'Monitoreo en tiempo real por calidad, envase y turno' },
     'tab-payroll': { title: 'Liquidación RRHH', subtitle: 'Resumen de jornales y pagos de Recursos Humanos' },
+    'tab-asistencia': { title: 'Asistencia Personal', subtitle: 'Control móvil de entradas/salidas y tablero de horas trabajadas' },
     'tab-finca-dashboard': { title: 'Finca · Dashboard Estadístico', subtitle: 'Análisis de cosecha, rendimiento por productor, calidad y logística' },
     'tab-finca-movimientos': { title: 'Finca · Cosecha y Envíos', subtitle: 'Registro de pesadas en finca, tipos de ajo, remitos y transporte' },
     'tab-finca-liquidaciones': { title: 'Finca · Liquidaciones', subtitle: 'Liquidación de kilos para productores y fletes de transporte' },
@@ -5733,6 +5738,16 @@ function switchTab(targetTabId) {
     DashboardManager.renderView();
   } else if (targetTabId === 'tab-payroll') {
     calculatePayroll();
+  } else if (targetTabId === 'tab-asistencia') {
+    if (typeof AsistenciaManager !== 'undefined') {
+      AsistenciaManager.refreshClock();
+      AsistenciaManager.renderEmployeeOptions();
+      AsistenciaManager.renderTodayTable();
+      AsistenciaManager.renderDashboard();
+      if (AppState.supabaseClient && AppState.supabaseConnected) {
+        AsistenciaManager.loadFromSupabase();
+      }
+    }
   } else if (targetTabId === 'tab-labels') {
     if (typeof LabelStudio !== 'undefined') {
       if (!LabelStudio.initialized) LabelStudio.init();
@@ -12536,9 +12551,817 @@ const FincaManager = window.FincaManager = {
 
 
 // ==============================================================================
+// MÓDULO ASISTENCIA PERSONAL (REGISTRO MÓVIL + TABLERO DE HORAS TRABAJADAS)
+// ==============================================================================
+const AsistenciaManager = {
+  _clockTimer: null,
+  _realtimeSub: null,
+  _awaitingNewEmployee: false,
+
+  init() {
+    this.loadFromLocalStorage();
+    this.bindEvents();
+    this.startClock();
+    this.setDashPeriod('este_mes');
+    this.renderEmployeeOptions();
+    this.renderTodayTable();
+    this.renderDashboard();
+    this.updateBadge();
+
+    if (AppState.supabaseClient && AppState.supabaseConnected) {
+      this.loadFromSupabase();
+    }
+  },
+
+  getLocalDateStr(date = new Date()) {
+    const y = date.getFullYear();
+    const m = String(date.getMonth() + 1).padStart(2, '0');
+    const d = String(date.getDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
+  },
+
+  getLocalTimeStr(date = new Date()) {
+    const h = String(date.getHours()).padStart(2, '0');
+    const m = String(date.getMinutes()).padStart(2, '0');
+    const s = String(date.getSeconds()).padStart(2, '0');
+    return `${h}:${m}:${s}`;
+  },
+
+  startClock() {
+    this.refreshClock();
+    if (this._clockTimer) clearInterval(this._clockTimer);
+    this._clockTimer = setInterval(() => this.refreshClock(), 1000);
+  },
+
+  refreshClock() {
+    const now = new Date();
+    const fechaEl = document.getElementById('asistenciaFecha');
+    const horaEl = document.getElementById('asistenciaHora');
+    if (fechaEl) fechaEl.value = this.getLocalDateStr(now);
+    if (horaEl) horaEl.value = this.getLocalTimeStr(now);
+  },
+
+  loadFromLocalStorage() {
+    try {
+      const saved = localStorage.getItem('magaretto_asistencia_registros');
+      AppState.asistencia.registros = saved ? JSON.parse(saved) : [];
+      const pending = localStorage.getItem('magaretto_asistencia_pending');
+      AppState.asistencia.pendingQueue = pending ? JSON.parse(pending) : [];
+    } catch (e) {
+      console.warn('Error cargando asistencia local:', e);
+      AppState.asistencia.registros = [];
+      AppState.asistencia.pendingQueue = [];
+    }
+  },
+
+  saveToLocalStorage() {
+    try {
+      localStorage.setItem('magaretto_asistencia_registros', JSON.stringify(AppState.asistencia.registros));
+      localStorage.setItem('magaretto_asistencia_pending', JSON.stringify(AppState.asistencia.pendingQueue));
+    } catch (e) {
+      console.warn('Error guardando asistencia local:', e);
+    }
+  },
+
+  async loadFromSupabase() {
+    if (!AppState.supabaseClient || !AppState.supabaseConnected) return;
+    try {
+      const { data, error } = await AppState.supabaseClient
+        .from('asistencia_personal')
+        .select('*')
+        .order('timestamp_iso', { ascending: false })
+        .limit(2000);
+
+      if (!error && Array.isArray(data)) {
+        const pendingIds = new Set((AppState.asistencia.pendingQueue || []).map(p => p.id));
+        const pendingOnly = (AppState.asistencia.registros || []).filter(r => pendingIds.has(r.id));
+        const merged = [...pendingOnly];
+        data.forEach(row => {
+          if (!merged.some(m => m.id === row.id)) merged.push(row);
+        });
+        merged.sort((a, b) => new Date(b.timestamp_iso || 0) - new Date(a.timestamp_iso || 0));
+        AppState.asistencia.registros = merged;
+        this.saveToLocalStorage();
+        this.renderTodayTable();
+        this.renderDashboard();
+        this.updateBadge();
+      }
+      this.setupRealtime();
+    } catch (e) {
+      console.warn('Tabla asistencia_personal aún no disponible en Supabase, usando almacenamiento local.', e);
+    }
+  },
+
+  setupRealtime() {
+    if (!AppState.supabaseClient || this._realtimeSub) return;
+    try {
+      this._realtimeSub = AppState.supabaseClient
+        .channel('asistencia-personal-changes')
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'asistencia_personal' }, () => {
+          this.loadFromSupabase();
+        })
+        .subscribe();
+    } catch (_) {}
+  },
+
+  bindEvents() {
+    // Sub-pestañas Registro / Tablero
+    document.querySelectorAll('#tab-asistencia .finca-subtab-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('#tab-asistencia .finca-subtab-btn').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        const target = btn.dataset.target;
+        ['asistenciaRegistroView', 'asistenciaTableroView'].forEach(vId => {
+          const el = document.getElementById(vId);
+          if (el) el.style.display = (vId === target) ? 'block' : 'none';
+        });
+        if (target === 'asistenciaTableroView') {
+          this.renderDashboard();
+        }
+      });
+    });
+
+    // Selección ENTRADA / SALIDA
+    document.querySelectorAll('#groupAsistenciaTipo .asistencia-tipo-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const val = btn.dataset.val;
+        document.querySelectorAll('#groupAsistenciaTipo .asistencia-tipo-btn').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        const hiddenTipo = document.getElementById('asistenciaTipo');
+        if (hiddenTipo) hiddenTipo.value = val;
+
+        const lblHora = document.getElementById('lblAsistenciaHora');
+        if (lblHora) {
+          const isEntrada = val === 'ENTRADA';
+          lblHora.innerHTML = `<i class="fa-solid fa-clock" style="color:var(--${isEntrada ? 'status-success' : 'status-warning'});"></i> Hora de ${isEntrada ? 'Entrada' : 'Salida'} (Automática)`;
+        }
+        const lblBtn = document.getElementById('lblBtnRegistrarAsistencia');
+        if (lblBtn) lblBtn.textContent = `Registrar ${val}`;
+      });
+    });
+
+    // Menú desplegable con buscador de Empleados
+    const trigger = document.getElementById('btnAsistenciaEmpTrigger');
+    const dropdown = document.getElementById('asistenciaEmpDropdown');
+    const searchInput = document.getElementById('asistenciaEmpSearch');
+    const combo = document.getElementById('asistenciaEmpCombo');
+
+    if (trigger && dropdown) {
+      trigger.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const isOpen = dropdown.style.display === 'block';
+        dropdown.style.display = isOpen ? 'none' : 'block';
+        trigger.setAttribute('aria-expanded', String(!isOpen));
+        if (!isOpen) {
+          this.renderEmployeeOptions(searchInput ? searchInput.value : '');
+          if (searchInput) setTimeout(() => searchInput.focus(), 30);
+        }
+      });
+    }
+
+    if (searchInput) {
+      searchInput.addEventListener('input', (e) => {
+        this.renderEmployeeOptions(e.target.value);
+      });
+      searchInput.addEventListener('click', (e) => e.stopPropagation());
+    }
+
+    document.addEventListener('click', (e) => {
+      if (combo && dropdown && !combo.contains(e.target)) {
+        dropdown.style.display = 'none';
+        if (trigger) trigger.setAttribute('aria-expanded', 'false');
+      }
+    });
+
+    // Botón + Nuevo Empleado
+    const btnNewEmp = document.getElementById('btnAsistenciaNuevoEmpleado');
+    if (btnNewEmp) {
+      btnNewEmp.addEventListener('click', () => {
+        this._awaitingNewEmployee = true;
+        if (typeof openEditEmployeeModal === 'function') {
+          openEditEmployeeModal(null);
+        }
+      });
+    }
+
+    // Submit Registro de Asistencia
+    const form = document.getElementById('asistenciaForm');
+    if (form) {
+      form.addEventListener('submit', () => this.registrarMarcacion());
+    }
+
+    // Filtros del Tablero
+    const periodSel = document.getElementById('asistenciaDashPeriod');
+    if (periodSel) {
+      periodSel.addEventListener('change', (e) => {
+        if (e.target.value !== 'personalizado') {
+          this.setDashPeriod(e.target.value);
+        }
+        this.renderDashboard();
+      });
+    }
+
+    ['asistenciaDashFrom', 'asistenciaDashTo'].forEach(id => {
+      const el = document.getElementById(id);
+      if (el) {
+        el.addEventListener('change', () => {
+          if (periodSel) periodSel.value = 'personalizado';
+          this.renderDashboard();
+        });
+      }
+    });
+
+    const dashSearch = document.getElementById('asistenciaDashSearch');
+    if (dashSearch) {
+      dashSearch.addEventListener('input', () => this.renderDashboard());
+    }
+
+    const btnApply = document.getElementById('btnApplyAsistenciaFilter');
+    if (btnApply) {
+      btnApply.addEventListener('click', () => this.renderDashboard());
+    }
+
+    const btnExport = document.getElementById('btnExportAsistenciaExcel');
+    if (btnExport) {
+      btnExport.addEventListener('click', () => this.exportExcel());
+    }
+  },
+
+  renderEmployeeOptions(filterText = '') {
+    const listEl = document.getElementById('asistenciaEmpList');
+    if (!listEl) return;
+
+    const q = (filterText || '').trim().toLowerCase();
+    const selectedId = document.getElementById('asistenciaEmpleadoId')?.value || '';
+    const employees = (AppState.employees || [])
+      .filter(e => e.activo !== false)
+      .filter(e => {
+        if (!q) return true;
+        return (
+          (e.nombre_completo || '').toLowerCase().includes(q) ||
+          (e.codigo_empleado || '').toLowerCase().includes(q) ||
+          (e.dni_rut || '').toLowerCase().includes(q)
+        );
+      })
+      .sort((a, b) => (a.nombre_completo || '').localeCompare(b.nombre_completo || ''));
+
+    if (employees.length === 0) {
+      listEl.innerHTML = `
+        <div class="asistencia-combo-empty">
+          <div>No se encontraron empleados para "${escapeHtml(filterText)}".</div>
+          <button type="button" class="btn-primary" id="btnAsistenciaComboQuickAdd" style="margin-top:0.6rem; padding:0.45rem 0.85rem; font-size:0.84rem; display:inline-flex;">
+            <i class="fa-solid fa-user-plus"></i> Dar de alta nuevo empleado
+          </button>
+        </div>
+      `;
+      const quickAdd = document.getElementById('btnAsistenciaComboQuickAdd');
+      if (quickAdd) {
+        quickAdd.addEventListener('click', (ev) => {
+          ev.stopPropagation();
+          const dropdown = document.getElementById('asistenciaEmpDropdown');
+          if (dropdown) dropdown.style.display = 'none';
+          this._awaitingNewEmployee = true;
+          if (typeof openEditEmployeeModal === 'function') openEditEmployeeModal(null);
+        });
+      }
+      return;
+    }
+
+    listEl.innerHTML = employees.map(emp => {
+      const empKey = emp.id || emp.codigo_empleado;
+      const isSelected = selectedId === empKey;
+      return `
+        <button type="button" class="asistencia-combo-item ${isSelected ? 'selected' : ''}" data-emp-key="${escapeHtml(empKey)}">
+          <span>
+            <strong>${escapeHtml(emp.nombre_completo)}</strong>
+            ${emp.dni_rut ? `<small style="color:var(--text-muted); margin-left:0.35rem;">DNI ${escapeHtml(emp.dni_rut)}</small>` : ''}
+          </span>
+          <span class="ui-badge ui-badge-info" style="font-family:var(--font-mono);">${escapeHtml(emp.codigo_empleado || '-')}</span>
+        </button>
+      `;
+    }).join('');
+
+    listEl.querySelectorAll('.asistencia-combo-item').forEach(item => {
+      item.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        this.selectEmployee(item.dataset.empKey);
+      });
+    });
+  },
+
+  selectEmployee(empKey) {
+    const emp = (AppState.employees || []).find(e => (e.id || e.codigo_empleado) === empKey || e.codigo_empleado === empKey);
+    const hiddenId = document.getElementById('asistenciaEmpleadoId');
+    const lbl = document.getElementById('lblAsistenciaEmpSelected');
+    const dropdown = document.getElementById('asistenciaEmpDropdown');
+    const trigger = document.getElementById('btnAsistenciaEmpTrigger');
+
+    if (!emp) {
+      if (hiddenId) hiddenId.value = '';
+      if (lbl) {
+        lbl.textContent = '-- Toca para buscar y elegir empleado --';
+        lbl.classList.add('placeholder');
+      }
+      this.updateEmployeeStatusBanner(null);
+      return;
+    }
+
+    if (hiddenId) hiddenId.value = emp.id || emp.codigo_empleado;
+    if (lbl) {
+      lbl.textContent = `${emp.nombre_completo} (${emp.codigo_empleado || '-'})`;
+      lbl.classList.remove('placeholder');
+    }
+    if (dropdown) dropdown.style.display = 'none';
+    if (trigger) trigger.setAttribute('aria-expanded', 'false');
+
+    this.updateEmployeeStatusBanner(emp);
+  },
+
+  onEmployeeSaved(newEmpData) {
+    this.renderEmployeeOptions();
+    if (!this._awaitingNewEmployee || !newEmpData) return;
+    this._awaitingNewEmployee = false;
+    const matched = (AppState.employees || []).find(e =>
+      (newEmpData.id && e.id === newEmpData.id) ||
+      (newEmpData.codigo_empleado && e.codigo_empleado === newEmpData.codigo_empleado)
+    );
+    if (matched) {
+      this.selectEmployee(matched.id || matched.codigo_empleado);
+    }
+  },
+
+  updateEmployeeStatusBanner(emp) {
+    const banner = document.getElementById('asistenciaEmpStatusBanner');
+    if (!banner) return;
+    if (!emp) {
+      banner.style.display = 'none';
+      return;
+    }
+
+    const today = this.getLocalDateStr();
+    const todayRecs = (AppState.asistencia.registros || [])
+      .filter(r => r.fecha === today && (r.empleado_id === emp.id || r.codigo_empleado === emp.codigo_empleado))
+      .sort((a, b) => new Date(a.timestamp_iso) - new Date(b.timestamp_iso));
+
+    banner.style.display = 'block';
+    if (todayRecs.length === 0) {
+      banner.innerHTML = `<i class="fa-solid fa-circle-info" style="color:var(--accent-primary);"></i> Sin marcaciones registradas hoy para <strong>${escapeHtml(emp.nombre_completo)}</strong>.`;
+      return;
+    }
+
+    const last = todayRecs[todayRecs.length - 1];
+    if (last.tipo === 'ENTRADA') {
+      banner.innerHTML = `<i class="fa-solid fa-circle-check" style="color:var(--status-success);"></i> Jornada abierta: <strong>ENTRADA</strong> registrada a las <strong>${escapeHtml(last.hora)}</strong>.`;
+    } else {
+      banner.innerHTML = `<i class="fa-solid fa-flag-checkered" style="color:var(--text-secondary);"></i> Última marcación hoy: <strong>SALIDA</strong> a las <strong>${escapeHtml(last.hora)}</strong>.`;
+    }
+  },
+
+  async registrarMarcacion() {
+    const tipo = document.getElementById('asistenciaTipo')?.value || 'ENTRADA';
+    const empKey = document.getElementById('asistenciaEmpleadoId')?.value;
+
+    if (!empKey) {
+      showToast('Selecciona primero un empleado de la lista.', 'warning');
+      return;
+    }
+
+    const emp = (AppState.employees || []).find(e => (e.id || e.codigo_empleado) === empKey || e.codigo_empleado === empKey);
+    if (!emp) {
+      showToast('El empleado seleccionado no es válido.', 'error');
+      return;
+    }
+
+    // Fecha y hora exactas tomadas automáticamente en el momento del clic (no editables)
+    const now = new Date();
+    const fecha = this.getLocalDateStr(now);
+    const hora = this.getLocalTimeStr(now);
+    const timestampIso = now.toISOString();
+
+    // Evitar doble toque accidental en menos de 10 segundos
+    const recentDup = (AppState.asistencia.registros || []).find(r =>
+      (r.empleado_id === emp.id || r.codigo_empleado === emp.codigo_empleado) &&
+      r.tipo === tipo &&
+      Math.abs(now.getTime() - new Date(r.timestamp_iso).getTime()) < 10000
+    );
+    if (recentDup) {
+      showToast(`Marcación de ${tipo} ya registrada hace unos segundos para ${emp.nombre_completo}.`, 'info');
+      return;
+    }
+
+    const isUUID = (str) => typeof str === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(str);
+    const record = {
+      id: (typeof crypto !== 'undefined' && crypto.randomUUID) ? crypto.randomUUID() : ('asist_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7)),
+      fecha,
+      hora,
+      timestamp_iso: timestampIso,
+      tipo,
+      empleado_id: isUUID(emp.id) ? emp.id : null,
+      codigo_empleado: emp.codigo_empleado || '',
+      nombre_empleado: emp.nombre_completo || '',
+      registrado_por: AppState.currentUser?.nombre_completo || AppState.currentUser?.username || 'operador',
+      created_at: timestampIso
+    };
+
+    AppState.asistencia.registros.unshift(record);
+    this.saveToLocalStorage();
+    this.renderTodayTable();
+    this.renderDashboard();
+    this.updateBadge();
+    this.updateEmployeeStatusBanner(emp);
+
+    if (typeof AudioFeedback !== 'undefined') AudioFeedback.playSuccess();
+
+    let synced = false;
+    if (navigator.onLine && AppState.supabaseClient && AppState.supabaseConnected) {
+      try {
+        const { error } = await AppState.supabaseClient.from('asistencia_personal').upsert([record]);
+        if (!error) synced = true;
+      } catch (e) {
+        console.warn('No se pudo sincronizar asistencia con Supabase:', e);
+      }
+    }
+
+    if (!synced) {
+      if (!Array.isArray(AppState.asistencia.pendingQueue)) AppState.asistencia.pendingQueue = [];
+      AppState.asistencia.pendingQueue.push(record);
+      this.saveToLocalStorage();
+    }
+
+    showToast(`${tipo} registrada: ${emp.nombre_completo} (${hora})`, 'success');
+
+    // Limpiar selección para la siguiente persona
+    this.selectEmployee(null);
+    const searchInput = document.getElementById('asistenciaEmpSearch');
+    if (searchInput) searchInput.value = '';
+  },
+
+  formatHoursHM(decimalHours) {
+    const totalMins = Math.round((decimalHours || 0) * 60);
+    const h = Math.floor(totalMins / 60);
+    const m = totalMins % 60;
+    return `${h}h ${String(m).padStart(2, '0')}m`;
+  },
+
+  computePairDurationsMap(records) {
+    const map = new Map();
+    const byEmp = new Map();
+    records.forEach(r => {
+      const k = r.codigo_empleado || r.empleado_id || r.nombre_empleado;
+      if (!byEmp.has(k)) byEmp.set(k, []);
+      byEmp.get(k).push(r);
+    });
+
+    byEmp.forEach(list => {
+      const ordered = [...list].sort((a, b) => new Date(a.timestamp_iso) - new Date(b.timestamp_iso));
+      let openEntry = null;
+      ordered.forEach(r => {
+        if (r.tipo === 'ENTRADA') {
+          openEntry = r;
+        } else if (r.tipo === 'SALIDA' && openEntry) {
+          const diffMs = new Date(r.timestamp_iso).getTime() - new Date(openEntry.timestamp_iso).getTime();
+          if (diffMs >= 0) {
+            map.set(r.id, diffMs / 3600000);
+          }
+          openEntry = null;
+        }
+      });
+    });
+
+    return map;
+  },
+
+  renderTodayTable() {
+    const tbody = document.getElementById('tableAsistenciaHoyBody');
+    const sub = document.getElementById('asistenciaHoySubtitle');
+    if (!tbody) return;
+
+    const today = this.getLocalDateStr();
+    const allRecs = AppState.asistencia.registros || [];
+    const todayRecs = allRecs
+      .filter(r => r.fecha === today)
+      .sort((a, b) => new Date(b.timestamp_iso) - new Date(a.timestamp_iso));
+
+    if (sub) sub.textContent = `Fecha ${today} · ${todayRecs.length} marcación(es) registradas hoy`;
+
+    if (todayRecs.length === 0) {
+      tbody.innerHTML = `<tr><td colspan="5" style="text-align:center; padding:2rem; color:var(--text-muted);">Aún no hay marcaciones registradas hoy.</td></tr>`;
+      return;
+    }
+
+    const durMap = this.computePairDurationsMap(todayRecs);
+
+    tbody.innerHTML = todayRecs.map(r => {
+      const isEntrada = r.tipo === 'ENTRADA';
+      const dur = durMap.get(r.id);
+      const durStr = dur !== undefined ? this.formatHoursHM(dur) : (isEntrada ? 'En curso' : '-');
+      return `
+        <tr>
+          <td style="font-family:var(--font-mono); font-weight:700;">${escapeHtml(r.hora)}</td>
+          <td>
+            <span class="ui-badge ${isEntrada ? 'ui-badge-success' : 'ui-badge-warning'}">${escapeHtml(r.tipo)}</span>
+          </td>
+          <td>
+            <strong>${escapeHtml(r.nombre_empleado)}</strong>
+            <div style="font-size:0.75rem; color:var(--text-muted); font-family:var(--font-mono);">${escapeHtml(r.codigo_empleado || '-')}</div>
+          </td>
+          <td style="font-family:var(--font-mono); font-weight:600;">${escapeHtml(durStr)}</td>
+          <td class="text-right">
+            <button type="button" class="btn-action-sm btn-delete-user" onclick="AsistenciaManager.deleteRegistro('${r.id}')" title="Eliminar marcación">
+              <i class="fa-solid fa-trash-can"></i>
+            </button>
+          </td>
+        </tr>
+      `;
+    }).join('');
+  },
+
+  updateBadge() {
+    const badge = document.getElementById('navAsistenciaBadge');
+    if (!badge) return;
+    const today = this.getLocalDateStr();
+    const count = (AppState.asistencia.registros || []).filter(r => r.fecha === today).length;
+    badge.textContent = String(count);
+  },
+
+  async deleteRegistro(regId) {
+    const reg = (AppState.asistencia.registros || []).find(r => r.id === regId);
+    if (!reg) return;
+    if (!confirm(`¿Eliminar marcación de ${reg.tipo} de "${reg.nombre_empleado}" (${reg.fecha} ${reg.hora})?`)) return;
+
+    AppState.asistencia.registros = AppState.asistencia.registros.filter(r => r.id !== regId);
+    AppState.asistencia.pendingQueue = (AppState.asistencia.pendingQueue || []).filter(r => r.id !== regId);
+    this.saveToLocalStorage();
+    this.renderTodayTable();
+    this.renderDashboard();
+    this.updateBadge();
+
+    if (AppState.supabaseClient && AppState.supabaseConnected && !String(regId).startsWith('asist_')) {
+      try {
+        await AppState.supabaseClient.from('asistencia_personal').delete().eq('id', regId);
+      } catch (_) {}
+    }
+    showToast('Marcación eliminada.', 'info');
+  },
+
+  setDashPeriod(periodType) {
+    const now = new Date();
+    let dateFrom = this.getLocalDateStr(now);
+    const dateTo = this.getLocalDateStr(now);
+
+    if (periodType === 'hoy') {
+      dateFrom = dateTo;
+    } else if (periodType === 'esta_semana') {
+      const day = now.getDay();
+      const diff = day === 0 ? -6 : 1 - day;
+      const mon = new Date(now);
+      mon.setDate(now.getDate() + diff);
+      dateFrom = this.getLocalDateStr(mon);
+    } else if (periodType === 'este_mes') {
+      dateFrom = this.getLocalDateStr(new Date(now.getFullYear(), now.getMonth(), 1));
+    } else if (periodType === 'ultimos_30') {
+      const d30 = new Date(now);
+      d30.setDate(now.getDate() - 29);
+      dateFrom = this.getLocalDateStr(d30);
+    }
+
+    const fromEl = document.getElementById('asistenciaDashFrom');
+    const toEl = document.getElementById('asistenciaDashTo');
+    if (fromEl) fromEl.value = dateFrom;
+    if (toEl) toEl.value = dateTo;
+  },
+
+  getReportData() {
+    const dateFrom = document.getElementById('asistenciaDashFrom')?.value || this.getLocalDateStr();
+    const dateTo = document.getElementById('asistenciaDashTo')?.value || this.getLocalDateStr();
+    const query = (document.getElementById('asistenciaDashSearch')?.value || '').trim().toLowerCase();
+
+    const filtered = (AppState.asistencia.registros || []).filter(r => {
+      if (r.fecha < dateFrom || r.fecha > dateTo) return false;
+      if (query) {
+        const matchName = (r.nombre_empleado || '').toLowerCase().includes(query);
+        const matchCode = (r.codigo_empleado || '').toLowerCase().includes(query);
+        if (!matchName && !matchCode) return false;
+      }
+      return true;
+    });
+
+    const empMap = new Map();
+    const ordered = [...filtered].sort((a, b) => new Date(a.timestamp_iso) - new Date(b.timestamp_iso));
+
+    ordered.forEach(r => {
+      const key = r.codigo_empleado || r.empleado_id || r.nombre_empleado;
+      if (!empMap.has(key)) {
+        const empRef = (AppState.employees || []).find(e => (e.codigo_empleado && e.codigo_empleado === r.codigo_empleado) || (e.id && e.id === r.empleado_id));
+        empMap.set(key, {
+          codigo: r.codigo_empleado || '-',
+          nombre: r.nombre_empleado || 'Sin nombre',
+          dni: empRef?.dni_rut || '-',
+          diasSet: new Set(),
+          entradas: 0,
+          salidas: 0,
+          totalHours: 0,
+          openEntry: null,
+          lastRecord: null
+        });
+      }
+
+      const item = empMap.get(key);
+      item.diasSet.add(r.fecha);
+      item.lastRecord = r;
+      if (r.tipo === 'ENTRADA') {
+        item.entradas++;
+        item.openEntry = r;
+      } else if (r.tipo === 'SALIDA') {
+        item.salidas++;
+        if (item.openEntry) {
+          const diffMs = new Date(r.timestamp_iso).getTime() - new Date(item.openEntry.timestamp_iso).getTime();
+          if (diffMs >= 0) {
+            item.totalHours += diffMs / 3600000;
+          }
+          item.openEntry = null;
+        }
+      }
+    });
+
+    const summary = Array.from(empMap.values())
+      .map(item => ({
+        codigo: item.codigo,
+        nombre: item.nombre,
+        dni: item.dni,
+        dias: item.diasSet.size,
+        entradas: item.entradas,
+        salidas: item.salidas,
+        totalHours: Number(item.totalHours.toFixed(2)),
+        formattedHours: this.formatHoursHM(item.totalHours),
+        statusText: item.openEntry
+          ? `En jornada (${item.openEntry.fecha} ${item.openEntry.hora})`
+          : (item.lastRecord ? `Últ. ${item.lastRecord.tipo} (${item.lastRecord.fecha} ${item.lastRecord.hora})` : '-')
+      }))
+      .sort((a, b) => b.totalHours - a.totalHours);
+
+    const detail = [...filtered].sort((a, b) => new Date(b.timestamp_iso) - new Date(a.timestamp_iso));
+
+    return { dateFrom, dateTo, summary, detail };
+  },
+
+  renderDashboard() {
+    const { dateFrom, dateTo, summary, detail } = this.getReportData();
+
+    const totalHoras = summary.reduce((acc, s) => acc + s.totalHours, 0);
+    const totalEmps = summary.length;
+    const totalMarc = detail.length;
+    const avgHoras = totalEmps > 0 ? (totalHoras / totalEmps) : 0;
+
+    const elHoras = document.getElementById('kpiAsistenciaHorasTotales');
+    const elEmps = document.getElementById('kpiAsistenciaEmpleados');
+    const elMarc = document.getElementById('kpiAsistenciaMarcaciones');
+    const elAvg = document.getElementById('kpiAsistenciaPromedio');
+    const elSub = document.getElementById('asistenciaDashSubtitle');
+
+    if (elHoras) elHoras.textContent = `${totalHoras.toFixed(2)} hs`;
+    if (elEmps) elEmps.textContent = String(totalEmps);
+    if (elMarc) elMarc.textContent = String(totalMarc);
+    if (elAvg) elAvg.textContent = `${avgHoras.toFixed(2)} hs`;
+    if (elSub) elSub.textContent = `Período filtrado: ${dateFrom} al ${dateTo}`;
+
+    const resumenBody = document.getElementById('tableAsistenciaResumenBody');
+    if (resumenBody) {
+      if (summary.length === 0) {
+        resumenBody.innerHTML = `<tr><td colspan="7" style="text-align:center; padding:2rem; color:var(--text-muted);">No hay asistencias registradas en el rango seleccionado.</td></tr>`;
+      } else {
+        resumenBody.innerHTML = summary.map(s => `
+          <tr>
+            <td style="font-family:var(--font-mono); font-weight:700; color:var(--accent-primary);">${escapeHtml(s.codigo)}</td>
+            <td><strong>${escapeHtml(s.nombre)}</strong></td>
+            <td style="text-align:center; font-family:var(--font-mono); font-weight:700;">${s.dias}</td>
+            <td style="text-align:center; font-family:var(--font-mono); color:var(--status-success);">${s.entradas}</td>
+            <td style="text-align:center; font-family:var(--font-mono); color:var(--status-warning);">${s.salidas}</td>
+            <td style="font-size:0.85rem; color:var(--text-secondary);">${escapeHtml(s.statusText)}</td>
+            <td style="text-align:right; font-family:var(--font-mono); font-weight:800; color:var(--accent-primary);">
+              ${s.totalHours.toFixed(2)} hs <small style="color:var(--text-muted); font-weight:500;">(${s.formattedHours})</small>
+            </td>
+          </tr>
+        `).join('');
+      }
+    }
+
+    const detalleBody = document.getElementById('tableAsistenciaDetalleBody');
+    if (detalleBody) {
+      if (detail.length === 0) {
+        detalleBody.innerHTML = `<tr><td colspan="7" style="text-align:center; padding:2rem; color:var(--text-muted);">Sin marcaciones en este rango.</td></tr>`;
+      } else {
+        detalleBody.innerHTML = detail.map(r => `
+          <tr>
+            <td style="font-family:var(--font-mono);">${escapeHtml(r.fecha)}</td>
+            <td style="font-family:var(--font-mono); font-weight:700;">${escapeHtml(r.hora)}</td>
+            <td><span class="ui-badge ${r.tipo === 'ENTRADA' ? 'ui-badge-success' : 'ui-badge-warning'}">${escapeHtml(r.tipo)}</span></td>
+            <td style="font-family:var(--font-mono);">${escapeHtml(r.codigo_empleado || '-')}</td>
+            <td><strong>${escapeHtml(r.nombre_empleado)}</strong></td>
+            <td style="color:var(--text-secondary);">${escapeHtml(r.registrado_por || '-')}</td>
+            <td class="text-right">
+              <button type="button" class="btn-action-sm btn-delete-user" onclick="AsistenciaManager.deleteRegistro('${r.id}')" title="Eliminar">
+                <i class="fa-solid fa-trash-can"></i>
+              </button>
+            </td>
+          </tr>
+        `).join('');
+      }
+    }
+  },
+
+  exportExcel() {
+    const { dateFrom, dateTo, summary, detail } = this.getReportData();
+    if (summary.length === 0 && detail.length === 0) {
+      showToast('No hay datos de asistencia en el rango filtrado para exportar.', 'warning');
+      return;
+    }
+
+    const headerTitle = `MAGARETTO - ASISTENCIA DE PERSONAL (Rango: ${dateFrom} al ${dateTo})`;
+    const totalHoras = summary.reduce((acc, s) => acc + s.totalHours, 0);
+
+    const resumenSheetData = [
+      [headerTitle],
+      [`Fecha de exportación: ${new Date().toLocaleString('es-AR')}`],
+      [],
+      ['Código', 'Empleado', 'DNI / RUT', 'Días Trabajados', 'Entradas', 'Salidas', 'Horas Trabajadas (hs)', 'Detalle (hh:mm)'],
+      ...summary.map(s => [s.codigo, s.nombre, s.dni, s.dias, s.entradas, s.salidas, s.totalHours, s.formattedHours]),
+      [],
+      ['TOTAL', `${summary.length} empleado(s)`, '', '', '', '', Number(totalHoras.toFixed(2)), this.formatHoursHM(totalHoras)]
+    ];
+
+    const detalleSheetData = [
+      [headerTitle],
+      [],
+      ['Fecha', 'Hora', 'Tipo', 'Código', 'Empleado', 'Registrado Por'],
+      ...detail.map(r => [r.fecha, r.hora, r.tipo, r.codigo_empleado || '', r.nombre_empleado || '', r.registrado_por || ''])
+    ];
+
+    const fileName = `MAGARETTO_Asistencia_Personal_${dateFrom}_al_${dateTo}.xlsx`;
+
+    if (typeof XLSX !== 'undefined') {
+      try {
+        const wb = XLSX.utils.book_new();
+        const wsResumen = XLSX.utils.aoa_to_sheet(resumenSheetData);
+        wsResumen['!merges'] = [{ s: { r: 0, c: 0 }, e: { r: 0, c: 7 } }];
+        wsResumen['!cols'] = [
+          { wch: 14 }, { wch: 28 }, { wch: 16 }, { wch: 16 }, { wch: 12 }, { wch: 12 }, { wch: 22 }, { wch: 16 }
+        ];
+        XLSX.utils.book_append_sheet(wb, wsResumen, 'Horas por Empleado');
+
+        const wsDetalle = XLSX.utils.aoa_to_sheet(detalleSheetData);
+        wsDetalle['!merges'] = [{ s: { r: 0, c: 0 }, e: { r: 0, c: 5 } }];
+        wsDetalle['!cols'] = [
+          { wch: 14 }, { wch: 12 }, { wch: 12 }, { wch: 14 }, { wch: 28 }, { wch: 20 }
+        ];
+        XLSX.utils.book_append_sheet(wb, wsDetalle, 'Detalle Marcaciones');
+
+        try {
+          XLSX.writeFile(wb, fileName);
+        } catch (writeErr) {
+          const wbout = XLSX.write(wb, { bookType: 'xlsx', type: 'array' });
+          const blob = new Blob([wbout], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement('a');
+          a.href = url;
+          a.download = fileName;
+          document.body.appendChild(a);
+          a.click();
+          setTimeout(() => {
+            document.body.removeChild(a);
+            URL.revokeObjectURL(url);
+          }, 1500);
+        }
+        showToast('Excel de asistencia exportado con éxito.', 'success');
+        return;
+      } catch (err) {
+        console.error('Error exportando Excel de asistencia:', err);
+      }
+    }
+
+    const csvRows = resumenSheetData.map(row =>
+      row.map(v => `"${String(v ?? '').replace(/"/g, '""')}"`).join(';')
+    );
+    const blob = new Blob(['\uFEFF' + csvRows.join('\r\n')], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = fileName.replace('.xlsx', '.csv');
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(() => {
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+    }, 1500);
+    showToast('Planilla CSV de asistencia exportada con éxito.', 'success');
+  }
+};
+
+// ==============================================================================
 // ASIGNACIÓN GLOBAL EXPLÍCITA EN WINDOW
 // ==============================================================================
 window.FincaManager = FincaManager;
+window.AsistenciaManager = AsistenciaManager;
 window.DashboardManager = DashboardManager;
 window.DescarteManager = DescarteManager;
 window.SearchPaletteManager = SearchPaletteManager;
@@ -12568,6 +13391,11 @@ function initializeApp() {
   // 0F. Inicializar Módulo Finca (Cosecha, Pesadas, Liquidaciones y Productores)
   if (typeof FincaManager !== 'undefined') {
     FincaManager.init();
+  }
+
+  // 0G. Inicializar Módulo Asistencia Personal
+  if (typeof AsistenciaManager !== 'undefined') {
+    AsistenciaManager.init();
   }
 
   // 1. Inicializar Pestañas con switchTab
@@ -12762,6 +13590,9 @@ function initializeApp() {
       };
 
       await DB.saveEmployee(newEmpData);
+      if (typeof AsistenciaManager !== 'undefined') {
+        AsistenciaManager.onEmployeeSaved(newEmpData);
+      }
       modalEmp.classList.remove('open');
       showToast(`Empacador ${newEmpData.nombre_completo} guardado.`, 'success');
     });
