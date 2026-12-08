@@ -6078,6 +6078,51 @@ button, input, select, textarea {
   padding: 0.5rem;
 }
 
+/* 6B. Paneles de Firma Digital (Touch / Mouse) */
+.finca-signature-box {
+  position: relative;
+  border: 2px dashed var(--border-color);
+  border-radius: var(--radius-md);
+  background: #ffffff;
+  overflow: hidden;
+  transition: border-color 0.15s ease;
+}
+
+.finca-signature-box:hover {
+  border-color: var(--accent-primary);
+}
+
+.finca-signature-box.has-signature {
+  border-style: solid;
+  border-color: var(--status-success);
+}
+
+.finca-signature-canvas {
+  display: block;
+  width: 100%;
+  height: 150px;
+  cursor: crosshair;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.finca-signature-hint {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+  font-size: 0.82rem;
+  color: #94a3b8;
+  font-style: italic;
+}
+
+.finca-signature-box.has-signature .finca-signature-hint {
+  display: none;
+}
+
 .finca-photo-preview {
   max-width: 100%;
   max-height: 140px;

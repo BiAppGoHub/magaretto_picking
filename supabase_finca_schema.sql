@@ -108,10 +108,14 @@ CREATE TABLE IF NOT EXISTS public.finca_movimientos (
     observaciones TEXT,
     fletero_id UUID REFERENCES public.finca_fleteros(id) ON DELETE SET NULL,
     fletero_nombre VARCHAR(150),
+    nro_remito_balanza VARCHAR(60),
     patente_camion VARCHAR(30),
+    patente_acoplado VARCHAR(30),
     tipo_camion VARCHAR(50),
     foto_dtve_1_url TEXT,
     foto_dtve_2_url TEXT,
+    firma_encargado_corte_url TEXT,
+    firma_personal_corte_url TEXT,
     precio_por_kilo NUMERIC(10, 2) DEFAULT 0.00,
     precio_total NUMERIC(14, 2) NOT NULL DEFAULT 0.00,
     tarifa_flete NUMERIC(12, 2) DEFAULT 0.00,
@@ -131,6 +135,10 @@ ALTER TABLE public.finca_movimientos ADD COLUMN IF NOT EXISTS encargado_corte VA
 ALTER TABLE public.finca_movimientos ADD COLUMN IF NOT EXISTS deposito_caballete VARCHAR(120);
 ALTER TABLE public.finca_movimientos ADD COLUMN IF NOT EXISTS destino VARCHAR(100);
 ALTER TABLE public.finca_movimientos ADD COLUMN IF NOT EXISTS caracteristicas VARCHAR(50) DEFAULT 'Bueno';
+ALTER TABLE public.finca_movimientos ADD COLUMN IF NOT EXISTS nro_remito_balanza VARCHAR(60);
+ALTER TABLE public.finca_movimientos ADD COLUMN IF NOT EXISTS patente_acoplado VARCHAR(30);
+ALTER TABLE public.finca_movimientos ADD COLUMN IF NOT EXISTS firma_encargado_corte_url TEXT;
+ALTER TABLE public.finca_movimientos ADD COLUMN IF NOT EXISTS firma_personal_corte_url TEXT;
 
 -- 6. ÍNDICES DE ALTO RENDIMIENTO
 CREATE INDEX IF NOT EXISTS idx_finca_mov_fecha ON public.finca_movimientos (fecha_movimiento DESC);

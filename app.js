@@ -9014,6 +9014,7 @@ const FincaManager = window.FincaManager = {
     this.loadPendingQueue();
     this.bindEvents();
     this.bindPhotoPickers();
+    this.bindSignaturePads();
     this.bindSteppers();
     this.bindSegmentedControls();
     this.bindCalculations();
@@ -9142,6 +9143,10 @@ const FincaManager = window.FincaManager = {
           delete payload.deposito_caballete;
           delete payload.destino;
           delete payload.caracteristicas;
+          delete payload.patente_acoplado;
+          delete payload.nro_remito_balanza;
+          delete payload.firma_encargado_corte_url;
+          delete payload.firma_personal_corte_url;
           res = await AppState.supabaseClient
             .from('finca_movimientos')
             .upsert([payload])
@@ -9574,6 +9579,109 @@ const FincaManager = window.FincaManager = {
     }
   },
 
+
+  // Firmas Digitales con el dedo o puntero (Canvas Touch/Mouse)
+  bindSignaturePads() {
+    const keys = ['FirmaEncargadoCorte', 'FirmaPersonalCorte'];
+
+    keys.forEach(key => {
+      const canvas = document.getElementById('canvas' + key);
+      const valEl = document.getElementById('val' + key);
+      const clearBtn = document.getElementById('btnClear' + key);
+      if (!canvas) return;
+
+      const ctx = canvas.getContext('2d');
+      let drawing = false;
+      let hasDrawn = false;
+
+      const getCoords = (e) => {
+        const rect = canvas.getBoundingClientRect();
+        const scaleX = canvas.width / (rect.width || 1);
+        const scaleY = canvas.height / (rect.height || 1);
+        return {
+          x: (e.clientX - rect.left) * scaleX,
+          y: (e.clientY - rect.top) * scaleY
+        };
+      };
+
+      const startDraw = (e) => {
+        e.preventDefault();
+        if (canvas.setPointerCapture && e.pointerId !== undefined) {
+          try { canvas.setPointerCapture(e.pointerId); } catch (_) {}
+        }
+        drawing = true;
+        hasDrawn = true;
+        const { x, y } = getCoords(e);
+        ctx.strokeStyle = '#0B1C30';
+        ctx.lineWidth = 2.5;
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        ctx.beginPath();
+        ctx.moveTo(x, y);
+        ctx.lineTo(x + 0.01, y + 0.01);
+        ctx.stroke();
+        canvas.parentElement?.classList.add('has-signature');
+      };
+
+      const moveDraw = (e) => {
+        if (!drawing) return;
+        e.preventDefault();
+        const { x, y } = getCoords(e);
+        ctx.lineTo(x, y);
+        ctx.stroke();
+      };
+
+      const endDraw = () => {
+        if (!drawing) return;
+        drawing = false;
+        if (hasDrawn && valEl) {
+          valEl.value = canvas.toDataURL('image/png');
+        }
+      };
+
+      canvas.addEventListener('pointerdown', startDraw);
+      canvas.addEventListener('pointermove', moveDraw);
+      canvas.addEventListener('pointerup', endDraw);
+      canvas.addEventListener('pointercancel', endDraw);
+      canvas.addEventListener('pointerleave', endDraw);
+
+      if (clearBtn) {
+        clearBtn.addEventListener('click', () => {
+          hasDrawn = false;
+          this.clearSignaturePad(key);
+        });
+      }
+    });
+  },
+
+  clearSignaturePad(key) {
+    const canvas = document.getElementById('canvas' + key);
+    const valEl = document.getElementById('val' + key);
+    if (canvas) {
+      const ctx = canvas.getContext('2d');
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      canvas.parentElement?.classList.remove('has-signature');
+    }
+    if (valEl) valEl.value = '';
+  },
+
+  setSignaturePadValue(key, dataUrl) {
+    this.clearSignaturePad(key);
+    if (!dataUrl) return;
+    const canvas = document.getElementById('canvas' + key);
+    const valEl = document.getElementById('val' + key);
+    if (valEl) valEl.value = dataUrl;
+    if (canvas) {
+      canvas.parentElement?.classList.add('has-signature');
+      const img = new Image();
+      img.onload = () => {
+        const ctx = canvas.getContext('2d');
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+      };
+      img.src = dataUrl;
+    }
+  },
 
   // Manejo de Carga y Compresión de Fotos
   bindPhotoPickers() {
@@ -10124,6 +10232,10 @@ const FincaManager = window.FincaManager = {
     // Resetear chips
     document.querySelectorAll('#groupTipoProblema .finca-chip').forEach(c => c.classList.remove('selected'));
 
+    // Resetear firmas digitales
+    this.clearSignaturePad('FirmaEncargadoCorte');
+    this.clearSignaturePad('FirmaPersonalCorte');
+
     const todayStr = new Date().toISOString().split('T')[0];
     const currentMonth = new Date().getMonth() + 1;
 
@@ -10155,6 +10267,10 @@ const FincaManager = window.FincaManager = {
       document.getElementById('fincaObservaciones').value = mov.observaciones || '';
       document.getElementById('fincaFletero').value = mov.fletero_id || '';
       document.getElementById('fincaPatente').value = mov.patente_camion || '';
+      const patAcopEl = document.getElementById('fincaPatenteAcoplado');
+      if (patAcopEl) patAcopEl.value = mov.patente_acoplado || '';
+      const remBalEl = document.getElementById('fincaNroRemitoBalanza');
+      if (remBalEl) remBalEl.value = mov.nro_remito_balanza || '';
       document.getElementById('fincaPrecioPorKilo').value = mov.precio_por_kilo || 0;
       document.getElementById('fincaPrecioTotal').value = mov.precio_total || 0;
       document.getElementById('fincaTarifaFlete').value = mov.tarifa_flete || 0;
@@ -10182,6 +10298,10 @@ const FincaManager = window.FincaManager = {
       this.setPhotoValue('FotoDtve1', mov.foto_dtve_1_url);
       this.setPhotoValue('FotoDtve2', mov.foto_dtve_2_url);
 
+      // Firmas Digitales
+      this.setSignaturePadValue('FirmaEncargadoCorte', mov.firma_encargado_corte_url);
+      this.setSignaturePadValue('FirmaPersonalCorte', mov.firma_personal_corte_url);
+
     } else {
       if (title) title.innerHTML = '<span class="card-icon-badge"><i class="fa-solid fa-wheat-awn"></i></span><span>Alta de Movimiento en Finca (Cosecha de Ajo)</span>';
       if (hiddenId) hiddenId.value = '';
@@ -10198,6 +10318,10 @@ const FincaManager = window.FincaManager = {
       }
       const destEl = document.getElementById('fincaDestino');
       if (destEl) destEl.value = '';
+      const patAcopEl = document.getElementById('fincaPatenteAcoplado');
+      if (patAcopEl) patAcopEl.value = '';
+      const remBalEl = document.getElementById('fincaNroRemitoBalanza');
+      if (remBalEl) remBalEl.value = '';
       document.getElementById('fincaKilosNetos').value = 0;
       const cantCajasEl = document.getElementById('fincaCantidadCajas');
       const pesoCajasEl = document.getElementById('fincaPesoCajas');
@@ -10345,10 +10469,14 @@ const FincaManager = window.FincaManager = {
       observaciones: document.getElementById('fincaObservaciones')?.value?.trim() || '',
       fletero_id: fletObj?.id || null,
       fletero_nombre: fleteroNombre,
+      nro_remito_balanza: document.getElementById('fincaNroRemitoBalanza')?.value?.trim() || '',
       patente_camion: document.getElementById('fincaPatente')?.value?.trim() || '',
+      patente_acoplado: document.getElementById('fincaPatenteAcoplado')?.value?.trim() || '',
       tipo_camion: document.getElementById('fincaTipoCamion')?.value || 'Batea',
       foto_dtve_1_url: document.getElementById('valFotoDtve1')?.value || '',
       foto_dtve_2_url: document.getElementById('valFotoDtve2')?.value || '',
+      firma_encargado_corte_url: document.getElementById('valFirmaEncargadoCorte')?.value || '',
+      firma_personal_corte_url: document.getElementById('valFirmaPersonalCorte')?.value || '',
       precio_por_kilo: precioKilo,
       precio_total: precioTotal,
       tarifa_flete: tarifaFlete,
@@ -10400,6 +10528,10 @@ const FincaManager = window.FincaManager = {
           delete payload.deposito_caballete;
           delete payload.destino;
           delete payload.caracteristicas;
+          delete payload.patente_acoplado;
+          delete payload.nro_remito_balanza;
+          delete payload.firma_encargado_corte_url;
+          delete payload.firma_personal_corte_url;
           const retryPromise = AppState.supabaseClient.from('finca_movimientos').upsert([payload]).select();
           const retryResult = await Promise.race([retryPromise, timeoutPromise]);
           data = retryResult.data;
@@ -10481,6 +10613,8 @@ const FincaManager = window.FincaManager = {
     if (mov.foto_pesada_finca_url) photos.push({ title: 'Foto Pesada en Finca', url: mov.foto_pesada_finca_url });
     if (mov.foto_dtve_1_url) photos.push({ title: 'Foto 1 DTVE (Frente)', url: mov.foto_dtve_1_url });
     if (mov.foto_dtve_2_url) photos.push({ title: 'Foto 2 DTVE (Dorso)', url: mov.foto_dtve_2_url });
+    if (mov.firma_encargado_corte_url) photos.push({ title: 'Firma Encargado Corte', url: mov.firma_encargado_corte_url });
+    if (mov.firma_personal_corte_url) photos.push({ title: 'Firma Encargado Personal de Corte', url: mov.firma_personal_corte_url });
 
     content.innerHTML = `
       <div class="finca-detail-grid">
@@ -10519,8 +10653,8 @@ const FincaManager = window.FincaManager = {
           <div class="val mono" style="font-size:1.15rem; color:var(--text-primary);">$ ${total$.toLocaleString('es-AR', { minimumFractionDigits: 2 })}</div>
         </div>
         <div class="finca-detail-box">
-          <div class="label">Transporte & Fletero</div>
-          <div class="val">${escapeHtml(mov.fletero_nombre || '-')} (${escapeHtml(mov.patente_camion || '-')} · ${escapeHtml(mov.tipo_camion || '-')}) · Flete: $ ${flete$.toLocaleString('es-AR')}</div>
+          <div class="label">Transporte, Patentes y Balanza</div>
+          <div class="val">${escapeHtml(mov.fletero_nombre || '-')} (Camión: ${escapeHtml(mov.patente_camion || '-')}${mov.patente_acoplado ? ` · Acoplado: ${escapeHtml(mov.patente_acoplado)}` : ''} · ${escapeHtml(mov.tipo_camion || '-')})${mov.nro_remito_balanza ? ` · Balanza: ${escapeHtml(mov.nro_remito_balanza)}` : ''} · Flete: $ ${flete$.toLocaleString('es-AR')}</div>
         </div>
       </div>
 
@@ -11658,7 +11792,7 @@ const FincaManager = window.FincaManager = {
       ['MAGARETTO - REPORTE GENERAL DE COSECHA EN FINCA'],
       ['FECHA DE REPORTE:', new Date().toLocaleString('es-AR')],
       [],
-      ['Fecha', 'Mes', 'N° Remito', 'Operación', 'Encargado Corte', 'Depósito Caballete', 'Origen', 'Destino', 'Productor', 'Variedad', 'Tipo Ajo', 'Características', 'Estado', 'Problemas', 'Mercadería', 'Cant. Cajas', 'Peso Caja (kg)', 'Kilos Netos', '% Descuento', 'Kilos Liquidados', 'Precio $/kg', 'Total $', 'Fletero', 'Patente', 'Tipo Camión', 'Total Flete', 'Temporada', 'Observaciones']
+      ['Fecha', 'Mes', 'N° Remito', 'Operación', 'Encargado Corte', 'Depósito Caballete', 'Origen', 'Destino', 'Productor', 'Variedad', 'Tipo Ajo', 'Características', 'Estado', 'Problemas', 'Mercadería', 'Cant. Cajas', 'Peso Caja (kg)', 'Kilos Netos', '% Descuento', 'Kilos Liquidados', 'Precio $/kg', 'Total $', 'Fletero', 'Nro. Remito Balanza', 'Patente Camión', 'Patente Acoplado', 'Tipo Camión', 'Total Flete', 'Temporada', 'Observaciones']
     ];
 
     items.forEach(m => {
@@ -11686,7 +11820,9 @@ const FincaManager = window.FincaManager = {
         m.precio_por_kilo || 0,
         m.precio_total || 0,
         m.fletero_nombre || '',
+        m.nro_remito_balanza || '',
         m.patente_camion || '',
+        m.patente_acoplado || '',
         m.tipo_camion || '',
         m.total_flete || 0,
         m.temporada || '2026',

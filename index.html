@@ -97,7 +97,7 @@
   </script>
 
   <!-- Custom Styles -->
-  <link rel="stylesheet" href="styles.css?v=3.8.0">
+  <link rel="stylesheet" href="styles.css?v=3.13.0">
 
   <!-- Estilos embebidos de máxima prioridad: Filtros de Dashboard Finca en una sola línea horizontal -->
   <style id="dash-finca-filters-inline-style">
@@ -4001,8 +4001,20 @@
               </div>
 
               <div class="form-group">
-                <label class="form-label" for="fincaPatente">Patente</label>
+                <label class="form-label" for="fincaNroRemitoBalanza">Nro. Remito Balanza</label>
+                <input type="text" id="fincaNroRemitoBalanza" class="form-control" placeholder="Ej: 0001-0009876">
+              </div>
+            </div>
+
+            <div class="finca-form-grid-2col" style="margin-top:0.75rem;">
+              <div class="form-group">
+                <label class="form-label" for="fincaPatente">Patente Camión</label>
                 <input type="text" id="fincaPatente" class="form-control" placeholder="Ej: AF 123 CD">
+              </div>
+
+              <div class="form-group">
+                <label class="form-label" for="fincaPatenteAcoplado">Patente Acoplado</label>
+                <input type="text" id="fincaPatenteAcoplado" class="form-control" placeholder="Ej: AG 456 EF">
               </div>
             </div>
 
@@ -4074,6 +4086,47 @@
               <input type="hidden" id="fincaTemporada" value="2026">
               <input type="hidden" id="fincaTarifaFlete" value="0.00">
               <input type="hidden" id="fincaTotalFlete" value="0.00">
+            </div>
+          </div>
+
+          <!-- PARTE 5: FIRMAS DIGITALES -->
+          <div class="finca-form-part">
+            <div class="finca-form-part-header">
+              <div class="finca-form-part-title">
+                <i class="fa-solid fa-signature" style="color:var(--accent-primary);"></i>
+                <span>5. Firmas Digitales de Conformidad</span>
+              </div>
+              <span class="ui-badge ui-badge-info">Firmar con el dedo</span>
+            </div>
+
+            <div class="finca-form-grid-2col">
+              <div class="form-group">
+                <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:0.35rem;">
+                  <label class="form-label" style="margin-bottom:0;">Firma Encargado Corte</label>
+                  <button type="button" class="btn-text-link" id="btnClearFirmaEncargadoCorte" style="font-size:0.78rem; color:var(--status-danger); background:none; border:none; cursor:pointer;">
+                    <i class="fa-solid fa-eraser"></i> Limpiar
+                  </button>
+                </div>
+                <div class="finca-signature-box">
+                  <canvas id="canvasFirmaEncargadoCorte" class="finca-signature-canvas" width="420" height="160"></canvas>
+                  <input type="hidden" id="valFirmaEncargadoCorte" value="">
+                  <div class="finca-signature-hint" id="hintFirmaEncargadoCorte">Firme aquí con el dedo o puntero</div>
+                </div>
+              </div>
+
+              <div class="form-group">
+                <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:0.35rem;">
+                  <label class="form-label" style="margin-bottom:0;">Firma Encargado Personal de Corte</label>
+                  <button type="button" class="btn-text-link" id="btnClearFirmaPersonalCorte" style="font-size:0.78rem; color:var(--status-danger); background:none; border:none; cursor:pointer;">
+                    <i class="fa-solid fa-eraser"></i> Limpiar
+                  </button>
+                </div>
+                <div class="finca-signature-box">
+                  <canvas id="canvasFirmaPersonalCorte" class="finca-signature-canvas" width="420" height="160"></canvas>
+                  <input type="hidden" id="valFirmaPersonalCorte" value="">
+                  <div class="finca-signature-hint" id="hintFirmaPersonalCorte">Firme aquí con el dedo o puntero</div>
+                </div>
+              </div>
             </div>
           </div>
 
@@ -4328,6 +4381,6 @@
 
   <!-- Script de la Aplicación -->
   <script src="labels.js?v=1.0.4"></script>
-  <script src="app.js?v=3.12.0"></script>
+  <script src="app.js?v=3.13.0"></script>
 </body>
 </html>
