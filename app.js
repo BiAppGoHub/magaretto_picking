@@ -6105,8 +6105,9 @@ const AuthManager = {
       ];
       let matchedUser = null;
 
-      // 1. Intentar validar en Supabase si está disponible
-      if (AppState.supabaseConnected && AppState.supabaseClient) {
+      // 1. Validar siempre contra Supabase en la nube (sin depender de que testConnection() haya terminado)
+      let supabaseRows = null;
+      if (AppState.supabaseClient) {
         try {
           const { data, error } = await AppState.supabaseClient
             .from('usuarios_sistema')
@@ -6114,16 +6115,40 @@ const AuthManager = {
             .ilike('username', username.trim())
             .eq('activo', true);
 
-          if (!error && data && data.length > 0) {
-            const found = data.find(u => {
-              if (u.username.toLowerCase() === 'admin' && ADMIN_HASHES.includes(inputHash)) return true;
-              return u.password_hash === inputHash;
-            });
-            if (found) matchedUser = found;
+          if (!error && Array.isArray(data)) {
+            supabaseRows = data;
+            AppState.supabaseConnected = true;
           }
         } catch (e) {
-          console.warn('Error validando en Supabase, usando respaldo local:', e);
+          console.warn('Error validando en Supabase SDK, intentando REST directo:', e);
         }
+      }
+
+      // Respaldo REST directo si el SDK aún no inicializó o falló
+      if (supabaseRows === null && APP_CONFIG.SUPABASE_URL && APP_CONFIG.SUPABASE_KEY && navigator.onLine) {
+        try {
+          const restUrl = `${APP_CONFIG.SUPABASE_URL}/rest/v1/usuarios_sistema?username=ilike.${encodeURIComponent(username.trim())}&activo=eq.true&select=*`;
+          const resp = await fetch(restUrl, {
+            headers: {
+              apikey: APP_CONFIG.SUPABASE_KEY,
+              Authorization: `Bearer ${APP_CONFIG.SUPABASE_KEY}`
+            }
+          });
+          if (resp.ok) {
+            const data = await resp.json();
+            if (Array.isArray(data)) supabaseRows = data;
+          }
+        } catch (e) {
+          console.warn('Error validando por REST directo en Supabase:', e);
+        }
+      }
+
+      if (supabaseRows && supabaseRows.length > 0) {
+        const found = supabaseRows.find(u => {
+          if (u.username.toLowerCase() === 'admin' && ADMIN_HASHES.includes(inputHash)) return true;
+          return u.password_hash === inputHash;
+        });
+        if (found) matchedUser = found;
       }
 
       // 2. Si no se encontró en Supabase o estamos offline, probar contra la lista en memoria y fallback por defecto
