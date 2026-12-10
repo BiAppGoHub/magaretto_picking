@@ -1194,6 +1194,7 @@ button, input, select, textarea {
 
 .envase-line-1 { color: var(--status-success); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .envase-line-2 { color: var(--status-info); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.envase-line-3 { color: var(--accent-primary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 /* ==============================================================================
    TAB 1: ESTACIÓN DE ESCÁNER
@@ -3085,6 +3086,14 @@ button, input, select, textarea {
 
 .envase-label-segunda {
   color: var(--status-info);
+  display: flex;
+  align-items: center;
+  gap: 0.4vw;
+  white-space: nowrap;
+}
+
+.envase-label-tercera {
+  color: var(--accent-primary);
   display: flex;
   align-items: center;
   gap: 0.4vw;

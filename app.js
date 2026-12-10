@@ -309,9 +309,14 @@ const VALID_SEGUNDA_OPTIONS = [
   'Caja 14 kgs.'
 ];
 
+const VALID_TERCERA_OPTIONS = [
+  'Arañita'
+];
+
 const VALID_BOX_PRESETS = [
   'Caja 10 kgs.',
   'Caja 14 kgs.',
+  'Arañita',
   'Caja Araña',
   'Industria / Granel',
   'Bolsa 20 kgs.'
@@ -943,6 +948,7 @@ const PickingCatalogConfig = window.PickingCatalogConfig = {
 const PackingOptions = {
   storageKeyPrimera: 'vete_envase_primera',
   storageKeySegunda: 'vete_envase_segunda',
+  storageKeyTercera: 'vete_envase_tercera',
 
   getPrimera() {
     const q1 = PickingCatalogConfig.qualities.find(q => q.id === 'cat1');
@@ -958,6 +964,14 @@ const PackingOptions = {
     const saved = localStorage.getItem(this.storageKeySegunda);
     if (VALID_SEGUNDA_OPTIONS.includes(saved)) return saved;
     return 'Caja 10 kgs.';
+  },
+
+  getTercera() {
+    const q3 = PickingCatalogConfig.qualities.find(q => q.id === 'arana' || q.code === '3');
+    if (q3 && q3.defaultBox && VALID_TERCERA_OPTIONS.includes(q3.defaultBox)) return q3.defaultBox;
+    const saved = localStorage.getItem(this.storageKeyTercera);
+    if (VALID_TERCERA_OPTIONS.includes(saved)) return saved;
+    return 'Arañita';
   },
 
   setPrimera(val) {
@@ -984,15 +998,29 @@ const PackingOptions = {
     PickingCatalogConfig.saveToSupabase();
   },
 
+  setTercera(val) {
+    if (!VALID_TERCERA_OPTIONS.includes(val)) return;
+    localStorage.setItem(this.storageKeyTercera, val);
+    const q3 = PickingCatalogConfig.qualities.find(q => q.id === 'arana' || q.code === '3');
+    if (q3) q3.defaultBox = val;
+    PickingCatalogConfig.saveToLocalStorage();
+    PickingCatalogConfig.renderQualitiesTable();
+    this.syncUI();
+    this.saveToSupabase();
+    PickingCatalogConfig.saveToSupabase();
+  },
+
   handleRemoteUpdate(rawVal) {
     if (!rawVal) return;
     let p = null;
     let s = null;
+    let t = null;
     try {
       if (typeof rawVal === 'string' && rawVal.trim().startsWith('{')) {
         const parsed = JSON.parse(rawVal);
         p = parsed.primera;
         s = parsed.segunda;
+        t = parsed.tercera;
       } else if (typeof rawVal === 'string') {
         if (rawVal.includes('14') || rawVal.includes('13 LIBRAS')) p = 'Caja 14 kgs.';
         else if (rawVal.includes('BOLSA') || rawVal.includes('20')) s = 'Caja 14 kgs.';
@@ -1021,6 +1049,14 @@ const PackingOptions = {
         changed = true;
       }
     }
+    if (t && VALID_TERCERA_OPTIONS.includes(t)) {
+      if (localStorage.getItem(this.storageKeyTercera) !== t) {
+        localStorage.setItem(this.storageKeyTercera, t);
+        const q3 = PickingCatalogConfig.qualities.find(q => q.id === 'arana' || q.code === '3');
+        if (q3) q3.defaultBox = t;
+        changed = true;
+      }
+    }
     if (changed) {
       this.syncUI();
     }
@@ -1030,7 +1066,8 @@ const PackingOptions = {
     if (!AppState.supabaseClient || !AppState.supabaseConnected) return;
     const payloadStr = JSON.stringify({
       primera: this.getPrimera(),
-      segunda: this.getSegunda()
+      segunda: this.getSegunda(),
+      tercera: this.getTercera()
     });
     try {
       await AppState.supabaseClient
@@ -1069,6 +1106,7 @@ const PackingOptions = {
       let boxName = matched.defaultBox || 'Caja 10 kgs.';
       if (matched.id === 'cat1') boxName = this.getPrimera();
       else if (matched.id === 'cat2') boxName = this.getSegunda();
+      else if (matched.id === 'arana' || matched.code === '3') boxName = this.getTercera();
       return {
         calidad: matched.name,
         qualityCode: matched.code,
@@ -1104,33 +1142,40 @@ const PackingOptions = {
   getSummaryText() {
     const q1 = PickingCatalogConfig.qualities[0] || { shortName: 'Cat 1' };
     const q2 = PickingCatalogConfig.qualities[1] || { shortName: 'Cat 2' };
-    return `${q1.shortName}: ${this.getPrimera()} | ${q2.shortName}: ${this.getSegunda()}`;
+    return `${q1.shortName}: ${this.getPrimera()} | ${q2.shortName}: ${this.getSegunda()} | Cat 3: ${this.getTercera()}`;
   },
 
   syncUI() {
     const primera = this.getPrimera();
     const segunda = this.getSegunda();
+    const tercera = this.getTercera();
     const q1 = PickingCatalogConfig.qualities[0] || { name: 'Categoría 1', shortName: 'Cat 1', code: '1' };
     const q2 = PickingCatalogConfig.qualities[1] || { name: 'Cat 2', shortName: 'Cat 2', code: '2' };
+    const q3 = PickingCatalogConfig.qualities.find(q => q.id === 'arana' || q.code === '3') || { code: '3' };
 
     const kpiVal = document.getElementById('kpiEnvaseActivo');
     if (kpiVal) {
       kpiVal.innerHTML = `
         <span class="envase-line-1">${escapeHtml(q1.shortName)}: <strong>${escapeHtml(primera)}</strong></span>
         <span class="envase-line-2">${escapeHtml(q2.shortName)}: <strong>${escapeHtml(segunda)}</strong></span>
+        <span class="envase-line-3">Cat 3: <strong>${escapeHtml(tercera)}</strong></span>
       `;
-      kpiVal.title = `${q1.name} (${q1.code}): ${primera} · ${q2.name} (${q2.code}): ${segunda}`;
+      kpiVal.title = `${q1.name} (${q1.code}): ${primera} · ${q2.name} (${q2.code}): ${segunda} · Categoría Tercera (${q3.code}): ${tercera}`;
     }
 
     const lbl1 = document.querySelector('label[for="selectEnvasePrimera"]');
     if (lbl1) lbl1.innerHTML = `<i class="fa-solid fa-medal"></i> ${escapeHtml(q1.name)} (${escapeHtml(q1.code)}):`;
     const lbl2 = document.querySelector('label[for="selectEnvaseSegunda"]');
     if (lbl2) lbl2.innerHTML = `<i class="fa-solid fa-tags"></i> ${escapeHtml(q2.name)} (${escapeHtml(q2.code)}):`;
+    const lbl3 = document.querySelector('label[for="selectEnvaseTercera"]');
+    if (lbl3) lbl3.innerHTML = `<i class="fa-solid fa-layer-group"></i> Categoría Tercera (${escapeHtml(q3.code)}):`;
 
     const selPrimera = document.getElementById('selectEnvasePrimera');
     if (selPrimera && selPrimera.value !== primera) selPrimera.value = primera;
     const selSegunda = document.getElementById('selectEnvaseSegunda');
     if (selSegunda && selSegunda.value !== segunda) selSegunda.value = segunda;
+    const selTercera = document.getElementById('selectEnvaseTercera');
+    if (selTercera && selTercera.value !== tercera) selTercera.value = tercera;
   },
 
   init() {
@@ -1150,6 +1195,15 @@ const PackingOptions = {
       selSegunda.addEventListener('change', (e) => {
         this.setSegunda(e.target.value);
         showToast(`📦 ${PickingCatalogConfig.qualities[1]?.name || 'Cat 2'} fijada: ${e.target.value}`, 'success');
+      });
+    }
+
+    const selTercera = document.getElementById('selectEnvaseTercera');
+    if (selTercera) {
+      selTercera.value = this.getTercera();
+      selTercera.addEventListener('change', (e) => {
+        this.setTercera(e.target.value);
+        showToast(`📦 Categoría Tercera fijada: ${e.target.value}`, 'success');
       });
     }
 
