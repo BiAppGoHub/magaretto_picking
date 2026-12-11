@@ -587,6 +587,58 @@ const PickingCatalogConfig = window.PickingCatalogConfig = {
     };
   },
 
+  _todayCorrIndex: new Map(),
+  _histCorrIndex: new Map(),
+
+  _buildCorrelativoKey(rec) {
+    if (!rec || rec.es_prueba) return null;
+    const calCode = String(rec.codigo_calidad || '').trim().toUpperCase();
+    const calName = String(rec.nombre_calidad || '').toLowerCase();
+    const boxName = String(rec.nombre_tipo_caja || '').toLowerCase();
+    if (calCode === 'DESCARTE' || calCode === 'DS' || calName.includes('descarte') || boxName.includes('descarte')) {
+      return null;
+    }
+
+    let empCode = String(rec.codigo_empleado_extraido || '').trim();
+    let corr = String(rec.numero_correlativo || '').trim();
+    if (!empCode || !corr) {
+      const det = this.extractRecordDetails(rec);
+      if (det.qualityId === 'descarte') return null;
+      if (!empCode) empCode = det.empCode;
+      if (!corr) corr = det.correlativo;
+    }
+    const normEmp = String(empCode || '').replace(/\D/g, '').padStart(4, '0');
+    const normCorr = String(corr || '').trim().toUpperCase();
+    if (!normEmp || !normCorr) return null;
+    return `${normEmp}__${normCorr}`;
+  },
+
+  rebuildCorrelativoIndex(scope = 'both') {
+    if (scope === 'dia' || scope === 'both') {
+      const map = new Map();
+      (AppState.todayScans || []).forEach(rec => {
+        const key = this._buildCorrelativoKey(rec);
+        if (key && !map.has(key)) map.set(key, rec);
+      });
+      this._todayCorrIndex = map;
+    }
+    if (scope === 'historico' || scope === 'both') {
+      const map = new Map();
+      (AppState.historicalScansMeta || []).forEach(rec => {
+        const key = this._buildCorrelativoKey(rec);
+        if (key && !map.has(key)) map.set(key, rec);
+      });
+      this._histCorrIndex = map;
+    }
+  },
+
+  indexCorrelativoRecord(rec) {
+    const key = this._buildCorrelativoKey(rec);
+    if (!key) return;
+    if (!this._todayCorrIndex.has(key)) this._todayCorrIndex.set(key, rec);
+    if (!this._histCorrIndex.has(key)) this._histCorrIndex.set(key, rec);
+  },
+
   findDuplicateCorrelativo(empCode, correlativo) {
     const scope = this.schema.correlativoDupScope || 'dia';
     if (scope === 'ms_only') return null;
@@ -595,19 +647,11 @@ const PickingCatalogConfig = window.PickingCatalogConfig = {
     const normCorr = String(correlativo || '').trim().toUpperCase();
     if (!normEmp || !normCorr) return null;
 
-    const pool = scope === 'historico'
-      ? [...(AppState.todayScans || []), ...(AppState.historicalScansMeta || [])]
-      : [...(AppState.todayScans || [])];
-
-    for (const rec of pool) {
-      if (!rec || rec.es_prueba) continue;
-      const details = this.extractRecordDetails(rec);
-      if (details.qualityId === 'descarte') continue;
-      const recEmp = String(details.empCode || '').replace(/\D/g, '').padStart(4, '0');
-      const recCorr = String(details.correlativo || '').trim().toUpperCase();
-      if (recEmp === normEmp && recCorr && recCorr === normCorr) {
-        return rec;
-      }
+    const key = `${normEmp}__${normCorr}`;
+    const todayHit = this._todayCorrIndex.get(key);
+    if (todayHit) return todayHit;
+    if (scope === 'historico') {
+      return this._histCorrIndex.get(key) || null;
     }
     return null;
   },
@@ -3400,7 +3444,7 @@ class DatabaseEngine {
       await PickingCatalogConfig.loadFromSupabase();
       await PackingOptions.loadFromSupabase();
       if (typeof BoxReturnManager !== 'undefined') await BoxReturnManager.loadFromSupabase();
-      await this.loadTodayScans();
+      await this.loadTodayScans(true);
       if (typeof window !== 'undefined' && window.FincaManager) {
         await window.FincaManager.loadAllFromSupabase();
       }
@@ -3845,8 +3889,8 @@ class DatabaseEngine {
           this.flushPendingQueue();
         }
         if (!AppState.currentUser) return;
-        // 2. Traer escaneos frescos de hoy registrados en otros dispositivos (PC o móvil)
-        await this.loadTodayScans();
+        // 2. Traer solo escaneos frescos de hoy (sin re-descargar todo el historial cada 3s)
+        await this.loadTodayScans(false);
         // 3. Sincronizar el envase activo de la jornada si fue cambiado en otro dispositivo
         await PackingOptions.loadFromSupabase();
       }
@@ -3858,34 +3902,44 @@ class DatabaseEngine {
     this._isFlushing = true;
 
     try {
-      const tx = this.db.transaction(['scans_queue'], 'readwrite');
+      const tx = this.db.transaction(['scans_queue'], 'readonly');
       const store = tx.objectStore('scans_queue');
       const request = store.getAll();
 
       request.onsuccess = async () => {
-        const pendingItems = (request.result || []).filter(item => !item.synced);
-        if (pendingItems.length === 0) {
-          this.updateSyncBadge(true);
-          this._isFlushing = false;
-          return;
-        }
-
-        const payloads = pendingItems.map(item => this.buildSupabasePayload(item));
-
-        if (payloads.length > 0) {
-          try {
-            const { error } = await this.insertRecordsWithFallback(payloads, false);
-
-            if (!error) {
-              const delTx = this.db.transaction(['scans_queue'], 'readwrite');
-              delTx.objectStore('scans_queue').clear();
-              this.updateSyncBadge(true);
-            }
-          } catch (insertErr) {
-            console.warn('Error en batch sync:', insertErr);
+        try {
+          const pendingItems = (request.result || []).filter(item => !item.synced);
+          if (pendingItems.length === 0) {
+            this.updateSyncBadge(true);
+            return;
           }
+
+          const BATCH_SIZE = 250;
+          let allOk = true;
+          for (let i = 0; i < pendingItems.length; i += BATCH_SIZE) {
+            const chunk = pendingItems.slice(i, i + BATCH_SIZE);
+            const payloads = chunk.map(item => this.buildSupabasePayload(item));
+            const { error } = await this.insertRecordsWithFallback(payloads, false);
+            if (error) {
+              console.warn('Error en batch sync (lote ' + (Math.floor(i / BATCH_SIZE) + 1) + '):', error);
+              allOk = false;
+              break;
+            }
+            // Eliminar solo el lote ya confirmado en Supabase
+            const delTx = this.db.transaction(['scans_queue'], 'readwrite');
+            const delStore = delTx.objectStore('scans_queue');
+            chunk.forEach(item => {
+              if (item.local_id !== undefined) delStore.delete(item.local_id);
+            });
+          }
+
+          this.updateSyncBadge(allOk);
+        } catch (insertErr) {
+          console.warn('Error en batch sync:', insertErr);
+          this.updateSyncBadge(false);
+        } finally {
+          this._isFlushing = false;
         }
-        this._isFlushing = false;
       };
 
       request.onerror = () => {
@@ -3899,7 +3953,8 @@ class DatabaseEngine {
 
   // Supabase Realtime para que todos los dispositivos reflejen cambios instantáneamente
   setupRealtimeSubscriptions() {
-    if (!AppState.supabaseClient) return;
+    if (!AppState.supabaseClient || this._realtimeSubscribed) return;
+    this._realtimeSubscribed = true;
 
     try {
       const channel = AppState.supabaseClient
@@ -3908,8 +3963,12 @@ class DatabaseEngine {
           'postgres_changes',
           { event: '*', schema: 'public', table: 'registros_cajas' },
           (payload) => {
-            console.log('⚡ Realtime: cambio en registros_cajas detectado:', payload);
-            this.loadTodayScans();
+            // Debounce de 1s para agrupar ráfagas de lecturas simultáneas sin saturar la red
+            if (this._realtimeTodayTimer) clearTimeout(this._realtimeTodayTimer);
+            this._realtimeTodayTimer = setTimeout(() => {
+              console.log('⚡ Realtime: sincronizando escaneos de hoy tras cambios:', payload?.eventType);
+              this.loadTodayScans(false);
+            }, 1000);
           }
         )
         .on(
@@ -3951,8 +4010,8 @@ class DatabaseEngine {
     }
   }
 
-  // Cargar estadísticas de hoy y globales desde Supabase
-  async loadTodayScans() {
+  // Cargar estadísticas de hoy (y opcionalmente históricos) desde Supabase
+  async loadTodayScans(includeHistorical = false) {
     if (this._isLoadingToday) return;
     this._isLoadingToday = true;
     const today = new Date();
@@ -3973,6 +4032,9 @@ class DatabaseEngine {
 
         if (!todayErr && todayData) {
           AppState.todayScans = todayData;
+          if (typeof PickingCatalogConfig !== 'undefined') {
+            PickingCatalogConfig.rebuildCorrelativoIndex('dia');
+          }
         }
 
         // 2. Últimos escaneos globales recientes (para mostrar actividad real si hoy aún no se escaneó)
@@ -3986,8 +4048,11 @@ class DatabaseEngine {
           AppState.recentScans = recentData;
         }
 
-        // 3. Totales acumulados históricos en el sistema
-        await this.loadHistoricalTotals();
+        // 3. Totales acumulados históricos solo al iniciar o cuando se solicite explícitamente
+        if (includeHistorical || !this._historicalLoadedOnce) {
+          await this.loadHistoricalTotals();
+          this._historicalLoadedOnce = true;
+        }
 
         // 4. Actualizar interfaces
         updateAllDashboardStats();
@@ -4042,6 +4107,9 @@ class DatabaseEngine {
           }
         });
         AppState.employeeBoxTotals = empTotals;
+        if (typeof PickingCatalogConfig !== 'undefined') {
+          PickingCatalogConfig.rebuildCorrelativoIndex('historico');
+        }
       }
     } catch (err) {
       console.warn('Error calculando totales históricos:', err);
@@ -4324,6 +4392,17 @@ function handleBarcodeScanned(barcode, options = {}) {
   if (Array.isArray(AppState.historicalScansMeta)) {
     AppState.historicalScansMeta.unshift(newRecord);
   }
+  if (typeof PickingCatalogConfig !== 'undefined') {
+    PickingCatalogConfig.indexCorrelativoRecord(newRecord);
+  }
+  AppState.totalHistoricalScans = (AppState.totalHistoricalScans || 0) + 1;
+  if (matchedEmployee) {
+    if (!AppState.employeeBoxTotals) AppState.employeeBoxTotals = {};
+    if (matchedEmployee.id) AppState.employeeBoxTotals[matchedEmployee.id] = (AppState.employeeBoxTotals[matchedEmployee.id] || 0) + 1;
+    if (parsed.empCode) AppState.employeeBoxTotals[parsed.empCode] = (AppState.employeeBoxTotals[parsed.empCode] || 0) + 1;
+    const empNameKey = (matchedEmployee.nombre_completo || '').toLowerCase().trim();
+    if (empNameKey) AppState.employeeBoxTotals[empNameKey] = (AppState.employeeBoxTotals[empNameKey] || 0) + 1;
+  }
 
   // Guardar en la base de datos (Supabase + IndexedDB) y actualizar estado
   DB.recordScan(newRecord);
@@ -4404,6 +4483,9 @@ async function deleteSingleScan(scanId) {
   AppState.todayScans = (AppState.todayScans || []).filter(s => s.id !== scanId);
   AppState.recentScans = (AppState.recentScans || []).filter(s => s.id !== scanId);
   AppState.historicalScansMeta = (AppState.historicalScansMeta || []).filter(s => s.id !== scanId);
+  if (typeof PickingCatalogConfig !== 'undefined') {
+    PickingCatalogConfig.rebuildCorrelativoIndex('both');
+  }
   updateAllDashboardStats();
   renderLiveScansList();
 
