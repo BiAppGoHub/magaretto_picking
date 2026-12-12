@@ -600,6 +600,7 @@ const PickingCatalogConfig = window.PickingCatalogConfig = {
 
   _todayCorrIndex: new Map(),
   _histCorrIndex: new Map(),
+  _sessionCorrGuard: new Map(),
 
   _buildCorrelativoKey(rec) {
     if (!rec || rec.es_prueba) return null;
@@ -631,6 +632,19 @@ const PickingCatalogConfig = window.PickingCatalogConfig = {
         const key = this._buildCorrelativoKey(rec);
         if (key && !map.has(key)) map.set(key, rec);
       });
+      // Preservar registros locales recién escaneados cuyo INSERT o refresco siga en curso
+      const now = Date.now();
+      this._sessionCorrGuard.forEach((entry, key) => {
+        if (!entry || !entry.record) return;
+        const ageMs = now - (entry.recordedAt || 0);
+        if (ageMs > 24 * 60 * 60 * 1000) {
+          this._sessionCorrGuard.delete(key);
+          return;
+        }
+        if (!map.has(key)) {
+          map.set(key, entry.record);
+        }
+      });
       this._todayCorrIndex = map;
     }
     if (scope === 'historico' || scope === 'both') {
@@ -648,6 +662,19 @@ const PickingCatalogConfig = window.PickingCatalogConfig = {
     if (!key) return;
     if (!this._todayCorrIndex.has(key)) this._todayCorrIndex.set(key, rec);
     if (!this._histCorrIndex.has(key)) this._histCorrIndex.set(key, rec);
+    if (!this._sessionCorrGuard.has(key)) {
+      this._sessionCorrGuard.set(key, { record: rec, recordedAt: Date.now() });
+    }
+  },
+
+  clearCorrelativoGuard(empCode, correlativo) {
+    const normEmp = String(empCode || '').replace(/\D/g, '').padStart(4, '0');
+    const normCorr = String(correlativo || '').trim().toUpperCase();
+    if (!normEmp || !normCorr) return;
+    const key = `${normEmp}__${normCorr}`;
+    this._sessionCorrGuard.delete(key);
+    this._todayCorrIndex.delete(key);
+    this._histCorrIndex.delete(key);
   },
 
   findDuplicateCorrelativo(empCode, correlativo) {
@@ -659,8 +686,19 @@ const PickingCatalogConfig = window.PickingCatalogConfig = {
     if (!normEmp || !normCorr) return null;
 
     const key = `${normEmp}__${normCorr}`;
+    const guardHit = this._sessionCorrGuard.get(key);
+    if (guardHit && guardHit.record) return guardHit.record;
+
     const todayHit = this._todayCorrIndex.get(key);
     if (todayHit) return todayHit;
+
+    // Respaldo directo sobre todayScans por si aún no se reindexó
+    const directToday = (AppState.todayScans || []).find(rec => this._buildCorrelativoKey(rec) === key);
+    if (directToday) {
+      this._todayCorrIndex.set(key, directToday);
+      return directToday;
+    }
+
     if (scope === 'historico') {
       return this._histCorrIndex.get(key) || null;
     }
@@ -1913,6 +1951,11 @@ const BoxReturnManager = window.BoxReturnManager = {
       AppState.todayScans = (AppState.todayScans || []).filter(s => !idsToDelete.has(s.id) && String(s.codigo_barra_leido || '').toUpperCase() !== normCode);
       AppState.recentScans = (AppState.recentScans || []).filter(s => !idsToDelete.has(s.id) && String(s.codigo_barra_leido || '').toUpperCase() !== normCode);
       AppState.historicalScansMeta = (AppState.historicalScansMeta || []).filter(s => !idsToDelete.has(s.id) && String(s.codigo_barra_leido || '').toUpperCase() !== normCode);
+
+      if (typeof PickingCatalogConfig !== 'undefined') {
+        PickingCatalogConfig.clearCorrelativoGuard(parsed.empCode, parsed.correlativo);
+        PickingCatalogConfig.rebuildCorrelativoIndex('both');
+      }
 
       if (typeof MultiZoneScannerManager !== 'undefined' && MultiZoneScannerManager.lastTimeByScopeKey) {
         Object.keys(MultiZoneScannerManager.lastTimeByScopeKey).forEach(k => {
@@ -4717,6 +4760,7 @@ const MobileCameraScanner = {
 // ==============================================================================
 class DatabaseEngine {
   constructor() {
+    this._pendingCloudScans = new Map();
     this.initSupabaseClient();
     this.initIndexedDb();
     this.startSyncWorker();
@@ -5063,14 +5107,19 @@ class DatabaseEngine {
 
   // Guardar un nuevo escaneo de caja
   async recordScan(scanRecord) {
-    // 1. Guardar en memoria para UI instantánea
+    // 1. Guardar en memoria y proteger contra sobreescrituras del polling mientras sube a Supabase
+    if (scanRecord && scanRecord.id) {
+      this._pendingCloudScans.set(scanRecord.id, { record: scanRecord, createdAt: Date.now() });
+    }
     AppState.todayScans.unshift(scanRecord);
     AppState.recentScans.unshift(scanRecord);
     if (AppState.recentScans.length > 30) AppState.recentScans.pop();
 
     // 2. Si hay conexión a Supabase, enviar directamente
     if (AppState.supabaseConnected && AppState.supabaseClient) {
+      const tempId = scanRecord?.id;
       const ok = await this.pushScanToSupabase(scanRecord);
+      if (tempId) this._pendingCloudScans.delete(tempId);
       if (!ok) {
         // Solo si falla la red, encolar en IndexedDB
         this.enqueueScanForSync(scanRecord);
@@ -5398,7 +5447,28 @@ class DatabaseEngine {
         );
 
         if (!todayErr && todayData) {
-          AppState.todayScans = todayData;
+          // Conservar escaneos locales aún en vuelo hacia Supabase para no borrar duplicados ni parpadear contadores
+          const mergedToday = [...todayData];
+          const existingIds = new Set(mergedToday.map(r => r && r.id).filter(Boolean));
+          const nowTs = Date.now();
+          if (this._pendingCloudScans && this._pendingCloudScans.size > 0) {
+            this._pendingCloudScans.forEach((entry, tempId) => {
+              if (!entry || !entry.record || (nowTs - (entry.createdAt || 0) > 60000)) {
+                this._pendingCloudScans.delete(tempId);
+                return;
+              }
+              const rec = entry.record;
+              if (rec.fecha_dia && !targetDates.includes(rec.fecha_dia)) return;
+              const alreadyInCloud = (rec.id && existingIds.has(rec.id)) || mergedToday.some(r =>
+                r.codigo_barra_leido === rec.codigo_barra_leido &&
+                r.fecha_hora === rec.fecha_hora
+              );
+              if (!alreadyInCloud) {
+                mergedToday.unshift(rec);
+              }
+            });
+          }
+          AppState.todayScans = mergedToday;
           if (typeof PickingCatalogConfig !== 'undefined') {
             PickingCatalogConfig.rebuildCorrelativoIndex('dia');
           }
@@ -5489,7 +5559,15 @@ const DB = new DatabaseEngine();
 // ==============================================================================
 // GESTOR DE CARTEL MODAL DE ALERTA: CAJA DUPLICADA (PICKING DUPLICADO)
 // ==============================================================================
+function isGalponQuietDuplicateMode() {
+  const u = (typeof AppState !== 'undefined' && AppState.currentUser) ? AppState.currentUser : null;
+  if (!u) return false;
+  const uname = String(u.username || '').trim().toLowerCase();
+  return uname === 'galpon' || u.rol === 'Admin Escáneres';
+}
+
 function showDuplicateAlertModal(barcode10d, duplicateRecord, parsed) {
+  if (isGalponQuietDuplicateMode()) return;
   const modal = document.getElementById('duplicateAlertModal');
   if (!modal) return;
 
@@ -5629,6 +5707,7 @@ function handleBarcodeScanned(barcode, options = {}) {
     if (APP_CONFIG.MODO_PRUEBA) {
       return;
     }
+    const quietGalpon = isGalponQuietDuplicateMode();
     AudioPlayer.playDuplicateAlertSound();
     if (typeof MultiZoneScannerManager !== 'undefined') {
       MultiZoneScannerManager.notifyZoneResult(resolved.zoneId, resolved.scannerId, 'duplicate');
@@ -5636,7 +5715,9 @@ function handleBarcodeScanned(barcode, options = {}) {
     const tolLabel = dupInfo.toleranceMs < 1000 ? `${dupInfo.toleranceMs}ms` : `${(dupInfo.toleranceMs / 1000).toFixed(1)}s`;
     const remainLabel = dupInfo.remainingMs < 1000 ? `${dupInfo.remainingMs}ms` : `${dupInfo.remainingSec}s`;
     triggerHeroFlash('duplicate', cleanCode, `Rebote bloqueado en ${resolved.zoneName} (hace ${dupInfo.elapsedSec}s)`, null, 0, 0, currentDate, parsed, resolved);
-    showToast(`⚠️ ${resolved.zoneName} (${tolLabel}): Espera ${remainLabel} para repetir ${cleanCode} en esa zona.`, 'warning');
+    if (!quietGalpon) {
+      showToast(`⚠️ ${resolved.zoneName} (${tolLabel}): Espera ${remainLabel} para repetir ${cleanCode} en esa zona.`, 'warning');
+    }
     return;
   }
 
@@ -5720,13 +5801,16 @@ function handleBarcodeScanned(barcode, options = {}) {
   if (!APP_CONFIG.MODO_PRUEBA && !options.ignoreDuplicate && parsed.correlativo) {
     const dupCorrRecord = PickingCatalogConfig.findDuplicateCorrelativo(parsed.empCode, parsed.correlativo);
     if (dupCorrRecord) {
+      const quietGalpon = isGalponQuietDuplicateMode();
       AudioPlayer.playDuplicateAlertSound();
       if (typeof MultiZoneScannerManager !== 'undefined') {
         MultiZoneScannerManager.notifyZoneResult(resolved.zoneId, resolved.scannerId, 'duplicate');
       }
-      showDuplicateAlertModal(cleanCode, dupCorrRecord, parsed);
+      if (!quietGalpon) {
+        showDuplicateAlertModal(cleanCode, dupCorrRecord, parsed);
+        showToast(`🚫 Duplicado bloqueado: ${matchedEmployee.nombre_completo} (${parsed.empCode}) ya registró el correlativo #${parsed.correlativo}.`, 'error');
+      }
       triggerHeroFlash('duplicate', cleanCode, `Correlativo #${parsed.correlativo} duplicado para ${matchedEmployee.nombre_completo}`, matchedEmployee, 0, 0, currentDate, parsed, resolved);
-      showToast(`🚫 Duplicado bloqueado: ${matchedEmployee.nombre_completo} (${parsed.empCode}) ya registró el correlativo #${parsed.correlativo}.`, 'error');
       return;
     }
   }
@@ -6054,6 +6138,10 @@ async function deleteSingleScan(scanId) {
   AppState.recentScans = (AppState.recentScans || []).filter(s => s.id !== scanId);
   AppState.historicalScansMeta = (AppState.historicalScansMeta || []).filter(s => s.id !== scanId);
   if (typeof PickingCatalogConfig !== 'undefined') {
+    if (scan) {
+      const det = PickingCatalogConfig.extractRecordDetails(scan);
+      PickingCatalogConfig.clearCorrelativoGuard(det.empCode, det.correlativo);
+    }
     PickingCatalogConfig.rebuildCorrelativoIndex('both');
   }
   updateAllDashboardStats();
