@@ -27,7 +27,7 @@
     (function() {
       try {
         const isSecureOrLocal = window.location.protocol === 'https:' || window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
-        const TARGET_VERSION = 'v3.24.0';
+        const TARGET_VERSION = 'v3.25.0';
         if (localStorage.getItem('magaretto_ui_version') !== TARGET_VERSION) {
           localStorage.setItem('magaretto_ui_version', TARGET_VERSION);
           localStorage.setItem('magaretto_theme', 'dark');
@@ -98,7 +98,7 @@
   </script>
 
   <!-- Custom Styles -->
-  <link rel="stylesheet" href="styles.css?v=3.23.0">
+  <link rel="stylesheet" href="styles.css?v=3.24.0">
 
   <!-- Estilos embebidos de máxima prioridad: Filtros de Dashboard Finca en una sola línea horizontal -->
   <style id="dash-finca-filters-inline-style">
@@ -272,7 +272,7 @@
       <nav class="sidebar-nav" id="mainNavTabs" role="tablist">
         <div class="sidebar-group" data-sidebar-group="operacion">
           <span class="sidebar-group-label">Operación</span>
-          <button class="nav-tab active" data-tab="tab-scanner" data-roles="Administrador,Ejecutivo,RRHH,Usuario" role="tab" title="Estación Escáner">
+          <button class="nav-tab active" data-tab="tab-scanner" data-roles="Administrador,Admin Escáneres,Ejecutivo,RRHH,Usuario" role="tab" title="Estación Escáner">
             <span class="nav-tab-main">
               <i class="fa-solid fa-barcode"></i>
               <span class="nav-tab-label">Estación Escáner</span>
@@ -282,7 +282,7 @@
               <kbd class="ui-kbd">⌘1</kbd>
             </span>
           </button>
-          <button class="nav-tab" data-tab="tab-waste" data-roles="Administrador,Ejecutivo,RRHH,Usuario" role="tab" title="Descarte">
+          <button class="nav-tab" data-tab="tab-waste" data-roles="Administrador,Admin Escáneres,Ejecutivo,RRHH,Usuario" role="tab" title="Descarte">
             <span class="nav-tab-main">
               <i class="fa-solid fa-trash-can"></i>
               <span class="nav-tab-label">Descarte</span>
@@ -295,7 +295,7 @@
 
         <div class="sidebar-group" data-sidebar-group="analisis">
           <span class="sidebar-group-label">Análisis y RRHH</span>
-          <button class="nav-tab" data-tab="tab-dashboard" data-roles="Administrador,Ejecutivo,RRHH,Usuario" role="tab" title="Tablero / Dashboard">
+          <button class="nav-tab" data-tab="tab-dashboard" data-roles="Administrador,Admin Escáneres,Ejecutivo,RRHH,Usuario" role="tab" title="Tablero / Dashboard">
             <span class="nav-tab-main">
               <i class="fa-solid fa-chart-pie"></i>
               <span class="nav-tab-label">Tablero / Dashboard</span>
@@ -304,7 +304,7 @@
               <kbd class="ui-kbd">⌘3</kbd>
             </span>
           </button>
-          <button class="nav-tab" data-tab="tab-production" data-roles="Administrador,Ejecutivo,RRHH" role="tab" title="Producción en Vivo">
+          <button class="nav-tab" data-tab="tab-production" data-roles="Administrador,Admin Escáneres,Ejecutivo,RRHH" role="tab" title="Producción en Vivo">
             <span class="nav-tab-main">
               <i class="fa-solid fa-chart-line"></i>
               <span class="nav-tab-label">Producción en Vivo</span>
@@ -313,7 +313,7 @@
               <kbd class="ui-kbd">⌘4</kbd>
             </span>
           </button>
-          <a class="nav-tab nav-tab-external" id="navBtnVistaTv" href="tv.html" target="_blank" rel="noopener noreferrer" data-roles="Administrador,Ejecutivo,RRHH,Usuario" title="Vista TV en Vivo (Abrir en otra pestaña)">
+          <a class="nav-tab nav-tab-external" id="navBtnVistaTv" href="tv.html" target="_blank" rel="noopener noreferrer" data-roles="Administrador,Admin Escáneres,Ejecutivo,RRHH,Usuario" title="Vista TV en Vivo (Abrir en otra pestaña)">
             <span class="nav-tab-main">
               <i class="fa-solid fa-tv"></i>
               <span class="nav-tab-label">Vista TV (En Vivo)</span>
@@ -322,7 +322,7 @@
               <i class="fa-solid fa-arrow-up-right-from-square nav-external-icon" aria-hidden="true"></i>
             </span>
           </a>
-          <button class="nav-tab" data-tab="tab-employees" data-roles="Administrador,Ejecutivo,RRHH" role="tab" title="Personal">
+          <button class="nav-tab" data-tab="tab-employees" data-roles="Administrador,Admin Escáneres,Ejecutivo,RRHH" role="tab" title="Personal">
             <span class="nav-tab-main">
               <i class="fa-solid fa-users"></i>
               <span class="nav-tab-label">Personal</span>
@@ -331,7 +331,7 @@
               <kbd class="ui-kbd">⌘5</kbd>
             </span>
           </button>
-          <button class="nav-tab" data-tab="tab-labels" data-roles="Administrador,Ejecutivo,RRHH,Usuario" role="tab" title="Etiquetas y Códigos de Barra">
+          <button class="nav-tab" data-tab="tab-labels" data-roles="Administrador,Admin Escáneres,Ejecutivo,RRHH,Usuario" role="tab" title="Etiquetas y Códigos de Barra">
             <span class="nav-tab-main">
               <i class="fa-solid fa-print"></i>
               <span class="nav-tab-label">Etiquetas y Códigos</span>
@@ -340,7 +340,7 @@
               <span class="badge-status-dot info" style="margin-right:2px;"></span>
             </span>
           </button>
-          <button class="nav-tab" data-tab="tab-payroll" data-roles="Administrador,Ejecutivo,RRHH" role="tab" title="Liquidación RRHH">
+          <button class="nav-tab" data-tab="tab-payroll" data-roles="Administrador,Admin Escáneres,Ejecutivo,RRHH" role="tab" title="Liquidación RRHH">
             <span class="nav-tab-main">
               <i class="fa-solid fa-money-bill-wave"></i>
               <span class="nav-tab-label">Liquidación RRHH</span>
@@ -349,7 +349,7 @@
               <kbd class="ui-kbd">⌘6</kbd>
             </span>
           </button>
-          <button class="nav-tab" data-tab="tab-asistencia" data-roles="Administrador,Ejecutivo,RRHH,Encargado Finca,Finca,Operador Finca,Usuario" role="tab" title="Asistencia Personal">
+          <button class="nav-tab" data-tab="tab-asistencia" data-roles="Administrador,Admin Escáneres,Ejecutivo,RRHH,Encargado Finca,Finca,Operador Finca,Usuario" role="tab" title="Asistencia Personal">
             <span class="nav-tab-main">
               <i class="fa-solid fa-user-clock"></i>
               <span class="nav-tab-label">Asistencia Personal</span>
@@ -362,7 +362,7 @@
 
         <div class="sidebar-group" data-sidebar-group="finca">
           <span class="sidebar-group-label">Módulo Finca</span>
-          <button class="nav-tab" data-tab="tab-finca-dashboard" data-roles="Administrador,Encargado Finca,Ejecutivo,Finca,Operador Finca" role="tab" title="Dashboard Estadístico de Finca">
+          <button class="nav-tab" data-tab="tab-finca-dashboard" data-roles="Administrador,Admin Escáneres,Encargado Finca,Ejecutivo,Finca,Operador Finca" role="tab" title="Dashboard Estadístico de Finca">
             <span class="nav-tab-main">
               <i class="fa-solid fa-chart-pie"></i>
               <span class="nav-tab-label">Dashboard Finca</span>
@@ -372,7 +372,7 @@
               <kbd class="ui-kbd">⌘7</kbd>
             </span>
           </button>
-          <button class="nav-tab" data-tab="tab-finca-movimientos" data-roles="Administrador,Encargado Finca,Finca,Operador Finca" role="tab" title="Cosecha y Envíos Finca">
+          <button class="nav-tab" data-tab="tab-finca-movimientos" data-roles="Administrador,Admin Escáneres,Encargado Finca,Finca,Operador Finca" role="tab" title="Cosecha y Envíos Finca">
             <span class="nav-tab-main">
               <i class="fa-solid fa-wheat-awn"></i>
               <span class="nav-tab-label">Cosecha y Envíos</span>
@@ -382,7 +382,7 @@
               <kbd class="ui-kbd">⌘8</kbd>
             </span>
           </button>
-          <button class="nav-tab" data-tab="tab-finca-liquidaciones" data-roles="Administrador,Encargado Finca,RRHH" role="tab" title="Liquidaciones Finca">
+          <button class="nav-tab" data-tab="tab-finca-liquidaciones" data-roles="Administrador,Admin Escáneres,Encargado Finca,RRHH" role="tab" title="Liquidaciones Finca">
             <span class="nav-tab-main">
               <i class="fa-solid fa-file-invoice-dollar"></i>
               <span class="nav-tab-label">Liquidaciones</span>
@@ -391,7 +391,7 @@
               <kbd class="ui-kbd">⌘9</kbd>
             </span>
           </button>
-          <button class="nav-tab" data-tab="tab-finca-maestros" data-roles="Administrador,Encargado Finca" role="tab" title="Productores y Fleteros">
+          <button class="nav-tab" data-tab="tab-finca-maestros" data-roles="Administrador,Admin Escáneres,Encargado Finca" role="tab" title="Productores y Fleteros">
             <span class="nav-tab-main">
               <i class="fa-solid fa-truck-ramp-box"></i>
               <span class="nav-tab-label">Productores / Fleteros</span>
@@ -404,7 +404,7 @@
 
         <div class="sidebar-group" data-sidebar-group="sistema">
           <span class="sidebar-group-label">Sistema</span>
-          <button class="nav-tab" data-tab="tab-users" data-roles="Administrador" role="tab" style="display:none;" title="Usuarios">
+          <button class="nav-tab" data-tab="tab-users" data-roles="Administrador,Admin Escáneres" role="tab" style="display:none;" title="Usuarios">
             <span class="nav-tab-main">
               <i class="fa-solid fa-user-shield"></i>
               <span class="nav-tab-label">Usuarios</span>
@@ -413,7 +413,7 @@
               <kbd class="ui-kbd">⌘7</kbd>
             </span>
           </button>
-          <button class="nav-tab" data-tab="tab-settings" data-roles="Administrador,Ejecutivo,RRHH" role="tab" title="Configuración">
+          <button class="nav-tab" data-tab="tab-settings" data-roles="Administrador,Admin Escáneres,Ejecutivo,RRHH" role="tab" title="Configuración">
             <span class="nav-tab-main">
               <i class="fa-solid fa-gear"></i>
               <span class="nav-tab-label">Configuración</span>
@@ -455,7 +455,7 @@
 
         <!-- Versión Opcional -->
         <div class="sidebar-version">
-          <span>v3.24.0</span>
+          <span>v3.25.0</span>
         </div>
 
         <!-- Botón de Cerrar Sesión -->
@@ -490,7 +490,7 @@
 
         <div class="topbar-right">
           <!-- Botón Devolución / Control de Peso (Solo Administrativos) -->
-          <button type="button" class="btn-topbar-test-mode" id="btnTopbarReturnBox" data-roles-action="Administrador,Ejecutivo,RRHH" style="display:none; background:rgba(245,158,11,0.16); color:#fbbf24; border:1px solid rgba(245,158,11,0.45); gap:6px;" title="Control de Peso: Escanear caja con bajo peso, ver empacador, borrar escaneo y marcar devolución">
+          <button type="button" class="btn-topbar-test-mode" id="btnTopbarReturnBox" data-roles-action="Administrador,Admin Escáneres,Ejecutivo,RRHH" style="display:none; background:rgba(245,158,11,0.16); color:#fbbf24; border:1px solid rgba(245,158,11,0.45); gap:6px;" title="Control de Peso: Escanear caja con bajo peso, ver empacador, borrar escaneo y marcar devolución">
             <i class="fa-solid fa-scale-unbalanced"></i>
             <span class="hide-mobile">Devolver Caja</span>
             <span id="returnPendingBadgeTop" class="ui-badge ui-badge-warning" style="display:none; padding:1px 6px; font-size:11px; font-weight:800;">0</span>
@@ -610,7 +610,7 @@
                 <button type="button" class="btn-manual-scan-compact" id="btnManualRegisterModal" title="Colocar caja manualmente si la etiqueta está rota">
                   <i class="fa-solid fa-hand"></i> Colocar manualmente
                 </button>
-                <button type="button" class="btn-manual-scan-compact" id="btnScannerReturnBox" data-roles-action="Administrador,Ejecutivo,RRHH" style="display:none; background:rgba(245,158,11,0.18); color:#fbbf24; border-color:rgba(245,158,11,0.45);" title="Escanear caja por bajo peso para ver empacador, borrar escaneo y devolverla">
+                <button type="button" class="btn-manual-scan-compact" id="btnScannerReturnBox" data-roles-action="Administrador,Admin Escáneres,Ejecutivo,RRHH" style="display:none; background:rgba(245,158,11,0.18); color:#fbbf24; border-color:rgba(245,158,11,0.45);" title="Escanear caja por bajo peso para ver empacador, borrar escaneo y devolverla">
                   <i class="fa-solid fa-scale-unbalanced"></i> Devolver Caja
                   <span id="returnPendingBadgeScanner" class="ui-badge ui-badge-warning" style="display:none; padding:1px 6px; font-size:11px; font-weight:800; margin-left:4px;">0</span>
                 </button>
@@ -664,10 +664,10 @@
                   <button type="button" class="btn-test-simultaneous" id="btnTestSimultaneousScans" title="Simula el escaneo simultáneo del mismo código en Zona 1 y Zona 2">
                     <i class="fa-solid fa-bolt"></i> Probar Simultáneo (2 Zonas)
                   </button>
-                  <button type="button" class="btn-reconnect-scanners" id="btnReconnectScanners" onclick="MultiZoneScannerManager.autoConnectSerialPorts()" title="Reconectar automáticamente los escáneres USB-COM guardados">
+                  <button type="button" class="btn-reconnect-scanners" id="btnReconnectScanners" data-roles-action="Admin Escáneres" onclick="MultiZoneScannerManager.autoConnectSerialPorts()" title="Reconectar automáticamente los escáneres USB-COM guardados">
                     <i class="fa-solid fa-rotate"></i> Reconectar Escáneres
                   </button>
-                  <button type="button" class="btn-disconnect-all" id="btnDisconnectAllScanners" onclick="MultiZoneScannerManager.disconnectAllScanners()" title="Desconectar todos los puertos COM vinculados">
+                  <button type="button" class="btn-disconnect-all" id="btnDisconnectAllScanners" data-roles-action="Admin Escáneres" onclick="MultiZoneScannerManager.disconnectAllScanners()" title="Desconectar todos los puertos COM vinculados">
                     <i class="fa-solid fa-link-slash"></i> Desconectar Escáneres
                   </button>
                 </div>
@@ -2357,10 +2357,10 @@
                   <button type="button" class="btn-secondary btn-xs" id="btnSyncRemoteScanners" title="Actualizar estado de escáneres desde Supabase">
                     <i class="fa-solid fa-rotate"></i> Sincronizar
                   </button>
-                  <button type="button" class="btn-secondary btn-xs" id="btnClearLocalScannersCfg" title="Desconectar y limpiar puertos COM guardados en este equipo">
+                  <button type="button" class="btn-secondary btn-xs" id="btnClearLocalScannersCfg" data-roles-action="Admin Escáneres" title="Desconectar y limpiar puertos COM guardados en este equipo">
                     <i class="fa-solid fa-broom"></i> Limpiar locales
                   </button>
-                  <button type="button" class="btn-secondary btn-xs" id="btnClearRemoteScanners" title="Limpiar estaciones antiguas guardadas en Supabase">
+                  <button type="button" class="btn-secondary btn-xs" id="btnClearRemoteScanners" data-roles-action="Admin Escáneres" title="Limpiar estaciones antiguas guardadas en Supabase">
                     <i class="fa-solid fa-trash-can"></i> Limpiar remotos
                   </button>
                 </div>
@@ -2533,7 +2533,7 @@
             <div class="section-title-group">
               <div class="card-icon-badge"><i class="fa-solid fa-user-shield"></i></div>
               <h2 class="section-heading-text">Gestión de Usuarios y Permisos</h2>
-              <span class="ui-badge ui-badge-violet">Exclusivo Administrador</span>
+              <span class="ui-badge ui-badge-violet">Exclusivo Administración</span>
             </div>
             <button type="button" class="btn-primary" id="btnNewUserModal">
               <i class="fa-solid fa-user-plus"></i> Nuevo Usuario
@@ -3812,6 +3812,7 @@
               <option value="Encargado Finca">Encargado Finca (Gestión completa Cosechas y Liquidaciones Finca)</option>
               <option value="Finca">Operador Finca (Carga de Cosecha, Pesadas y Envíos Finca)</option>
               <option value="Administrador">Administrador (Control total Planta + Finca + Gestión de usuarios)</option>
+              <option value="Admin Escáneres">Admin Escáneres (Todo lo de Admin + único que conecta/desconecta escáneres)</option>
             </select>
           </div>
 
@@ -4736,6 +4737,6 @@
 
   <!-- Script de la Aplicación -->
   <script src="labels.js?v=1.0.9"></script>
-  <script src="app.js?v=3.26.0"></script>
+  <script src="app.js?v=3.27.0"></script>
 </body>
 </html>

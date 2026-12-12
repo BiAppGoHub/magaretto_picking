@@ -153,7 +153,7 @@ CREATE INDEX IF NOT EXISTS idx_finca_mov_remito ON public.finca_movimientos (num
 -- Permitir roles específicos de Finca
 ALTER TABLE public.usuarios_sistema DROP CONSTRAINT IF EXISTS usuarios_sistema_rol_check;
 ALTER TABLE public.usuarios_sistema ADD CONSTRAINT usuarios_sistema_rol_check 
-    CHECK (rol IN ('Administrador', 'Ejecutivo', 'RRHH', 'Usuario', 'Encargado Finca', 'Finca', 'Operador Finca'));
+    CHECK (rol IN ('Administrador', 'Admin Escáneres', 'Ejecutivo', 'RRHH', 'Usuario', 'Encargado Finca', 'Finca', 'Operador Finca'));
 
 -- 8. POLÍTICAS ROW LEVEL SECURITY (RLS)
 ALTER TABLE public.finca_origenes ENABLE ROW LEVEL SECURITY;

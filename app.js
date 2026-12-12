@@ -91,7 +91,15 @@ const AppState = window.AppState = {
   }
 };
 
-// Usuarios iniciales del sistema (Roles: Administrador, Ejecutivo, RRHH, Usuario, Encargado Finca, Finca)
+function isAdminLikeRole(role) {
+  return role === 'Administrador' || role === 'Admin Escáneres';
+}
+
+function canManageScannersRole(role) {
+  return role === 'Admin Escáneres';
+}
+
+// Usuarios iniciales del sistema (Roles: Administrador, Admin Escáneres, Ejecutivo, RRHH, Usuario, Encargado Finca, Finca)
 const DEFAULT_SYSTEM_USERS = [
   {
     id: 'user-nico',
@@ -2349,6 +2357,10 @@ const MultiZoneScannerManager = {
   _cloudSyncTimer: null,
   _isSavingCloud: false,
 
+  canManageScanners() {
+    return Boolean(typeof AppState !== 'undefined' && AppState.currentUser && AppState.currentUser.rol === 'Admin Escáneres');
+  },
+
   getStationId() {
     try {
       let sid = localStorage.getItem(this.stationStorageKey);
@@ -2392,9 +2404,11 @@ const MultiZoneScannerManager = {
     if (typeof AppState !== 'undefined' && AppState.supabaseClient && AppState.supabaseConnected) {
       this.loadFromSupabase();
     }
-    // Programar reconexión con breve espera para que el sistema operativo y Chrome liberen puertos del reload anterior
+    // Programar reconexión con breve espera solo si la sesión actual tiene permiso Admin Escáneres
     if (this._reconnectTimeout) clearTimeout(this._reconnectTimeout);
-    this._reconnectTimeout = setTimeout(() => this.autoConnectSerialPorts(), 450);
+    if (this.canManageScanners()) {
+      this._reconnectTimeout = setTimeout(() => this.autoConnectSerialPorts(), 450);
+    }
   },
 
   setupUnloadCleanup() {
@@ -2408,7 +2422,7 @@ const MultiZoneScannerManager = {
     // Si el navegador postergó la apertura hasta una interacción del usuario, reconectar en el primer clic
     let gestureTriggered = false;
     document.addEventListener('click', () => {
-      if (gestureTriggered) return;
+      if (gestureTriggered || !this.canManageScanners()) return;
       const assignedCount = Object.keys(this.config.serialAssignments || {}).length;
       const connectedCount = Object.keys(this.serialConnections || {}).length;
       if (assignedCount > 0 && connectedCount < assignedCount) {
@@ -2861,7 +2875,7 @@ const MultiZoneScannerManager = {
     this._heartbeatInterval = setInterval(() => {
       const hasLocalActivity = Object.keys(this.serialConnections || {}).length > 0 ||
         Object.keys(this.config.serialAssignments || {}).length > 0;
-      if (hasLocalActivity && AppState.supabaseClient && AppState.supabaseConnected) {
+      if (this.canManageScanners() && hasLocalActivity && AppState.supabaseClient && AppState.supabaseConnected) {
         this.saveToSupabase({ silent: true });
       }
       this.renderRemoteStationsBanner();
@@ -3012,6 +3026,9 @@ const MultiZoneScannerManager = {
     if (lines.length === 0) {
       lines.push('<span>☁️ Sincronización con Supabase activa · Todavía no hay escáneres COM vinculados en ningún equipo.</span>');
     }
+    if (!this.canManageScanners()) {
+      lines.push('<div class="remote-station-line"><span class="remote-station-badge">🔒 Solo lectura</span> <span>Podés ver los escáneres conectados en tiempo real. Solo el rol <strong>Admin Escáneres</strong> puede conectar o desconectar puertos.</span></div>');
+    }
 
     textEl.innerHTML = lines.join('');
     banner.classList.toggle('has-remote-online', hasRemoteOnline);
@@ -3131,11 +3148,13 @@ const MultiZoneScannerManager = {
         }
       });
 
-      const localSnap = this.buildLocalStationSnapshot();
-      if (localSnap.connectedIds.length > 0 || localSnap.savedIds.length > 0) {
-        mergedStations[localSnap.stationId] = localSnap;
-      } else {
-        delete mergedStations[localSnap.stationId];
+      if (this.canManageScanners()) {
+        const localSnap = this.buildLocalStationSnapshot();
+        if (localSnap.connectedIds.length > 0 || localSnap.savedIds.length > 0) {
+          mergedStations[localSnap.stationId] = localSnap;
+        } else {
+          delete mergedStations[localSnap.stationId];
+        }
       }
 
       const sharedConfig = (options.includeSharedConfig || !existingDoc || !existingDoc.sharedConfig)
@@ -3187,6 +3206,10 @@ const MultiZoneScannerManager = {
   },
 
   async clearRemoteStations() {
+    if (!this.canManageScanners()) {
+      showToast('🔒 Solo el rol "Admin Escáneres" puede administrar o limpiar escáneres.', 'warning');
+      return;
+    }
     const myId = this.getStationId();
     const otherCount = Object.keys(this.remoteStations || {}).filter(k => k !== myId).length;
     if (otherCount === 0) {
@@ -3231,6 +3254,11 @@ const MultiZoneScannerManager = {
 
   async autoConnectSerialPorts() {
     if (!('serial' in navigator)) return;
+    if (!this.canManageScanners()) {
+      this.resetUnconnectedUI();
+      this.renderRemoteStationsBanner();
+      return;
+    }
     try {
       // Breve espera para asegurar que el sistema operativo y Chrome liberen los sockets COM del reload previo
       await new Promise(r => setTimeout(r, 450));
@@ -3434,51 +3462,76 @@ const MultiZoneScannerManager = {
   updateSerialUI(scannerId, isConnected, isSaved = false) {
     const btn = document.getElementById(`btnPairSerial_${scannerId}`);
     const pill = document.getElementById(`scannerPill${scannerId}`);
+    const canManage = this.canManageScanners();
     const remote = !isConnected ? this.getRemoteScannerState(scannerId) : null;
     const pfx = this.config.prefixes[scannerId] || `S${scannerId}`;
 
     if (btn) {
-      btn.classList.remove('paired', 'pairing', 'remote-paired', 'remote-saved');
+      btn.classList.remove('paired', 'pairing', 'remote-paired', 'remote-saved', 'is-readonly');
+      btn.disabled = !canManage;
+      if (!canManage) btn.classList.add('is-readonly');
+
       if (isConnected) {
         btn.classList.add('paired');
-        btn.innerHTML = `<i class="fa-solid fa-link-slash"></i> Desconectar COM ${scannerId}`;
-        btn.title = `Escáner ${scannerId} conectado en este equipo. Clic para desconectar.`;
+        btn.innerHTML = canManage
+          ? `<i class="fa-solid fa-link-slash"></i> Desconectar COM ${scannerId}`
+          : `<i class="fa-solid fa-circle-check"></i> COM ${scannerId} · En Línea`;
+        btn.title = canManage
+          ? `Escáner ${scannerId} conectado en este equipo. Clic para desconectar.`
+          : `Escáner ${scannerId} conectado en este equipo (solo lectura).`;
       } else if (remote && remote.state === 'online') {
         btn.classList.add('remote-paired');
         btn.innerHTML = `<i class="fa-solid fa-wifi"></i> COM ${scannerId} · En Línea`;
-        btn.title = `Escáner ${scannerId} conectado en ${remote.station.stationLabel} (${this.formatAgeLabel(remote.station.ageMs)}). Clic si deseás vincularlo en este equipo.`;
+        btn.title = canManage
+          ? `Escáner ${scannerId} conectado en ${remote.station.stationLabel} (${this.formatAgeLabel(remote.station.ageMs)}). Clic si deseás vincularlo en este equipo.`
+          : `Escáner ${scannerId} conectado en ${remote.station.stationLabel} (${this.formatAgeLabel(remote.station.ageMs)} · solo lectura).`;
       } else if (isSaved) {
         btn.innerHTML = `<i class="fa-solid fa-plug"></i> COM ${scannerId} (Guardado)`;
-        btn.title = `Escáner ${scannerId} asignado en este equipo. Clic para conectar o reasignar.`;
+        btn.title = canManage
+          ? `Escáner ${scannerId} asignado en este equipo. Clic para conectar o reasignar.`
+          : `Escáner ${scannerId} asignado en este equipo (solo Admin Escáneres puede conectar).`;
       } else if (remote && remote.state === 'saved') {
         btn.classList.add('remote-saved');
         btn.innerHTML = `<i class="fa-solid fa-cloud"></i> COM ${scannerId} · Otra PC`;
         btn.title = `Escáner ${scannerId} registrado en ${remote.station.stationLabel} (${this.formatAgeLabel(remote.station.ageMs)}).`;
       } else {
         btn.innerHTML = `<i class="fa-solid fa-plug"></i> COM ${scannerId}`;
-        btn.title = `Vincular puerto USB-COM para Escáner ${scannerId}`;
+        btn.title = canManage
+          ? `Vincular puerto USB-COM para Escáner ${scannerId}`
+          : `Escáner ${scannerId} desconectado (solo Admin Escáneres puede vincular).`;
       }
     }
     if (pill) {
-      pill.classList.remove('serial-connected', 'remote-connected', 'remote-saved');
+      pill.classList.remove('serial-connected', 'remote-connected', 'remote-saved', 'is-readonly');
+      if (!canManage) pill.classList.add('is-readonly');
       if (isConnected) {
         pill.classList.add('serial-connected');
-        pill.title = `Escáner ${scannerId} conectado (Web Serial local). Clic para desconectar.`;
+        pill.title = canManage
+          ? `Escáner ${scannerId} conectado (Web Serial local). Clic para desconectar.`
+          : `Escáner ${scannerId} conectado en tiempo real (solo lectura).`;
       } else if (remote && remote.state === 'online') {
         pill.classList.add('remote-connected');
         pill.title = `Escáner ${scannerId} conectado en ${remote.station.stationLabel} (Supabase · ${this.formatAgeLabel(remote.station.ageMs)})`;
       } else if (isSaved) {
-        pill.title = `Escáner ${scannerId} asignado a puerto COM local (Clic para reconectar)`;
+        pill.title = canManage
+          ? `Escáner ${scannerId} asignado a puerto COM local (Clic para reconectar)`
+          : `Escáner ${scannerId} asignado localmente (sin conexión activa)`;
       } else if (remote && remote.state === 'saved') {
         pill.classList.add('remote-saved');
         pill.title = `Escáner ${scannerId} registrado en ${remote.station.stationLabel} (inactivo ${this.formatAgeLabel(remote.station.ageMs)})`;
       } else {
-        pill.title = `Escáner ${scannerId} (Prefijo ${pfx} o Clic para conectar COM)`;
+        pill.title = canManage
+          ? `Escáner ${scannerId} (Prefijo ${pfx} o Clic para conectar COM)`
+          : `Escáner ${scannerId} (Prefijo ${pfx} · solo lectura)`;
       }
     }
   },
 
   async disconnectSerialScanner(scannerId) {
+    if (!this.canManageScanners()) {
+      showToast('🔒 Solo el rol "Admin Escáneres" puede desconectar escáneres.', 'warning');
+      return;
+    }
     const port = this.serialConnections[scannerId];
     const reader = this.serialReaders[scannerId];
 
@@ -3522,6 +3575,10 @@ const MultiZoneScannerManager = {
   },
 
   async disconnectAllScanners() {
+    if (!this.canManageScanners()) {
+      showToast('🔒 Solo el rol "Admin Escáneres" puede desconectar escáneres.', 'warning');
+      return;
+    }
     const connectedIds = Object.keys(this.serialConnections);
     const assignedIds = Object.keys(this.config.serialAssignments || {});
     const allIds = Array.from(new Set([...connectedIds, ...assignedIds]));
@@ -3540,6 +3597,10 @@ const MultiZoneScannerManager = {
   },
 
   async toggleSerialPairing(scannerId) {
+    if (!this.canManageScanners()) {
+      showToast('🔒 Solo lectura: únicamente el rol "Admin Escáneres" puede conectar o desconectar escáneres.', 'warning');
+      return;
+    }
     if (this.serialConnections[scannerId]) {
       if (confirm(`¿Desea desconectar el Escáner ${scannerId} del puerto COM?`)) {
         await this.disconnectSerialScanner(scannerId);
@@ -3556,6 +3617,17 @@ const MultiZoneScannerManager = {
   },
 
   async handlePillClick(scannerId) {
+    if (!this.canManageScanners()) {
+      const remote = this.getRemoteScannerState(scannerId);
+      const isLoc = !!this.serialConnections[scannerId];
+      const msg = isLoc
+        ? `Escáner ${scannerId} conectado localmente (solo lectura para tu rol).`
+        : (remote && remote.state === 'online'
+            ? `Escáner ${scannerId} conectado en ${remote.station.stationLabel} (solo lectura).`
+            : `🔒 Solo el rol "Admin Escáneres" puede conectar o desconectar escáneres.`);
+      showToast(msg, 'info');
+      return;
+    }
     if (this.serialConnections[scannerId]) {
       if (confirm(`El Escáner ${scannerId} está conectado por puerto COM.\n¿Desea desconectarlo?`)) {
         await this.disconnectSerialScanner(scannerId);
@@ -3572,6 +3644,10 @@ const MultiZoneScannerManager = {
   },
 
   async pairSerialScanner(scannerId) {
+    if (!this.canManageScanners()) {
+      showToast('🔒 Solo el rol "Admin Escáneres" puede conectar escáneres.', 'warning');
+      return;
+    }
     if (!('serial' in navigator)) {
       showToast('Web Serial requiere Chrome/Edge en HTTPS o localhost. En red local usá prefijos S1..S12 en las pistolas USB.', 'warning');
       return;
@@ -3672,20 +3748,22 @@ const MultiZoneScannerManager = {
         const duplicateScope = document.getElementById('cfgDuplicateScope')?.value || 'zone';
         const autoRouteSimultaneous = document.getElementById('cfgAutoRouteNoPrefix')?.checked !== false;
 
-        // Registrar explícitamente todos los puertos COM activos en la configuración a guardar
-        if (!this.config.serialAssignments) this.config.serialAssignments = {};
-        const allPorts = ('serial' in navigator) ? await navigator.serial.getPorts().catch(() => []) : [];
-        for (const id in this.serialConnections) {
-          const port = this.serialConnections[id];
-          let portIdx = allPorts.indexOf(port);
-          if (portIdx === -1) portIdx = Number(id) - 1;
-          const info = (port.getInfo && typeof port.getInfo === 'function') ? port.getInfo() : {};
-          this.config.serialAssignments[id] = {
-            portIndex: portIdx >= 0 ? portIdx : 0,
-            usbVendorId: info.usbVendorId || 0,
-            usbProductId: info.usbProductId || 0,
-            pairedAt: Date.now()
-          };
+        // Registrar explícitamente los puertos COM activos solo si el rol tiene permiso de escáneres
+        if (this.canManageScanners()) {
+          if (!this.config.serialAssignments) this.config.serialAssignments = {};
+          const allPorts = ('serial' in navigator) ? await navigator.serial.getPorts().catch(() => []) : [];
+          for (const id in this.serialConnections) {
+            const port = this.serialConnections[id];
+            let portIdx = allPorts.indexOf(port);
+            if (portIdx === -1) portIdx = Number(id) - 1;
+            const info = (port.getInfo && typeof port.getInfo === 'function') ? port.getInfo() : {};
+            this.config.serialAssignments[id] = {
+              portIndex: portIdx >= 0 ? portIdx : 0,
+              usbVendorId: info.usbVendorId || 0,
+              usbProductId: info.usbProductId || 0,
+              pairedAt: Date.now()
+            };
+          }
         }
 
         this.saveConfig({ prefixes, duplicateScope, autoRouteSimultaneous, serialAssignments: this.config.serialAssignments });
@@ -4692,7 +4770,7 @@ class DatabaseEngine {
           'postgres_changes',
           { event: '*', schema: 'public', table: 'usuarios_sistema' },
           () => {
-            if (AppState.currentUser && AppState.currentUser.rol === 'Administrador') {
+            if (AppState.currentUser && isAdminLikeRole(AppState.currentUser.rol)) {
               this.loadUsers();
             }
           }
@@ -7288,23 +7366,29 @@ const AuthManager = {
     if (chip) chip.style.display = 'flex';
     if (nameEl) nameEl.innerText = user.nombre_completo || user.username;
     if (roleEl) {
+      const roleSlug = (user.rol || 'usuario').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '-');
       roleEl.innerText = user.rol;
-      roleEl.className = `user-session-role role-${(user.rol || 'usuario').toLowerCase()}`;
+      roleEl.className = `user-session-role role-${roleSlug}`;
     }
 
     // Aplicar permisos según el rol
     this.applyRolePermissions(user.rol);
 
-    // Si es Administrador, cargar usuarios del sistema
-    if (user.rol === 'Administrador') {
+    // Si es Administrador o Admin Escáneres, cargar usuarios del sistema
+    if (isAdminLikeRole(user.rol)) {
       DB.loadUsers();
     }
 
     if (typeof MultiZoneScannerManager !== 'undefined') {
       MultiZoneScannerManager.loadFromSupabase();
-      const hasLocal = Object.keys(MultiZoneScannerManager.serialConnections || {}).length > 0 ||
-        Object.keys(MultiZoneScannerManager.config.serialAssignments || {}).length > 0;
-      if (hasLocal) MultiZoneScannerManager.scheduleCloudSync(450);
+      if (MultiZoneScannerManager.canManageScanners()) {
+        MultiZoneScannerManager.autoConnectSerialPorts();
+        const hasLocal = Object.keys(MultiZoneScannerManager.serialConnections || {}).length > 0 ||
+          Object.keys(MultiZoneScannerManager.config.serialAssignments || {}).length > 0;
+        if (hasLocal) MultiZoneScannerManager.scheduleCloudSync(450);
+      } else {
+        MultiZoneScannerManager.syncSettingsUI();
+      }
     }
   },
 
@@ -7374,6 +7458,9 @@ const AuthManager = {
 
     // Actualizar tableros inmediatamente con la vista apropiada
     updateAllDashboardStats();
+    if (typeof MultiZoneScannerManager !== 'undefined') {
+      MultiZoneScannerManager.syncSettingsUI();
+    }
   },
 
   logout() {
@@ -7408,7 +7495,7 @@ function renderUsersTable() {
   }
 
   tbody.innerHTML = usersList.map(u => {
-    const roleClass = `role-${(u.rol || 'usuario').toLowerCase()}`;
+    const roleClass = `role-${(u.rol || 'usuario').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '-')}`;
     const isSelf = AppState.currentUser && AppState.currentUser.username.toLowerCase() === (u.username || '').toLowerCase();
     const createdDate = u.created_at ? new Date(u.created_at).toLocaleDateString('es-AR') : '-';
 

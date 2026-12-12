@@ -91,7 +91,7 @@ CREATE TABLE IF NOT EXISTS public.usuarios_sistema (
     username TEXT UNIQUE NOT NULL,
     nombre_completo TEXT NOT NULL,
     password_hash TEXT NOT NULL,
-    rol TEXT NOT NULL CHECK (rol IN ('Administrador', 'Ejecutivo', 'RRHH', 'Usuario')),
+    rol TEXT NOT NULL CHECK (rol IN ('Administrador', 'Admin Escáneres', 'Ejecutivo', 'RRHH', 'Usuario')),
     activo BOOLEAN DEFAULT TRUE,
     created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
     updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
