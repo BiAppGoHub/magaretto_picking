@@ -5339,6 +5339,10 @@ class DatabaseEngine {
               PackingOptions.handleRemoteUpdate(payload.new.nombre_empresa);
             } else if (payload.new && payload.new.id === 'picking_catalog') {
               PickingCatalogConfig.handleRemoteUpdate(payload.new.nombre_empresa);
+            } else if (payload.new && payload.new.id === 'label_templates_v1') {
+              if (typeof LabelStudio !== 'undefined' && typeof LabelStudio.handleRemoteUpdate === 'function') {
+                LabelStudio.handleRemoteUpdate(payload.new.nombre_empresa);
+              }
             } else if (payload.new && payload.new.id === 'devoluciones_log') {
               if (typeof BoxReturnManager !== 'undefined') BoxReturnManager.handleRemoteUpdate(payload.new.nombre_empresa);
             } else if (typeof MultiZoneScannerManager !== 'undefined' && payload.new && payload.new.id === MultiZoneScannerManager.CLOUD_DOC_ID) {
@@ -7629,6 +7633,9 @@ function switchTab(targetTabId) {
         LabelStudio.refreshVariantSelectors();
         LabelStudio.generateBatch();
       }
+      if (AppState.supabaseClient && AppState.supabaseConnected) {
+        LabelStudio.loadTemplatesFromSupabase();
+      }
     }
   } else if (targetTabId === 'tab-production') {
     renderProductionCharts();
@@ -8055,6 +8062,10 @@ const AuthManager = {
       } else {
         MultiZoneScannerManager.syncSettingsUI();
       }
+    }
+
+    if (typeof LabelStudio !== 'undefined' && AppState.supabaseClient && AppState.supabaseConnected) {
+      LabelStudio.loadTemplatesFromSupabase();
     }
   },
 

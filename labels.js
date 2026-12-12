@@ -219,6 +219,9 @@
       this.syncDesignToControls();
       this.generateBatch();
       this.initialized = true;
+      if (global.AppState && global.AppState.supabaseClient && global.AppState.supabaseConnected) {
+        this.loadTemplatesFromSupabase();
+      }
     },
 
     loadDesign() {
@@ -254,6 +257,24 @@
       this.templates = JSON.parse(JSON.stringify(DEFAULT_TEMPLATES));
     },
 
+    mergeTemplatesList(primaryList, secondaryList) {
+      const merged = [];
+      const idxById = new Map();
+      const pushOrUpdate = (tpl) => {
+        if (!tpl || typeof tpl !== 'object' || !tpl.id) return;
+        const idStr = String(tpl.id);
+        if (idxById.has(idStr)) {
+          merged[idxById.get(idStr)] = tpl;
+        } else {
+          idxById.set(idStr, merged.length);
+          merged.push(tpl);
+        }
+      };
+      (Array.isArray(primaryList) ? primaryList : []).forEach(pushOrUpdate);
+      (Array.isArray(secondaryList) ? secondaryList : []).forEach(pushOrUpdate);
+      return merged;
+    },
+
     saveTemplates() {
       try {
         localStorage.setItem(STORAGE_KEY_TEMPLATES, JSON.stringify(this.templates));
@@ -261,23 +282,64 @@
       this.saveTemplatesToSupabase();
     },
 
-    async saveTemplatesToSupabase() {
+    async saveTemplatesToSupabase(options = {}) {
       const client = global.AppState && global.AppState.supabaseClient;
       const connected = global.AppState && global.AppState.supabaseConnected;
       if (!client || !connected) return;
       try {
-        await client
+        let finalList = Array.isArray(this.templates) ? [...this.templates] : [];
+        if (!options.skipReadMerge) {
+          try {
+            const { data } = await client
+              .from('configuracion')
+              .select('id, nombre_empresa')
+              .eq('id', 'label_templates_v1')
+              .maybeSingle();
+            if (data && data.nombre_empresa) {
+              const parsed = JSON.parse(data.nombre_empresa);
+              if (parsed && Array.isArray(parsed.templates)) {
+                finalList = this.mergeTemplatesList(parsed.templates, finalList);
+                this.templates = finalList;
+                try {
+                  localStorage.setItem(STORAGE_KEY_TEMPLATES, JSON.stringify(this.templates));
+                } catch (_) {}
+                this.renderTemplateSelect();
+              }
+            }
+          } catch (_) {}
+        }
+
+        const { error } = await client
           .from('configuracion')
           .upsert({
             id: 'label_templates_v1',
             nombre_empresa: JSON.stringify({
-              templates: this.templates,
+              templates: finalList,
               updatedAt: new Date().toISOString()
             }),
             updated_at: new Date().toISOString()
           });
+        if (error) {
+          console.warn('Error guardando plantillas en Supabase:', error);
+        }
       } catch (e) {
         console.warn('Error guardando plantillas en Supabase:', e);
+      }
+    },
+
+    handleRemoteUpdate(rawVal) {
+      if (!rawVal) return;
+      try {
+        const parsed = typeof rawVal === 'string' ? JSON.parse(rawVal) : rawVal;
+        if (parsed && Array.isArray(parsed.templates)) {
+          this.templates = this.mergeTemplatesList(parsed.templates, this.templates);
+          try {
+            localStorage.setItem(STORAGE_KEY_TEMPLATES, JSON.stringify(this.templates));
+          } catch (_) {}
+          this.renderTemplateSelect();
+        }
+      } catch (e) {
+        console.warn('Error procesando actualización remota de plantillas:', e);
       }
     },
 
@@ -292,15 +354,24 @@
           .eq('id', 'label_templates_v1')
           .maybeSingle();
 
-        if (!error && data && data.nombre_empresa) {
-          const parsed = JSON.parse(data.nombre_empresa);
-          if (parsed && Array.isArray(parsed.templates) && parsed.templates.length > 0) {
-            this.templates = parsed.templates;
-            try {
-              localStorage.setItem(STORAGE_KEY_TEMPLATES, JSON.stringify(this.templates));
-            } catch (_) {}
-            this.renderTemplateSelect();
-          }
+        const remoteTemplates = (!error && data && data.nombre_empresa)
+          ? (JSON.parse(data.nombre_empresa)?.templates || [])
+          : [];
+        const localTemplates = Array.isArray(this.templates) ? this.templates : [];
+        const remoteIds = new Set(remoteTemplates.map(t => String(t?.id || '')));
+        const hasLocalOnly = localTemplates.some(t => t && t.id && !remoteIds.has(String(t.id)));
+        const merged = this.mergeTemplatesList(remoteTemplates, localTemplates);
+
+        if (merged.length > 0) {
+          this.templates = merged;
+          try {
+            localStorage.setItem(STORAGE_KEY_TEMPLATES, JSON.stringify(this.templates));
+          } catch (_) {}
+          this.renderTemplateSelect();
+        }
+        // Si este equipo tenía plantillas guardadas localmente que aún no estaban en Supabase, subirlas para todos
+        if (hasLocalOnly && merged.length > 0) {
+          await this.saveTemplatesToSupabase({ skipReadMerge: true });
         }
       } catch (e) {
         console.warn('Error cargando plantillas desde Supabase:', e);
@@ -381,8 +452,12 @@
     renderTemplateSelect() {
       const sel = document.getElementById('lblTemplateSelect');
       if (!sel) return;
+      const prev = sel.value;
       sel.innerHTML = '<option value="">— Seleccionar plantilla —</option>' +
         this.templates.map(t => `<option value="${escapeHtmlSafe(t.id)}">${escapeHtmlSafe(t.name)}</option>`).join('');
+      if (prev && this.templates.some(t => String(t.id) === String(prev))) {
+        sel.value = prev;
+      }
     },
 
     // Construir código de barras respetando PickingCatalogConfig.schema (order & lengths)
