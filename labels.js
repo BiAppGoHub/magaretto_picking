@@ -199,44 +199,7 @@
     showBarcodeText: true
   };
 
-  const DEFAULT_TEMPLATES = [
-    {
-      id: 'tpl-caja-100x50',
-      name: 'Caja Exportación (100×50 mm)',
-      design: { ...DEFAULT_DESIGN }
-    },
-    {
-      id: 'tpl-industrial-100x70',
-      name: 'Industrial Grande (100×70 mm)',
-      design: {
-        ...DEFAULT_DESIGN,
-        sizePreset: '100x70',
-        widthMm: 100,
-        heightMm: 70,
-        layout: 'industrial',
-        fontScale: 'lg',
-        barcodeHeightMm: 20,
-        showTurno: true
-      }
-    },
-    {
-      id: 'tpl-compacta-60x40',
-      name: 'Etiqueta Compacta (60×40 mm)',
-      design: {
-        ...DEFAULT_DESIGN,
-        sizePreset: '60x40',
-        widthMm: 60,
-        heightMm: 40,
-        paddingMm: 2,
-        layout: 'compact2col',
-        fontScale: 'sm',
-        subtitleText: '',
-        showEnvase: false,
-        showFecha: false,
-        barcodeHeightMm: 12
-      }
-    }
-  ];
+  const DEFAULT_TEMPLATES = [];
 
   // ----------------------------------------------------------------------------
   // 3. CONTROLADOR PRINCIPAL: LabelStudio
