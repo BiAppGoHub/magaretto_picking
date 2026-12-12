@@ -16,6 +16,8 @@ const LEGACY_ZIP_FILE = path.join(ROOT_DIR, 'agroconecta-picking-hostinger.zip')
 // Lista de archivos necesarios para producción en Hostinger
 const ASSETS_TO_BUILD = [
   'index.html',
+  'tv.html',
+  'tv.js',
   'styles.css',
   'labels.js',
   'app.js',

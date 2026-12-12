@@ -1,0 +1,896 @@
+<!DOCTYPE html>
+<html lang="es" data-theme="dark">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <title>MAGARETTO · Vista TV en Vivo</title>
+  <link rel="icon" type="image/png" sizes="64x64" href="favicon.png">
+  <link rel="icon" type="image/svg+xml" href="icon.svg">
+  <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
+  <meta http-equiv="Pragma" content="no-cache">
+  <meta http-equiv="Expires" content="0">
+
+  <script>
+    (function() {
+      try {
+        var t = localStorage.getItem('magaretto_tv_theme') || localStorage.getItem('magaretto_theme') || 'dark';
+        if (t === 'light') {
+          document.documentElement.setAttribute('data-theme', 'light');
+        } else {
+          document.documentElement.setAttribute('data-theme', 'dark');
+        }
+      } catch (_) {}
+    })();
+  </script>
+
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&family=JetBrains+Mono:wght@500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+
+  <style>
+    :root {
+      --tv-bg: #07090F;
+      --tv-surface: #111521;
+      --tv-surface-2: #171D2E;
+      --tv-border: rgba(255, 255, 255, 0.09);
+      --tv-text: #F8FAFC;
+      --tv-text-sec: #94A3B8;
+      --tv-text-muted: #64748B;
+      --tv-accent: #3B82F6;
+      --tv-accent-soft: rgba(59, 130, 246, 0.16);
+      --tv-success: #22C55E;
+      --tv-success-soft: rgba(34, 197, 94, 0.15);
+      --tv-gold: #F59E0B;
+      --tv-gold-soft: rgba(245, 158, 11, 0.16);
+      --tv-silver: #CBD5E1;
+      --tv-bronze: #FB923C;
+      --tv-shadow: 0 12px 32px rgba(0, 0, 0, 0.4);
+      --font-sans: 'Inter', system-ui, -apple-system, sans-serif;
+      --font-mono: 'JetBrains Mono', ui-monospace, monospace;
+    }
+
+    [data-theme="light"] {
+      --tv-bg: #F8F9FF;
+      --tv-surface: #FFFFFF;
+      --tv-surface-2: #EFF4FF;
+      --tv-border: #D5E0F8;
+      --tv-text: #0B1C30;
+      --tv-text-sec: #545F73;
+      --tv-text-muted: #64748B;
+      --tv-accent: #2563EB;
+      --tv-accent-soft: rgba(37, 99, 235, 0.10);
+      --tv-success: #059669;
+      --tv-success-soft: rgba(16, 185, 129, 0.12);
+      --tv-gold: #D97706;
+      --tv-gold-soft: rgba(245, 158, 11, 0.14);
+      --tv-silver: #475569;
+      --tv-bronze: #C2410C;
+      --tv-shadow: 0 6px 24px rgba(15, 23, 42, 0.06);
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html, body {
+      width: 100%;
+      min-height: 100vh;
+      background: var(--tv-bg);
+      color: var(--tv-text);
+      font-family: var(--font-sans);
+      overflow-x: hidden;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .tv-shell {
+      display: flex;
+      flex-direction: column;
+      min-height: 100vh;
+      padding: clamp(12px, 1.5vw, 28px);
+      gap: clamp(12px, 1.4vh, 22px);
+    }
+
+    /* HEADER */
+    .tv-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      padding: clamp(10px, 1.2vh, 18px) clamp(14px, 1.5vw, 24px);
+      background: var(--tv-surface);
+      border: 1px solid var(--tv-border);
+      border-radius: 16px;
+      box-shadow: var(--tv-shadow);
+      flex-wrap: wrap;
+    }
+
+    .tv-brand {
+      display: flex;
+      align-items: center;
+      gap: clamp(10px, 1vw, 18px);
+    }
+
+    .tv-logo {
+      width: clamp(38px, 3vw, 54px);
+      height: clamp(38px, 3vw, 54px);
+      border-radius: 12px;
+      overflow: hidden;
+      background: var(--tv-surface-2);
+      border: 1px solid var(--tv-border);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+
+    .tv-logo img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+    }
+
+    .tv-brand-text h1 {
+      font-size: clamp(1.1rem, 1.6vw, 2rem);
+      font-weight: 800;
+      letter-spacing: -0.02em;
+      line-height: 1.1;
+    }
+
+    .tv-brand-sub {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      margin-top: 3px;
+      font-size: clamp(0.76rem, 0.9vw, 1.05rem);
+      color: var(--tv-text-sec);
+      font-weight: 500;
+    }
+
+    .tv-header-right {
+      display: flex;
+      align-items: center;
+      gap: clamp(8px, 0.9vw, 16px);
+      flex-wrap: wrap;
+    }
+
+    .tv-live-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 14px;
+      border-radius: 999px;
+      font-size: clamp(0.75rem, 0.85vw, 1rem);
+      font-weight: 700;
+      letter-spacing: 0.03em;
+      background: var(--tv-success-soft);
+      color: var(--tv-success);
+      border: 1px solid rgba(34, 197, 94, 0.35);
+    }
+
+    .tv-live-pill.offline {
+      background: rgba(239, 68, 68, 0.14);
+      color: #EF4444;
+      border-color: rgba(239, 68, 68, 0.35);
+    }
+
+    .tv-live-dot {
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+      background: currentColor;
+      box-shadow: 0 0 10px currentColor;
+      animation: tvPulseDot 1.8s ease-in-out infinite;
+    }
+
+    @keyframes tvPulseDot {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50% { opacity: 0.45; transform: scale(0.8); }
+    }
+
+    .tv-clock-box {
+      display: flex;
+      align-items: baseline;
+      gap: 10px;
+      padding: 6px 16px;
+      border-radius: 12px;
+      background: var(--tv-surface-2);
+      border: 1px solid var(--tv-border);
+    }
+
+    .tv-date {
+      font-size: clamp(0.78rem, 0.9vw, 1.05rem);
+      color: var(--tv-text-sec);
+      font-weight: 600;
+      text-transform: capitalize;
+    }
+
+    .tv-clock {
+      font-family: var(--font-mono);
+      font-size: clamp(1.05rem, 1.45vw, 1.85rem);
+      font-weight: 800;
+      color: var(--tv-text);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .tv-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .tv-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 8px 12px;
+      border-radius: 10px;
+      border: 1px solid var(--tv-border);
+      background: var(--tv-surface-2);
+      color: var(--tv-text-sec);
+      font-family: var(--font-sans);
+      font-size: clamp(0.74rem, 0.78vw, 0.95rem);
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.16s ease;
+    }
+
+    .tv-btn:hover {
+      border-color: var(--tv-accent);
+      color: var(--tv-text);
+    }
+
+    /* MAIN GRID */
+    .tv-main {
+      flex: 1;
+      display: grid;
+      grid-template-columns: minmax(320px, 0.92fr) minmax(0, 1.55fr);
+      gap: clamp(12px, 1.5vw, 26px);
+      min-height: 0;
+    }
+
+    /* LEFT COLUMN: TOTAL DEL DÍA + KPIs + ÚLTIMAS LECTURAS */
+    .tv-left-col {
+      display: flex;
+      flex-direction: column;
+      gap: clamp(12px, 1.3vh, 22px);
+      min-height: 0;
+    }
+
+    .tv-hero-card {
+      background: var(--tv-surface);
+      border: 1px solid var(--tv-border);
+      border-radius: 18px;
+      padding: clamp(18px, 2vw, 34px);
+      box-shadow: var(--tv-shadow);
+      display: flex;
+      flex-direction: column;
+      gap: clamp(10px, 1.2vh, 18px);
+      position: relative;
+      overflow: hidden;
+    }
+
+    .tv-hero-card::before {
+      content: '';
+      position: absolute;
+      inset: 0 0 auto 0;
+      height: 4px;
+      background: linear-gradient(90deg, var(--tv-accent), var(--tv-success));
+    }
+
+    .tv-hero-label {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      font-size: clamp(0.85rem, 1.05vw, 1.25rem);
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--tv-text-sec);
+    }
+
+    .tv-hero-date-tag {
+      font-family: var(--font-mono);
+      font-size: clamp(0.72rem, 0.8vw, 0.95rem);
+      padding: 4px 10px;
+      border-radius: 999px;
+      background: var(--tv-accent-soft);
+      color: var(--tv-accent);
+      font-weight: 700;
+      letter-spacing: 0.02em;
+    }
+
+    .tv-hero-number-wrap {
+      display: flex;
+      align-items: baseline;
+      gap: 14px;
+      flex-wrap: wrap;
+    }
+
+    .tv-hero-number {
+      font-family: var(--font-mono);
+      font-size: clamp(3.8rem, 7.2vw, 8.2rem);
+      font-weight: 800;
+      line-height: 0.95;
+      letter-spacing: -0.04em;
+      font-variant-numeric: tabular-nums;
+      color: var(--tv-text);
+      transition: transform 0.25s ease, color 0.25s ease;
+    }
+
+    .tv-hero-number.bump {
+      transform: scale(1.03);
+      color: var(--tv-success);
+    }
+
+    .tv-hero-unit {
+      font-size: clamp(1rem, 1.35vw, 1.7rem);
+      font-weight: 700;
+      color: var(--tv-text-sec);
+    }
+
+    .tv-kpi-row {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: clamp(8px, 0.9vw, 16px);
+      margin-top: 4px;
+    }
+
+    .tv-mini-kpi {
+      background: var(--tv-surface-2);
+      border: 1px solid var(--tv-border);
+      border-radius: 12px;
+      padding: clamp(10px, 1vw, 16px);
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      min-width: 0;
+    }
+
+    .tv-mini-kpi-label {
+      font-size: clamp(0.68rem, 0.76vw, 0.9rem);
+      color: var(--tv-text-sec);
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .tv-mini-kpi-val {
+      font-family: var(--font-mono);
+      font-size: clamp(1.15rem, 1.7vw, 2.1rem);
+      font-weight: 800;
+      color: var(--tv-text);
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .tv-mini-kpi-sub {
+      font-size: clamp(0.68rem, 0.72vw, 0.86rem);
+      color: var(--tv-text-muted);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .tv-quality-chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+
+    .tv-qual-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      padding: 6px 12px;
+      border-radius: 999px;
+      background: var(--tv-surface-2);
+      border: 1px solid var(--tv-border);
+      font-size: clamp(0.75rem, 0.85vw, 1rem);
+      font-weight: 600;
+      color: var(--tv-text-sec);
+    }
+
+    .tv-qual-dot {
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+    }
+
+    .tv-qual-chip strong {
+      font-family: var(--font-mono);
+      color: var(--tv-text);
+      font-weight: 800;
+    }
+
+    /* LIVE FEED CARD */
+    .tv-card {
+      background: var(--tv-surface);
+      border: 1px solid var(--tv-border);
+      border-radius: 18px;
+      padding: clamp(14px, 1.4vw, 24px);
+      box-shadow: var(--tv-shadow);
+      display: flex;
+      flex-direction: column;
+      gap: clamp(10px, 1.1vh, 16px);
+      min-height: 0;
+    }
+
+    .tv-card-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+
+    .tv-card-title {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-size: clamp(0.95rem, 1.25vw, 1.55rem);
+      font-weight: 800;
+      letter-spacing: -0.01em;
+    }
+
+    .tv-card-title i {
+      color: var(--tv-accent);
+    }
+
+    .tv-feed-list {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      flex: 1;
+      min-height: 0;
+    }
+
+    .tv-feed-item {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto auto;
+      align-items: center;
+      gap: 10px;
+      padding: clamp(8px, 0.9vh, 13px) clamp(10px, 1vw, 16px);
+      border-radius: 12px;
+      background: var(--tv-surface-2);
+      border: 1px solid var(--tv-border);
+    }
+
+    .tv-feed-item.is-latest {
+      border-color: rgba(34, 197, 94, 0.45);
+      background: var(--tv-success-soft);
+    }
+
+    .tv-feed-emp {
+      font-size: clamp(0.84rem, 1vw, 1.18rem);
+      font-weight: 700;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .tv-feed-sub {
+      font-size: clamp(0.7rem, 0.78vw, 0.92rem);
+      color: var(--tv-text-sec);
+      margin-top: 2px;
+    }
+
+    .tv-feed-badge {
+      font-family: var(--font-mono);
+      font-size: clamp(0.7rem, 0.78vw, 0.92rem);
+      font-weight: 700;
+      padding: 3px 9px;
+      border-radius: 999px;
+      background: var(--tv-accent-soft);
+      color: var(--tv-accent);
+      white-space: nowrap;
+    }
+
+    .tv-feed-time {
+      font-family: var(--font-mono);
+      font-size: clamp(0.76rem, 0.85vw, 1rem);
+      font-weight: 600;
+      color: var(--tv-text-sec);
+      white-space: nowrap;
+    }
+
+    /* RIGHT COLUMN: RANKING DE EMPACADORES */
+    .tv-ranking-card {
+      flex: 1;
+    }
+
+    .tv-ranking-meta {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .tv-page-pill {
+      font-family: var(--font-mono);
+      font-size: clamp(0.74rem, 0.82vw, 0.98rem);
+      font-weight: 700;
+      padding: 4px 12px;
+      border-radius: 999px;
+      background: var(--tv-surface-2);
+      border: 1px solid var(--tv-border);
+      color: var(--tv-text-sec);
+    }
+
+    .tv-podium-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: clamp(10px, 1vw, 18px);
+    }
+
+    .tv-podium-card {
+      background: var(--tv-surface-2);
+      border: 1px solid var(--tv-border);
+      border-radius: 14px;
+      padding: clamp(12px, 1.2vw, 20px);
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      position: relative;
+      overflow: hidden;
+    }
+
+    .tv-podium-card.rank-1 {
+      border-color: rgba(245, 158, 11, 0.55);
+      background: linear-gradient(180deg, var(--tv-gold-soft), var(--tv-surface-2) 65%);
+    }
+
+    .tv-podium-card.rank-2 {
+      border-color: rgba(203, 213, 225, 0.4);
+    }
+
+    .tv-podium-card.rank-3 {
+      border-color: rgba(251, 146, 60, 0.4);
+    }
+
+    .tv-podium-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .tv-rank-medal {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-family: var(--font-mono);
+      font-size: clamp(0.82rem, 0.95vw, 1.15rem);
+      font-weight: 800;
+    }
+
+    .rank-1 .tv-rank-medal { color: var(--tv-gold); }
+    .rank-2 .tv-rank-medal { color: var(--tv-silver); }
+    .rank-3 .tv-rank-medal { color: var(--tv-bronze); }
+
+    .tv-emp-code {
+      font-family: var(--font-mono);
+      font-size: clamp(0.68rem, 0.74vw, 0.88rem);
+      font-weight: 700;
+      padding: 2px 8px;
+      border-radius: 6px;
+      background: rgba(148, 163, 184, 0.14);
+      color: var(--tv-text-sec);
+    }
+
+    .tv-podium-name {
+      font-size: clamp(0.95rem, 1.25vw, 1.55rem);
+      font-weight: 800;
+      line-height: 1.2;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .tv-podium-count-row {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .tv-podium-count {
+      font-family: var(--font-mono);
+      font-size: clamp(1.7rem, 2.7vw, 3.3rem);
+      font-weight: 800;
+      line-height: 1;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .tv-podium-share {
+      font-family: var(--font-mono);
+      font-size: clamp(0.75rem, 0.85vw, 1rem);
+      font-weight: 700;
+      color: var(--tv-text-sec);
+    }
+
+    .tv-progress-track {
+      width: 100%;
+      height: clamp(7px, 0.85vh, 12px);
+      background: rgba(148, 163, 184, 0.14);
+      border-radius: 999px;
+      overflow: hidden;
+    }
+
+    .tv-progress-fill {
+      height: 100%;
+      border-radius: 999px;
+      background: var(--tv-accent);
+      transition: width 0.5s ease;
+    }
+
+    .rank-1 .tv-progress-fill { background: var(--tv-gold); }
+    .rank-2 .tv-progress-fill { background: var(--tv-silver); }
+    .rank-3 .tv-progress-fill { background: var(--tv-bronze); }
+
+    .tv-ranking-list {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: clamp(8px, 0.9vw, 14px);
+      align-content: start;
+      flex: 1;
+      min-height: 0;
+    }
+
+    .tv-rank-row {
+      display: grid;
+      grid-template-columns: auto minmax(0, 1fr) auto;
+      align-items: center;
+      gap: clamp(8px, 0.85vw, 14px);
+      padding: clamp(9px, 1vh, 15px) clamp(12px, 1.1vw, 18px);
+      border-radius: 12px;
+      background: var(--tv-surface-2);
+      border: 1px solid var(--tv-border);
+    }
+
+    .tv-rank-pos {
+      font-family: var(--font-mono);
+      font-size: clamp(0.85rem, 1vw, 1.2rem);
+      font-weight: 800;
+      color: var(--tv-text-sec);
+      min-width: 2.3ch;
+      text-align: center;
+    }
+
+    .tv-rank-info {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      min-width: 0;
+    }
+
+    .tv-rank-name-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+    }
+
+    .tv-rank-name {
+      font-size: clamp(0.86rem, 1.05vw, 1.28rem);
+      font-weight: 700;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .tv-rank-score {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-end;
+      gap: 2px;
+    }
+
+    .tv-rank-boxes {
+      font-family: var(--font-mono);
+      font-size: clamp(1.15rem, 1.55vw, 1.95rem);
+      font-weight: 800;
+      line-height: 1;
+      font-variant-numeric: tabular-nums;
+      color: var(--tv-text);
+    }
+
+    .tv-rank-pct {
+      font-family: var(--font-mono);
+      font-size: clamp(0.68rem, 0.74vw, 0.88rem);
+      color: var(--tv-text-muted);
+      font-weight: 600;
+    }
+
+    .tv-empty-state {
+      grid-column: 1 / -1;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+      padding: clamp(24px, 5vh, 64px) 20px;
+      color: var(--tv-text-muted);
+      gap: 10px;
+      background: var(--tv-surface-2);
+      border: 1px dashed var(--tv-border);
+      border-radius: 14px;
+    }
+
+    .tv-empty-state i {
+      font-size: 2.4rem;
+      color: var(--tv-accent);
+      opacity: 0.7;
+    }
+
+    /* FOOTER */
+    .tv-footer {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 4px 6px 0;
+      font-size: clamp(0.72rem, 0.78vw, 0.92rem);
+      color: var(--tv-text-muted);
+      flex-wrap: wrap;
+    }
+
+    .tv-footer a {
+      color: var(--tv-text-sec);
+      text-decoration: none;
+    }
+
+    .tv-footer a:hover {
+      color: var(--tv-accent);
+      text-decoration: underline;
+    }
+
+    @media (max-width: 1100px) {
+      .tv-main {
+        grid-template-columns: 1fr;
+      }
+      .tv-podium-grid {
+        grid-template-columns: 1fr;
+      }
+      .tv-ranking-list {
+        grid-template-columns: 1fr;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="tv-shell">
+    <header class="tv-header">
+      <div class="tv-brand">
+        <div class="tv-logo">
+          <img src="favicon.png" alt="Logo Magaretto">
+        </div>
+        <div class="tv-brand-text">
+          <h1>MAGARETTO · MONITOR DE PRODUCCIÓN</h1>
+          <div class="tv-brand-sub">
+            <span>Resumen de Planta en Tiempo Real</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="tv-header-right">
+        <div class="tv-live-pill" id="tvLiveStatus">
+          <span class="tv-live-dot"></span>
+          <span id="tvLiveText">CONECTANDO...</span>
+        </div>
+
+        <div class="tv-clock-box">
+          <span class="tv-date" id="tvCurrentDate">-</span>
+          <span class="tv-clock" id="tvClock">--:--:--</span>
+        </div>
+
+        <div class="tv-actions">
+          <button type="button" class="tv-btn" id="btnTvRotate" title="Pausar o reanudar rotación automática de páginas">
+            <i class="fa-solid fa-play" id="tvRotateIcon"></i>
+            <span id="tvRotateLabel">Auto</span>
+          </button>
+          <button type="button" class="tv-btn" id="btnTvRefresh" title="Actualizar ahora">
+            <i class="fa-solid fa-rotate"></i>
+          </button>
+          <button type="button" class="tv-btn" id="btnTvTheme" title="Cambiar modo Claro / Oscuro">
+            <i class="fa-solid fa-sun" id="tvThemeIcon"></i>
+          </button>
+          <button type="button" class="tv-btn" id="btnTvFullscreen" title="Pantalla completa (F11)">
+            <i class="fa-solid fa-expand" id="tvFullscreenIcon"></i>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <main class="tv-main">
+      <!-- COLUMNA IZQUIERDA: TOTAL DEL DÍA Y ACTIVIDAD EN VIVO -->
+      <section class="tv-left-col" aria-label="Totales de la jornada">
+        <div class="tv-hero-card">
+          <div class="tv-hero-label">
+            <span>Cajas del Día Corriente</span>
+            <span class="tv-hero-date-tag" id="tvDateBadge">-</span>
+          </div>
+          <div class="tv-hero-number-wrap">
+            <div class="tv-hero-number" id="tvTotalBoxes">0</div>
+            <div class="tv-hero-unit">cajas registradas hoy</div>
+          </div>
+
+          <div class="tv-kpi-row">
+            <div class="tv-mini-kpi">
+              <span class="tv-mini-kpi-label">Empacadores</span>
+              <span class="tv-mini-kpi-val" id="tvActivePackers">0</span>
+              <span class="tv-mini-kpi-sub">activos hoy</span>
+            </div>
+            <div class="tv-mini-kpi">
+              <span class="tv-mini-kpi-label">Ritmo Planta</span>
+              <span class="tv-mini-kpi-val" id="tvBoxesPerHour">0</span>
+              <span class="tv-mini-kpi-sub">cajas / hora</span>
+            </div>
+            <div class="tv-mini-kpi">
+              <span class="tv-mini-kpi-label">Líder Hoy</span>
+              <span class="tv-mini-kpi-val" id="tvLeaderBoxes">0</span>
+              <span class="tv-mini-kpi-sub" id="tvLeaderName">-</span>
+            </div>
+          </div>
+
+          <div class="tv-quality-chips" id="tvQualityChips"></div>
+        </div>
+
+        <div class="tv-card" style="flex:1;">
+          <div class="tv-card-header">
+            <h2 class="tv-card-title">
+              <i class="fa-solid fa-bolt"></i>
+              <span>Últimas Cajas Escaneadas</span>
+            </h2>
+            <span class="tv-page-pill" id="tvLastUpdateTag">Esperando datos...</span>
+          </div>
+          <div class="tv-feed-list" id="tvLiveFeed">
+            <div class="tv-empty-state">
+              <i class="fa-solid fa-barcode"></i>
+              <strong>Esperando lecturas del día...</strong>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- COLUMNA DERECHA: RANKING DE EMPACADORES DEL DÍA -->
+      <section class="tv-card tv-ranking-card" aria-label="Ranking de empacadores del día">
+        <div class="tv-card-header">
+          <h2 class="tv-card-title">
+            <i class="fa-solid fa-trophy"></i>
+            <span>Ranking de Empacadores · Día Corriente</span>
+          </h2>
+          <div class="tv-ranking-meta">
+            <span class="tv-page-pill" id="tvRankingCount">0 empacadores</span>
+            <span class="tv-page-pill" id="tvPageIndicator" style="display:none;">Pág. 1 / 1</span>
+          </div>
+        </div>
+
+        <div class="tv-podium-grid" id="tvPodiumGrid"></div>
+        <div class="tv-ranking-list" id="tvRankingList">
+          <div class="tv-empty-state">
+            <i class="fa-solid fa-ranking-star"></i>
+            <strong>Sin ranking todavía en la jornada de hoy</strong>
+            <span>Cuando comiencen los escaneos, el podio y ranking aparecerán automáticamente aquí.</span>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="tv-footer">
+      <span id="tvFooterStatus">Sincronización en vivo con Supabase (Realtime + respaldo automático cada 5s)</span>
+      <span>Desarrollado por <a href="https://biappgo.com" target="_blank" rel="noopener noreferrer"><strong>BiAppGo</strong></a></span>
+    </footer>
+  </div>
+
+  <script src="tv.js?v=1.0.0"></script>
+</body>
+</html>

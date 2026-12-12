@@ -2144,6 +2144,10 @@ const AudioPlayer = new SoundEngine();
 // ==============================================================================
 const MultiZoneScannerManager = {
   storageKey: 'magaretto_zones_config_v1',
+  stationStorageKey: 'magaretto_station_id_v1',
+  remoteCacheKey: 'magaretto_remote_stations_v1',
+  CLOUD_DOC_ID: 'multi_zone_scanners_v1',
+  REMOTE_LIVE_TTL_MS: 5 * 60 * 1000,
   TOTAL_SCANNERS: 12,
   ZONES: [
     { id: 'zona_1', name: 'Zona 1', shortName: 'Z1', scanners: [1, 2, 3, 4], color: '#60A5FA' },
@@ -2161,9 +2165,41 @@ const MultiZoneScannerManager = {
   cooldownMetaByZone: {}, // { zona_1: { code, expiresAt, lastLabel } }
   serialConnections: {},
   serialReaders: {},
+  remoteStations: {},
   _tickerInterval: null,
+  _heartbeatInterval: null,
   _initialized: false,
   _reconnectTimeout: null,
+  _cloudSyncTimer: null,
+  _isSavingCloud: false,
+
+  getStationId() {
+    try {
+      let sid = localStorage.getItem(this.stationStorageKey);
+      if (!sid) {
+        sid = 'st_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 7);
+        localStorage.setItem(this.stationStorageKey, sid);
+      }
+      return sid;
+    } catch (_) {
+      if (!this._fallbackStationId) {
+        this._fallbackStationId = 'st_' + Math.random().toString(36).slice(2, 9);
+      }
+      return this._fallbackStationId;
+    }
+  },
+
+  getStationLabel() {
+    const user = (typeof AppState !== 'undefined' && AppState.currentUser) ? AppState.currentUser : null;
+    const who = (user && (user.nombre_completo || user.username)) ? String(user.nombre_completo || user.username).trim() : 'Estación Web';
+    const ua = (typeof navigator !== 'undefined' && navigator.userAgent) ? navigator.userAgent : '';
+    let osLabel = 'PC';
+    if (/Windows/i.test(ua)) osLabel = 'Windows';
+    else if (/Macintosh|Mac OS/i.test(ua)) osLabel = 'Mac';
+    else if (/Android/i.test(ua)) osLabel = 'Android';
+    else if (/Linux/i.test(ua)) osLabel = 'Linux';
+    return `${who} (${osLabel})`;
+  },
 
   init() {
     this.loadConfig();
@@ -2171,10 +2207,15 @@ const MultiZoneScannerManager = {
       this._initialized = true;
       this.bindUIEvents();
       this.startCooldownTicker();
+      this.startCloudHeartbeat();
       this.setupUnloadCleanup();
     }
     this.syncSettingsUI();
     this.refreshZoneCounts();
+    this.renderRemoteStationsBanner();
+    if (typeof AppState !== 'undefined' && AppState.supabaseClient && AppState.supabaseConnected) {
+      this.loadFromSupabase();
+    }
     // Programar reconexión con breve espera para que el sistema operativo y Chrome liberen puertos del reload anterior
     if (this._reconnectTimeout) clearTimeout(this._reconnectTimeout);
     this._reconnectTimeout = setTimeout(() => this.autoConnectSerialPorts(), 450);
@@ -2225,6 +2266,13 @@ const MultiZoneScannerManager = {
           if (parsed.serialAssignments && typeof parsed.serialAssignments === 'object') {
             this.config.serialAssignments = parsed.serialAssignments;
           }
+        }
+      }
+      const rawRemote = localStorage.getItem(this.remoteCacheKey);
+      if (rawRemote) {
+        const parsedRemote = JSON.parse(rawRemote);
+        if (parsedRemote && typeof parsedRemote === 'object') {
+          this.remoteStations = parsedRemote;
         }
       }
     } catch (e) {
@@ -2544,9 +2592,11 @@ const MultiZoneScannerManager = {
       const linea = String(s.linea_empaque || '').toLowerCase();
       const orig = String(s.origen_dispositivo || '').toLowerCase();
       let zKey = 'zona_1';
-      if (linea.includes('zona 2') || orig.includes('zona 2') || orig.includes('escáner 3') || orig.includes('escáner 4')) {
+      const escMatch = orig.match(/esc[áa]ner\s+(\d+)/i);
+      const escNum = escMatch ? parseInt(escMatch[1], 10) : 0;
+      if (linea.includes('zona 2') || orig.includes('zona 2') || (escNum >= 5 && escNum <= 8)) {
         zKey = 'zona_2';
-      } else if (linea.includes('zona 3') || orig.includes('zona 3') || orig.includes('escáner 5') || orig.includes('escáner 6')) {
+      } else if (linea.includes('zona 3') || orig.includes('zona 3') || (escNum >= 9 && escNum <= 12)) {
         zKey = 'zona_3';
       }
       counts[zKey]++;
@@ -2568,7 +2618,7 @@ const MultiZoneScannerManager = {
       if (card) card.classList.toggle('is-default', z.id === this.config.activeZoneId);
     });
 
-    for (let id = 1; id <= 6; id++) {
+    for (let id = 1; id <= this.TOTAL_SCANNERS; id++) {
       const lbl = document.getElementById(`scannerPrefixLbl${id}`);
       if (lbl) lbl.textContent = this.config.prefixes[id] || `S${id}`;
     }
@@ -2614,13 +2664,387 @@ const MultiZoneScannerManager = {
         : 'Anti-duplicado independiente por zona';
     }
 
-    // Reflejar estado de escáneres seriales guardados vs conectados
+    // Reflejar estado de escáneres seriales guardados vs conectados (locales y remotos en Supabase)
     const assignments = this.config.serialAssignments || {};
     for (let id = 1; id <= this.TOTAL_SCANNERS; id++) {
       const isConnected = !!this.serialConnections[id];
       const isSaved = !!assignments[id];
       this.updateSerialUI(id, isConnected, isSaved);
     }
+    this.renderRemoteStationsBanner();
+  },
+
+  startCloudHeartbeat() {
+    if (this._heartbeatInterval) clearInterval(this._heartbeatInterval);
+    this._heartbeatInterval = setInterval(() => {
+      const hasLocalActivity = Object.keys(this.serialConnections || {}).length > 0 ||
+        Object.keys(this.config.serialAssignments || {}).length > 0;
+      if (hasLocalActivity && AppState.supabaseClient && AppState.supabaseConnected) {
+        this.saveToSupabase({ silent: true });
+      }
+      this.renderRemoteStationsBanner();
+    }, 25000);
+  },
+
+  buildLocalStationSnapshot() {
+    const connectedIds = Object.keys(this.serialConnections || {})
+      .map(Number)
+      .filter(n => !isNaN(n) && n >= 1 && n <= this.TOTAL_SCANNERS)
+      .sort((a, b) => a - b);
+    const savedIds = Object.keys(this.config.serialAssignments || {})
+      .map(Number)
+      .filter(n => !isNaN(n) && n >= 1 && n <= this.TOTAL_SCANNERS)
+      .sort((a, b) => a - b);
+    return {
+      stationId: this.getStationId(),
+      stationLabel: this.getStationLabel(),
+      userName: (AppState.currentUser && AppState.currentUser.username) ? AppState.currentUser.username : '',
+      connectedIds,
+      savedIds,
+      updatedAt: Date.now()
+    };
+  },
+
+  getRemoteScannerState(scannerId) {
+    const sid = Number(scannerId);
+    const myId = this.getStationId();
+    const stations = this.remoteStations || {};
+    const now = Date.now();
+    let bestOnline = null;
+    let bestSaved = null;
+
+    Object.values(stations).forEach(st => {
+      if (!st || st.stationId === myId) return;
+      const connected = Array.isArray(st.connectedIds) ? st.connectedIds.map(Number) : [];
+      const saved = Array.isArray(st.savedIds) ? st.savedIds.map(Number) : [];
+      const updatedAt = Number(st.updatedAt) || 0;
+      const ageMs = now - updatedAt;
+
+      if (connected.includes(sid) && ageMs <= this.REMOTE_LIVE_TTL_MS) {
+        if (!bestOnline || updatedAt > (bestOnline.updatedAt || 0)) {
+          bestOnline = { ...st, updatedAt, ageMs };
+        }
+      } else if (saved.includes(sid) || connected.includes(sid)) {
+        if (!bestSaved || updatedAt > (bestSaved.updatedAt || 0)) {
+          bestSaved = { ...st, updatedAt, ageMs, wasConnected: connected.includes(sid) };
+        }
+      }
+    });
+
+    if (bestOnline) return { state: 'online', station: bestOnline };
+    if (bestSaved) return { state: 'saved', station: bestSaved };
+    return null;
+  },
+
+  formatAgeLabel(ms) {
+    const secs = Math.max(0, Math.floor((ms || 0) / 1000));
+    if (secs < 10) return 'ahora';
+    if (secs < 60) return `hace ${secs}s`;
+    const mins = Math.floor(secs / 60);
+    if (mins < 60) return `hace ${mins}m`;
+    const hrs = Math.floor(mins / 60);
+    return `hace ${hrs}h`;
+  },
+
+  renderRemoteStationsBanner() {
+    const banner = document.getElementById('remoteScannersBanner');
+    const dot = document.getElementById('remoteScannersDot');
+    const textEl = document.getElementById('remoteScannersBannerText');
+    const chip = document.getElementById('multiZoneRemoteChip');
+
+    const myId = this.getStationId();
+    const now = Date.now();
+    const localConnectedIds = Object.keys(this.serialConnections || {}).map(Number).filter(n => n > 0).sort((a, b) => a - b);
+    const localSavedIds = Object.keys(this.config.serialAssignments || {}).map(Number).filter(n => n > 0).sort((a, b) => a - b);
+
+    const otherStations = Object.values(this.remoteStations || {}).filter(st => {
+      if (!st || st.stationId === myId) return false;
+      const cLen = Array.isArray(st.connectedIds) ? st.connectedIds.length : 0;
+      const sLen = Array.isArray(st.savedIds) ? st.savedIds.length : 0;
+      return cLen > 0 || sLen > 0;
+    }).sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+
+    let remoteOnlineCount = 0;
+    otherStations.forEach(st => {
+      const c = Array.isArray(st.connectedIds) ? st.connectedIds : [];
+      if (c.length > 0 && (now - (Number(st.updatedAt) || 0)) <= this.REMOTE_LIVE_TTL_MS) {
+        remoteOnlineCount += c.length;
+      }
+    });
+
+    if (chip) {
+      const totalOnline = localConnectedIds.length + remoteOnlineCount;
+      if (localConnectedIds.length > 0 && remoteOnlineCount > 0) {
+        chip.textContent = `☁️ ${localConnectedIds.length} locales · ${remoteOnlineCount} en otra PC`;
+        chip.classList.add('has-active');
+      } else if (localConnectedIds.length > 0) {
+        chip.textContent = `🟢 ${localConnectedIds.length} escáner(es) COM activos (Local)`;
+        chip.classList.add('has-active');
+      } else if (remoteOnlineCount > 0) {
+        chip.textContent = `☁️ ${remoteOnlineCount} escáner(es) conectados (Otra PC)`;
+        chip.classList.add('has-active');
+      } else {
+        chip.textContent = '☁️ 0 escáneres COM conectados';
+        chip.classList.remove('has-active');
+      }
+    }
+
+    if (!banner || !textEl) return;
+
+    const lines = [];
+    if (localConnectedIds.length > 0) {
+      lines.push(
+        `<div class="remote-station-line"><span class="remote-station-badge local-badge">Este equipo</span> ` +
+        `<strong>${localConnectedIds.length} conectado(s):</strong> ${localConnectedIds.map(id => `E${id}`).join(', ')}</div>`
+      );
+    } else if (localSavedIds.length > 0) {
+      lines.push(
+        `<div class="remote-station-line"><span class="remote-station-badge local-badge">Este equipo</span> ` +
+        `<span>${localSavedIds.length} puerto(s) guardados localmente sin conectar (${localSavedIds.map(id => `E${id}`).join(', ')})</span></div>`
+      );
+    }
+
+    let hasRemoteOnline = false;
+    otherStations.forEach(st => {
+      const connected = Array.isArray(st.connectedIds) ? st.connectedIds.map(Number).sort((a, b) => a - b) : [];
+      const saved = Array.isArray(st.savedIds) ? st.savedIds.map(Number).sort((a, b) => a - b) : [];
+      const ageMs = now - (Number(st.updatedAt) || 0);
+      const isLive = connected.length > 0 && ageMs <= this.REMOTE_LIVE_TTL_MS;
+      if (isLive) hasRemoteOnline = true;
+      const ageTxt = this.formatAgeLabel(ageMs);
+      const safeLabel = String(st.stationLabel || 'Otra PC').replace(/[<>&"]/g, '');
+      if (isLive) {
+        lines.push(
+          `<div class="remote-station-line"><span class="remote-station-badge">🖥️ ${safeLabel}</span> ` +
+          `<strong>${connected.length} conectado(s) (${ageTxt}):</strong> ${connected.map(id => `E${id}`).join(', ')}</div>`
+        );
+      } else if (saved.length > 0 || connected.length > 0) {
+        const list = connected.length > 0 ? connected : saved;
+        lines.push(
+          `<div class="remote-station-line"><span class="remote-station-badge">🖥️ ${safeLabel}</span> ` +
+          `<span>Último registro (${ageTxt}): ${list.map(id => `E${id}`).join(', ')} (guardado/inactivo)</span></div>`
+        );
+      }
+    });
+
+    if (lines.length === 0) {
+      lines.push('<span>☁️ Sincronización con Supabase activa · Todavía no hay escáneres COM vinculados en ningún equipo.</span>');
+    }
+
+    textEl.innerHTML = lines.join('');
+    banner.classList.toggle('has-remote-online', hasRemoteOnline);
+    if (dot) {
+      dot.className = 'remote-scanners-status-dot ' + (localConnectedIds.length > 0 ? 'online' : (hasRemoteOnline ? 'remote' : ''));
+    }
+  },
+
+  handleRemoteUpdate(rawVal) {
+    if (!rawVal) return;
+    try {
+      const parsed = typeof rawVal === 'string' ? JSON.parse(rawVal) : rawVal;
+      if (!parsed || typeof parsed !== 'object') return;
+
+      if (parsed.sharedConfig && typeof parsed.sharedConfig === 'object') {
+        const sc = parsed.sharedConfig;
+        if (sc.prefixes && typeof sc.prefixes === 'object') {
+          for (let id = 1; id <= this.TOTAL_SCANNERS; id++) {
+            const p = String(sc.prefixes[id] || `S${id}`).trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '');
+            this.config.prefixes[id] = p || `S${id}`;
+          }
+        }
+        if (sc.duplicateScope === 'scanner' || sc.duplicateScope === 'zone') {
+          this.config.duplicateScope = sc.duplicateScope;
+        }
+        if (typeof sc.autoRouteSimultaneous === 'boolean') {
+          this.config.autoRouteSimultaneous = sc.autoRouteSimultaneous;
+        }
+        try {
+          localStorage.setItem(this.storageKey, JSON.stringify(this.config));
+        } catch (_) {}
+      }
+
+      if (parsed.stations && typeof parsed.stations === 'object') {
+        this.remoteStations = parsed.stations;
+        try {
+          localStorage.setItem(this.remoteCacheKey, JSON.stringify(this.remoteStations));
+        } catch (_) {}
+      }
+
+      this.syncSettingsUI();
+      this.refreshZoneCounts();
+    } catch (e) {
+      console.warn('Error procesando estado remoto de escáneres:', e);
+    }
+  },
+
+  async loadFromSupabase(options = {}) {
+    if (!AppState.supabaseClient || !AppState.supabaseConnected) return false;
+    try {
+      const { data, error } = await AppState.supabaseClient
+        .from('configuracion')
+        .select('id, nombre_empresa, updated_at')
+        .eq('id', this.CLOUD_DOC_ID)
+        .maybeSingle();
+
+      if (!error && data && data.nombre_empresa) {
+        this.handleRemoteUpdate(data.nombre_empresa);
+        if (options.forceToast) {
+          showToast('Estado de escáneres actualizado desde Supabase.', 'success');
+        }
+        return true;
+      }
+      this.renderRemoteStationsBanner();
+      if (options.forceToast) {
+        showToast('Sincronizado con Supabase (sin datos previos de otros equipos).', 'info');
+      }
+      return false;
+    } catch (e) {
+      console.warn('Error leyendo escáneres desde Supabase:', e);
+      return false;
+    }
+  },
+
+  scheduleCloudSync(delayMs = 350) {
+    if (this._cloudSyncTimer) clearTimeout(this._cloudSyncTimer);
+    this._cloudSyncTimer = setTimeout(() => {
+      this.saveToSupabase({ silent: true });
+    }, delayMs);
+  },
+
+  async saveToSupabase(options = {}) {
+    if (!AppState.supabaseClient || !AppState.supabaseConnected) return false;
+    if (this._isSavingCloud) {
+      this._pendingCloudSync = options;
+      return false;
+    }
+    this._isSavingCloud = true;
+    try {
+      // Leer fila actual primero para preservar las estaciones de otras PCs
+      let existingDoc = null;
+      try {
+        const { data } = await AppState.supabaseClient
+          .from('configuracion')
+          .select('id, nombre_empresa')
+          .eq('id', this.CLOUD_DOC_ID)
+          .maybeSingle();
+        if (data && data.nombre_empresa) {
+          existingDoc = JSON.parse(data.nombre_empresa);
+        }
+      } catch (_) {}
+
+      const now = Date.now();
+      const mergedStations = {};
+      const sourceStations = (existingDoc && existingDoc.stations && typeof existingDoc.stations === 'object')
+        ? existingDoc.stations
+        : (this.remoteStations || {});
+
+      Object.entries(sourceStations).forEach(([k, st]) => {
+        if (!st || typeof st !== 'object') return;
+        const ageMs = now - (Number(st.updatedAt) || 0);
+        const hasAny = (Array.isArray(st.connectedIds) && st.connectedIds.length > 0) ||
+          (Array.isArray(st.savedIds) && st.savedIds.length > 0);
+        // Descartar registros vacíos o con más de 48h sin actividad
+        if (hasAny && ageMs <= 48 * 60 * 60 * 1000) {
+          mergedStations[k] = st;
+        }
+      });
+
+      const localSnap = this.buildLocalStationSnapshot();
+      if (localSnap.connectedIds.length > 0 || localSnap.savedIds.length > 0) {
+        mergedStations[localSnap.stationId] = localSnap;
+      } else {
+        delete mergedStations[localSnap.stationId];
+      }
+
+      const sharedConfig = (options.includeSharedConfig || !existingDoc || !existingDoc.sharedConfig)
+        ? {
+            prefixes: { ...this.config.prefixes },
+            duplicateScope: this.config.duplicateScope,
+            autoRouteSimultaneous: this.config.autoRouteSimultaneous
+          }
+        : existingDoc.sharedConfig;
+
+      const payloadObj = {
+        version: 1,
+        sharedConfig,
+        stations: mergedStations,
+        updatedAt: new Date().toISOString()
+      };
+
+      const { error } = await AppState.supabaseClient
+        .from('configuracion')
+        .upsert({
+          id: this.CLOUD_DOC_ID,
+          nombre_empresa: JSON.stringify(payloadObj),
+          updated_at: payloadObj.updatedAt
+        });
+
+      if (!error) {
+        this.remoteStations = mergedStations;
+        try {
+          localStorage.setItem(this.remoteCacheKey, JSON.stringify(mergedStations));
+        } catch (_) {}
+        this.syncSettingsUI();
+        return true;
+      }
+      if (!options.silent) {
+        console.warn('Error guardando estado de escáneres en Supabase:', error);
+      }
+      return false;
+    } catch (e) {
+      if (!options.silent) console.warn('Excepción guardando escáneres en Supabase:', e);
+      return false;
+    } finally {
+      this._isSavingCloud = false;
+      if (this._pendingCloudSync) {
+        const nextOpts = this._pendingCloudSync;
+        this._pendingCloudSync = null;
+        this.scheduleCloudSync(300);
+      }
+    }
+  },
+
+  async clearRemoteStations() {
+    const myId = this.getStationId();
+    const otherCount = Object.keys(this.remoteStations || {}).filter(k => k !== myId).length;
+    if (otherCount === 0) {
+      showToast('No hay estaciones remotas registradas para limpiar.', 'info');
+      return;
+    }
+    if (!confirm('¿Limpiar el historial de escáneres de otros equipos en Supabase?\n(Si otra PC sigue abierta y conectada, volverá a aparecer automáticamente en su próximo latido.)')) {
+      return;
+    }
+    const nextStations = {};
+    const localSnap = this.buildLocalStationSnapshot();
+    if (localSnap.connectedIds.length > 0 || localSnap.savedIds.length > 0) {
+      nextStations[myId] = localSnap;
+    }
+    this.remoteStations = nextStations;
+    try {
+      localStorage.setItem(this.remoteCacheKey, JSON.stringify(nextStations));
+    } catch (_) {}
+
+    if (AppState.supabaseClient && AppState.supabaseConnected) {
+      const payloadObj = {
+        version: 1,
+        sharedConfig: {
+          prefixes: { ...this.config.prefixes },
+          duplicateScope: this.config.duplicateScope,
+          autoRouteSimultaneous: this.config.autoRouteSimultaneous
+        },
+        stations: nextStations,
+        updatedAt: new Date().toISOString()
+      };
+      await AppState.supabaseClient
+        .from('configuracion')
+        .upsert({
+          id: this.CLOUD_DOC_ID,
+          nombre_empresa: JSON.stringify(payloadObj),
+          updated_at: payloadObj.updatedAt
+        });
+    }
+    this.syncSettingsUI();
+    showToast('Historial remoto limpiado en Supabase.', 'success');
   },
 
   async autoConnectSerialPorts() {
@@ -2702,9 +3126,13 @@ const MultiZoneScannerManager = {
       }
 
       this.resetUnconnectedUI();
+      this.renderRemoteStationsBanner();
 
       if (connectedCount > 0) {
         showToast(`⚡ ${connectedCount} escáner(es) USB-COM reconectado(s) automáticamente.`, 'success');
+      }
+      if (connectedCount > 0 || assignedScannerIds.length > 0) {
+        this.scheduleCloudSync(350);
       }
     } catch (err) {
       console.warn('Error en autoConnectSerialPorts:', err);
@@ -2745,6 +3173,8 @@ const MultiZoneScannerManager = {
     const zone = this.getScannerZone(scannerId);
     this.serialConnections[scannerId] = port;
     this.updateSerialUI(scannerId, true, true);
+    this.renderRemoteStationsBanner();
+    this.scheduleCloudSync(300);
 
     showToast(`Escáner ${scannerId} (${zone.name}) vinculado por Web Serial.`, 'success');
 
@@ -2814,40 +3244,53 @@ const MultiZoneScannerManager = {
       delete this.serialConnections[scannerId];
       const isSaved = !!(this.config.serialAssignments && this.config.serialAssignments[scannerId]);
       this.updateSerialUI(scannerId, false, isSaved);
+      this.renderRemoteStationsBanner();
+      this.scheduleCloudSync(300);
     }
   },
 
   updateSerialUI(scannerId, isConnected, isSaved = false) {
     const btn = document.getElementById(`btnPairSerial_${scannerId}`);
     const pill = document.getElementById(`scannerPill${scannerId}`);
+    const remote = !isConnected ? this.getRemoteScannerState(scannerId) : null;
+    const pfx = this.config.prefixes[scannerId] || `S${scannerId}`;
+
     if (btn) {
+      btn.classList.remove('paired', 'pairing', 'remote-paired', 'remote-saved');
       if (isConnected) {
         btn.classList.add('paired');
-        btn.classList.remove('pairing');
         btn.innerHTML = `<i class="fa-solid fa-link-slash"></i> Desconectar COM ${scannerId}`;
-        btn.title = `Escáner ${scannerId} conectado. Clic para desconectar.`;
+        btn.title = `Escáner ${scannerId} conectado en este equipo. Clic para desconectar.`;
+      } else if (remote && remote.state === 'online') {
+        btn.classList.add('remote-paired');
+        btn.innerHTML = `<i class="fa-solid fa-wifi"></i> COM ${scannerId} · En Línea`;
+        btn.title = `Escáner ${scannerId} conectado en ${remote.station.stationLabel} (${this.formatAgeLabel(remote.station.ageMs)}). Clic si deseás vincularlo en este equipo.`;
       } else if (isSaved) {
-        btn.classList.remove('paired');
         btn.innerHTML = `<i class="fa-solid fa-plug"></i> COM ${scannerId} (Guardado)`;
-        btn.title = `Escáner ${scannerId} asignado previamente. Clic para conectar o reasignar.`;
+        btn.title = `Escáner ${scannerId} asignado en este equipo. Clic para conectar o reasignar.`;
+      } else if (remote && remote.state === 'saved') {
+        btn.classList.add('remote-saved');
+        btn.innerHTML = `<i class="fa-solid fa-cloud"></i> COM ${scannerId} · Otra PC`;
+        btn.title = `Escáner ${scannerId} registrado en ${remote.station.stationLabel} (${this.formatAgeLabel(remote.station.ageMs)}).`;
       } else {
-        btn.classList.remove('paired');
-        btn.classList.remove('pairing');
         btn.innerHTML = `<i class="fa-solid fa-plug"></i> COM ${scannerId}`;
         btn.title = `Vincular puerto USB-COM para Escáner ${scannerId}`;
       }
     }
     if (pill) {
+      pill.classList.remove('serial-connected', 'remote-connected', 'remote-saved');
       if (isConnected) {
         pill.classList.add('serial-connected');
-        pill.title = `Escáner ${scannerId} conectado (Web Serial). Clic para desconectar.`;
+        pill.title = `Escáner ${scannerId} conectado (Web Serial local). Clic para desconectar.`;
+      } else if (remote && remote.state === 'online') {
+        pill.classList.add('remote-connected');
+        pill.title = `Escáner ${scannerId} conectado en ${remote.station.stationLabel} (Supabase · ${this.formatAgeLabel(remote.station.ageMs)})`;
       } else if (isSaved) {
-        pill.classList.remove('serial-connected');
-        const pfx = this.config.prefixes[scannerId] || `S${scannerId}`;
-        pill.title = `Escáner ${scannerId} asignado a puerto COM (Clic para reconectar)`;
+        pill.title = `Escáner ${scannerId} asignado a puerto COM local (Clic para reconectar)`;
+      } else if (remote && remote.state === 'saved') {
+        pill.classList.add('remote-saved');
+        pill.title = `Escáner ${scannerId} registrado en ${remote.station.stationLabel} (inactivo ${this.formatAgeLabel(remote.station.ageMs)})`;
       } else {
-        pill.classList.remove('serial-connected');
-        const pfx = this.config.prefixes[scannerId] || `S${scannerId}`;
         pill.title = `Escáner ${scannerId} (Prefijo ${pfx} o Clic para conectar COM)`;
       }
     }
@@ -2863,6 +3306,8 @@ const MultiZoneScannerManager = {
         this.saveConfig();
       }
       this.updateSerialUI(scannerId, false, false);
+      this.renderRemoteStationsBanner();
+      this.scheduleCloudSync(250);
       return;
     }
 
@@ -2889,6 +3334,8 @@ const MultiZoneScannerManager = {
       this.saveConfig();
     }
     this.updateSerialUI(scannerId, false, false);
+    this.renderRemoteStationsBanner();
+    this.scheduleCloudSync(250);
     showToast(`Escáner ${scannerId} desconectado.`, 'info');
   },
 
@@ -2897,7 +3344,7 @@ const MultiZoneScannerManager = {
     const assignedIds = Object.keys(this.config.serialAssignments || {});
     const allIds = Array.from(new Set([...connectedIds, ...assignedIds]));
     if (allIds.length === 0) {
-      showToast('No hay escáneres COM conectados actualmente.', 'info');
+      showToast('No hay escáneres COM conectados o guardados en este equipo.', 'info');
       return;
     }
     for (const id of allIds) {
@@ -2905,7 +3352,9 @@ const MultiZoneScannerManager = {
     }
     this.config.serialAssignments = {};
     this.saveConfig();
-    showToast('Todos los escáneres seriales han sido desconectados.', 'success');
+    this.renderRemoteStationsBanner();
+    this.scheduleCloudSync(200);
+    showToast('Todos los escáneres seriales de este equipo han sido desconectados y limpiados.', 'success');
   },
 
   async toggleSerialPairing(scannerId) {
@@ -2914,6 +3363,12 @@ const MultiZoneScannerManager = {
         await this.disconnectSerialScanner(scannerId);
       }
       return;
+    }
+    const remote = this.getRemoteScannerState(scannerId);
+    if (remote && remote.state === 'online') {
+      if (!confirm(`El Escáner ${scannerId} figura conectado en ${remote.station.stationLabel}.\n¿Desea vincular un puerto USB-COM también en este equipo?`)) {
+        return;
+      }
     }
     await this.pairSerialScanner(scannerId);
   },
@@ -2924,7 +3379,11 @@ const MultiZoneScannerManager = {
         await this.disconnectSerialScanner(scannerId);
       }
     } else {
-      if (confirm(`¿Desea conectar el Escáner ${scannerId} a un puerto USB-COM?`)) {
+      const remote = this.getRemoteScannerState(scannerId);
+      const extraMsg = (remote && remote.state === 'online')
+        ? `\n(Actualmente conectado en ${remote.station.stationLabel})`
+        : '';
+      if (confirm(`¿Desea conectar el Escáner ${scannerId} a un puerto USB-COM en este equipo?${extraMsg}`)) {
         await this.pairSerialScanner(scannerId);
       }
     }
@@ -2955,6 +3414,7 @@ const MultiZoneScannerManager = {
         pairedAt: Date.now()
       };
       this.saveConfig({ serialAssignments: this.config.serialAssignments });
+      this.scheduleCloudSync(250);
     } catch (err) {
       if (err && err.name !== 'NotFoundError') {
         showToast(`No se pudo abrir puerto COM ${scannerId}: ${err.message}`, 'error');
@@ -3047,8 +3507,30 @@ const MultiZoneScannerManager = {
         }
 
         this.saveConfig({ prefixes, duplicateScope, autoRouteSimultaneous, serialAssignments: this.config.serialAssignments });
-        showToast('Configuración y asignaciones de escáneres guardadas correctamente.', 'success');
+        const cloudOk = await this.saveToSupabase({ includeSharedConfig: true, silent: false });
+        if (cloudOk) {
+          showToast('Configuración de zonas y escáneres guardada y sincronizada en Supabase.', 'success');
+        } else {
+          showToast('Configuración de zonas guardada localmente (sin conexión a Supabase).', 'warning');
+        }
       });
+    }
+
+    const btnSyncRemote = document.getElementById('btnSyncRemoteScanners');
+    if (btnSyncRemote) {
+      btnSyncRemote.addEventListener('click', () => this.loadFromSupabase({ forceToast: true }));
+    }
+    const btnClearLocalCfg = document.getElementById('btnClearLocalScannersCfg');
+    if (btnClearLocalCfg) {
+      btnClearLocalCfg.addEventListener('click', () => {
+        if (confirm('¿Desconectar y limpiar todos los puertos COM guardados en este equipo?')) {
+          this.disconnectAllScanners();
+        }
+      });
+    }
+    const btnClearRemote = document.getElementById('btnClearRemoteScanners');
+    if (btnClearRemote) {
+      btnClearRemote.addEventListener('click', () => this.clearRemoteStations());
     }
 
     for (let id = 1; id <= this.TOTAL_SCANNERS; id++) {
@@ -3445,6 +3927,12 @@ class DatabaseEngine {
       if (typeof LabelStudio !== 'undefined') await LabelStudio.loadTemplatesFromSupabase();
       await PackingOptions.loadFromSupabase();
       if (typeof BoxReturnManager !== 'undefined') await BoxReturnManager.loadFromSupabase();
+      if (typeof MultiZoneScannerManager !== 'undefined') {
+        await MultiZoneScannerManager.loadFromSupabase();
+        const hasLocal = Object.keys(MultiZoneScannerManager.serialConnections || {}).length > 0 ||
+          Object.keys(MultiZoneScannerManager.config.serialAssignments || {}).length > 0;
+        if (hasLocal) MultiZoneScannerManager.scheduleCloudSync(400);
+      }
       await this.loadTodayScans(true);
       if (typeof window !== 'undefined' && window.FincaManager) {
         await window.FincaManager.loadAllFromSupabase();
@@ -3891,6 +4379,7 @@ class DatabaseEngine {
   // Worker en segundo plano: sincronización bidireccional continua PC <-> Celulares cada 3 seg
   startSyncWorker() {
     if (this._syncWorkerInterval) clearInterval(this._syncWorkerInterval);
+    this._syncTickCount = 0;
     this._syncWorkerInterval = setInterval(async () => {
       if (AppState.supabaseConnected && AppState.supabaseClient) {
         // 1. Vaciar cola offline si hay registros pendientes
@@ -3898,10 +4387,15 @@ class DatabaseEngine {
           this.flushPendingQueue();
         }
         if (!AppState.currentUser) return;
+        this._syncTickCount = (this._syncTickCount || 0) + 1;
         // 2. Traer solo escaneos frescos de hoy (sin re-descargar todo el historial cada 3s)
         await this.loadTodayScans(false);
         // 3. Sincronizar el envase activo de la jornada si fue cambiado en otro dispositivo
         await PackingOptions.loadFromSupabase();
+        // 4. Cada ~9 segundos refrescar estado de escáneres conectados en Supabase
+        if (this._syncTickCount % 3 === 0 && typeof MultiZoneScannerManager !== 'undefined') {
+          await MultiZoneScannerManager.loadFromSupabase();
+        }
       }
     }, 3000);
   }
@@ -3991,6 +4485,8 @@ class DatabaseEngine {
               PickingCatalogConfig.handleRemoteUpdate(payload.new.nombre_empresa);
             } else if (payload.new && payload.new.id === 'devoluciones_log') {
               if (typeof BoxReturnManager !== 'undefined') BoxReturnManager.handleRemoteUpdate(payload.new.nombre_empresa);
+            } else if (typeof MultiZoneScannerManager !== 'undefined' && payload.new && payload.new.id === MultiZoneScannerManager.CLOUD_DOC_ID) {
+              MultiZoneScannerManager.handleRemoteUpdate(payload.new.nombre_empresa);
             }
           }
         )
@@ -4315,15 +4811,22 @@ function handleBarcodeScanned(barcode, options = {}) {
 
   // 4. MODO DE PRUEBA: Si no coincide ningún empleado, auto-asignar para aceptar CUALQUIER código
   if (!matchedEmployee && APP_CONFIG.MODO_PRUEBA) {
-    matchedEmployee = (AppState.employees && AppState.employees.find(emp => emp.activo !== false)) ||
-                      (INITIAL_FALLBACK_EMPLOYEES && INITIAL_FALLBACK_EMPLOYEES[0]) || {
-                        id: '49280d93-4242-465b-91c3-bca5c911dfa8',
-                        codigo_empleado: '0101',
-                        nombre_completo: 'Juan Carlos Mendoza (Modo Prueba)',
-                        tarifa_personalizada: 150.00,
-                        activo: true
-                      };
-    parsed.empCode = matchedEmployee.codigo_empleado || '0101';
+    if (options.preferredEmpCode) {
+      matchedEmployee = (AppState.employees && AppState.employees.find(emp =>
+        String(emp.codigo_empleado || '').trim().toUpperCase() === String(options.preferredEmpCode).trim().toUpperCase()
+      )) || null;
+    }
+    if (!matchedEmployee) {
+      matchedEmployee = (AppState.employees && AppState.employees.find(emp => emp.activo !== false)) ||
+                        (INITIAL_FALLBACK_EMPLOYEES && INITIAL_FALLBACK_EMPLOYEES[0]) || {
+                          id: '49280d93-4242-465b-91c3-bca5c911dfa8',
+                          codigo_empleado: '0101',
+                          nombre_completo: 'Juan Carlos Mendoza (Modo Prueba)',
+                          tarifa_personalizada: 150.00,
+                          activo: true
+                        };
+    }
+    parsed.empCode = matchedEmployee.codigo_empleado || options.preferredEmpCode || '0101';
   }
 
   // 5. CASO: EMPLEADO DESCONOCIDO
@@ -4482,6 +4985,173 @@ window.clearTestScans = clearTestScans;
 window.deleteSingleScan = deleteSingleScan;
 window.updateTestModeUI = updateTestModeUI;
 
+// ==============================================================================
+// 5C. PRESETS DE 3 CÓDIGOS DE PRUEBA (ACTIVABLES / DESACTIVABLES COMO REALES)
+// ==============================================================================
+const TestBarcodePresets = {
+  storageKey: 'magaretto_test_presets_v1',
+  masterKey: 'magaretto_test_presets_enabled_v1',
+  presets: [
+    {
+      id: 'p1_0000112_z1',
+      code: '0000112',
+      label: 'Carlos Rodríguez (0121)',
+      preferredEmpCode: '0121',
+      zoneId: 'zona_1',
+      zoneLabel: 'Zona 1',
+      scannerId: 1
+    },
+    {
+      id: 'p2_00020100003_z1',
+      code: '00020100003',
+      label: 'Operario 2010 (#0003)',
+      preferredEmpCode: '2010',
+      zoneId: 'zona_1',
+      zoneLabel: 'Zona 1',
+      scannerId: 1
+    },
+    {
+      id: 'p3_0000112_z2',
+      code: '0000112',
+      label: 'Carlos Rodríguez (0121)',
+      preferredEmpCode: '0121',
+      zoneId: 'zona_2',
+      zoneLabel: 'Zona 2',
+      scannerId: 5
+    }
+  ],
+  enabledMap: {
+    p1_0000112_z1: true,
+    p2_00020100003_z1: true,
+    p3_0000112_z2: true
+  },
+  masterEnabled: true,
+
+  loadState() {
+    try {
+      const m = localStorage.getItem(this.masterKey);
+      if (m === 'false') this.masterEnabled = false;
+      else if (m === 'true') this.masterEnabled = true;
+
+      const raw = localStorage.getItem(this.storageKey);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object') {
+          this.presets.forEach(p => {
+            if (typeof parsed[p.id] === 'boolean') {
+              this.enabledMap[p.id] = parsed[p.id];
+            }
+          });
+        }
+      }
+    } catch (_) {}
+  },
+
+  saveState() {
+    try {
+      localStorage.setItem(this.masterKey, this.masterEnabled ? 'true' : 'false');
+      localStorage.setItem(this.storageKey, JSON.stringify(this.enabledMap));
+    } catch (_) {}
+  },
+
+  render() {
+    const strip = document.getElementById('testPresetStrip');
+    const grid = document.getElementById('testPresetsGrid');
+    const btnMaster = document.getElementById('btnToggleTestPresets');
+    const txtMaster = document.getElementById('testPresetsMasterText');
+
+    if (btnMaster) {
+      btnMaster.classList.toggle('is-off', !this.masterEnabled);
+      if (txtMaster) txtMaster.textContent = this.masterEnabled ? 'ON' : 'OFF';
+    }
+    if (strip) {
+      strip.style.display = (APP_CONFIG.MODO_PRUEBA && this.masterEnabled) ? 'flex' : 'none';
+    }
+    if (!grid) return;
+
+    grid.innerHTML = this.presets.map(p => {
+      const isActive = this.enabledMap[p.id] !== false;
+      return `
+        <div class="test-preset-chip${isActive ? '' : ' is-disabled'}">
+          <label class="test-preset-toggle-lbl" title="Activar o desactivar este código en el simulador">
+            <input type="checkbox" class="ui-checkbox" data-preset-id="${p.id}" ${isActive ? 'checked' : ''} onchange="TestBarcodePresets.toggleSingle('${p.id}', this.checked)">
+            <div class="test-preset-meta">
+              <span class="test-preset-title">${escapeHtml(p.label)}</span>
+              <span class="test-preset-sub">${escapeHtml(p.code)} · ${escapeHtml(p.zoneLabel)}</span>
+            </div>
+          </label>
+          <button type="button" class="btn-fire-preset" ${isActive ? '' : 'disabled'} onclick="fireSingleTestPreset('${p.id}')" title="Simular escaneo real de ${escapeHtml(p.code)} en ${escapeHtml(p.zoneLabel)}">
+            <i class="fa-solid fa-play"></i> Probar
+          </button>
+        </div>
+      `;
+    }).join('');
+  },
+
+  toggleSingle(presetId, enabled) {
+    this.enabledMap[presetId] = !!enabled;
+    this.saveState();
+    this.render();
+  },
+
+  toggleMaster() {
+    this.masterEnabled = !this.masterEnabled;
+    this.saveState();
+    this.render();
+  },
+
+  firePreset(presetId) {
+    const p = this.presets.find(x => x.id === presetId);
+    if (!p || this.enabledMap[p.id] === false) return;
+    if (!APP_CONFIG.MODO_PRUEBA) setTestMode(true);
+    dispatchBarcodeBurst(p.code, {
+      zoneId: p.zoneId,
+      scannerId: p.scannerId,
+      hadExplicitZone: true,
+      preferredEmpCode: p.preferredEmpCode,
+      origenDispositivo: `Prueba Simulada · ${p.zoneLabel}`
+    });
+  },
+
+  fireAllActive() {
+    const active = this.presets.filter(p => this.enabledMap[p.id] !== false);
+    if (active.length === 0) {
+      showToast('Activá al menos uno de los 3 códigos para disparar la prueba.', 'warning');
+      return;
+    }
+    if (!APP_CONFIG.MODO_PRUEBA) setTestMode(true);
+    active.forEach((p, idx) => {
+      setTimeout(() => {
+        dispatchBarcodeBurst(p.code, {
+          zoneId: p.zoneId,
+          scannerId: p.scannerId,
+          hadExplicitZone: true,
+          preferredEmpCode: p.preferredEmpCode,
+          origenDispositivo: `Prueba Simulada · ${p.zoneLabel}`
+        });
+      }, idx * 80);
+    });
+    showToast(`⚡ Simulando ${active.length} código(s) de prueba...`, 'success');
+  }
+};
+
+function toggleTestPresetsPanel(e) {
+  if (e && e.preventDefault) e.preventDefault();
+  TestBarcodePresets.toggleMaster();
+}
+function fireSingleTestPreset(presetId) {
+  TestBarcodePresets.firePreset(presetId);
+}
+function fireActiveTestPresets(e) {
+  if (e && e.preventDefault) e.preventDefault();
+  TestBarcodePresets.fireAllActive();
+}
+
+window.TestBarcodePresets = TestBarcodePresets;
+window.toggleTestPresetsPanel = toggleTestPresetsPanel;
+window.fireSingleTestPreset = fireSingleTestPreset;
+window.fireActiveTestPresets = fireActiveTestPresets;
+
 async function deleteSingleScan(scanId) {
   if (!scanId) return;
   const scan = (AppState.todayScans || []).find(s => s.id === scanId) || (AppState.recentScans || []).find(s => s.id === scanId);
@@ -4564,6 +5234,11 @@ function updateTestModeUI() {
   const chk = document.getElementById('cfgModoPrueba');
   if (chk && chk.checked !== isTest) {
     chk.checked = isTest;
+  }
+
+  // 5. Renderizar los 3 códigos precargados activables/desactivables dentro de Modo Prueba
+  if (typeof TestBarcodePresets !== 'undefined') {
+    TestBarcodePresets.render();
   }
 }
 
@@ -4691,6 +5366,9 @@ async function clearTestScans(e) {
 }
 
 function initTestModeControls() {
+  if (typeof TestBarcodePresets !== 'undefined') {
+    TestBarcodePresets.loadState();
+  }
   const chkCfg = document.getElementById('cfgModoPrueba');
   if (chkCfg) {
     chkCfg.checked = !!APP_CONFIG.MODO_PRUEBA;
@@ -6363,6 +7041,13 @@ const AuthManager = {
     // Si es Administrador, cargar usuarios del sistema
     if (user.rol === 'Administrador') {
       DB.loadUsers();
+    }
+
+    if (typeof MultiZoneScannerManager !== 'undefined') {
+      MultiZoneScannerManager.loadFromSupabase();
+      const hasLocal = Object.keys(MultiZoneScannerManager.serialConnections || {}).length > 0 ||
+        Object.keys(MultiZoneScannerManager.config.serialAssignments || {}).length > 0;
+      if (hasLocal) MultiZoneScannerManager.scheduleCloudSync(450);
     }
   },
 
@@ -9092,6 +9777,13 @@ const SearchPaletteManager = window.SearchPaletteManager = {
         }
       });
     }
+
+    entries.push({
+      title: 'Abrir Vista TV en Vivo',
+      meta: 'Nueva pestaña',
+      icon: 'fa-solid fa-tv',
+      action: () => window.open('tv.html', '_blank', 'noopener,noreferrer')
+    });
 
     entries.push({
       title: 'Cambiar tema Claro / Oscuro',
@@ -13770,10 +14462,10 @@ function initializeApp() {
   }
 
   // 1. Inicializar Pestañas con switchTab
-  document.querySelectorAll('.nav-tab').forEach(tabBtn => {
+  document.querySelectorAll('.nav-tab[data-tab]').forEach(tabBtn => {
     tabBtn.addEventListener('click', () => {
       const targetTabId = tabBtn.dataset.tab;
-      switchTab(targetTabId);
+      if (targetTabId) switchTab(targetTabId);
     });
   });
 

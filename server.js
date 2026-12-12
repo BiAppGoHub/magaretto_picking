@@ -45,6 +45,8 @@ const server = http.createServer((req, res) => {
   let relPath = decodedUrl.replace(/^[\/\\]+/, '');
   if (!relPath) {
     relPath = 'index.html';
+  } else if (relPath.replace(/[\/\\]+$/, '').toLowerCase() === 'tv') {
+    relPath = 'tv.html';
   }
 
   if (BLOCKED_PATH_PATTERNS.some(rx => rx.test(relPath))) {

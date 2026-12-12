@@ -27,7 +27,7 @@
     (function() {
       try {
         const isSecureOrLocal = window.location.protocol === 'https:' || window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
-        const TARGET_VERSION = 'v3.16.0';
+        const TARGET_VERSION = 'v3.21.0';
         if (localStorage.getItem('magaretto_ui_version') !== TARGET_VERSION) {
           localStorage.setItem('magaretto_ui_version', TARGET_VERSION);
           localStorage.setItem('magaretto_theme', 'dark');
@@ -98,7 +98,7 @@
   </script>
 
   <!-- Custom Styles -->
-  <link rel="stylesheet" href="styles.css?v=3.18.0">
+  <link rel="stylesheet" href="styles.css?v=3.22.0">
 
   <!-- Estilos embebidos de máxima prioridad: Filtros de Dashboard Finca en una sola línea horizontal -->
   <style id="dash-finca-filters-inline-style">
@@ -313,6 +313,15 @@
               <kbd class="ui-kbd">⌘4</kbd>
             </span>
           </button>
+          <a class="nav-tab nav-tab-external" id="navBtnVistaTv" href="tv.html" target="_blank" rel="noopener noreferrer" data-roles="Administrador,Ejecutivo,RRHH,Usuario" title="Vista TV en Vivo (Abrir en otra pestaña)">
+            <span class="nav-tab-main">
+              <i class="fa-solid fa-tv"></i>
+              <span class="nav-tab-label">Vista TV (En Vivo)</span>
+            </span>
+            <span class="nav-tab-side">
+              <i class="fa-solid fa-arrow-up-right-from-square nav-external-icon" aria-hidden="true"></i>
+            </span>
+          </a>
           <button class="nav-tab" data-tab="tab-employees" data-roles="Administrador,Ejecutivo,RRHH" role="tab" title="Personal">
             <span class="nav-tab-main">
               <i class="fa-solid fa-users"></i>
@@ -446,7 +455,7 @@
 
         <!-- Versión Opcional -->
         <div class="sidebar-version">
-          <span>v3.11.0</span>
+          <span>v3.21.0</span>
         </div>
 
         <!-- Botón de Cerrar Sesión -->
@@ -621,12 +630,24 @@
                 </div>
               </div>
               <div class="test-mode-banner-actions">
+                <button type="button" class="btn-toggle-test-presets" id="btnToggleTestPresets" onclick="toggleTestPresetsPanel(event)" title="Activar o desactivar la barra rápida con los 3 códigos de prueba">
+                  <i class="fa-solid fa-sliders"></i> 3 Códigos: <strong id="testPresetsMasterText">ON</strong>
+                </button>
                 <button type="button" class="btn-clear-test-scans" id="btnClearTestScans" onclick="clearTestScans(event)" title="Eliminar las cajas de prueba registradas hoy">
                   <i class="fa-solid fa-trash-can"></i> Limpiar Pruebas
                 </button>
                 <button type="button" class="btn-disable-test-mode" id="btnDisableTestMode" onclick="setTestMode(false)" title="Volver al modo normal de producción">
                   Desactivar
                 </button>
+              </div>
+              <div class="test-presets-strip" id="testPresetStrip">
+                <div class="test-presets-header">
+                  <span><i class="fa-solid fa-barcode"></i> Códigos de prueba precargados (activá/desactivá o dispará como lecturas reales):</span>
+                  <button type="button" class="btn-fire-all-presets" id="btnFireActivePresets" onclick="fireActiveTestPresets(event)" title="Simular escaneo de todos los códigos activos">
+                    <i class="fa-solid fa-bolt"></i> Disparar Activos
+                  </button>
+                </div>
+                <div class="test-presets-grid" id="testPresetsGrid"></div>
               </div>
             </div>
 
@@ -639,6 +660,7 @@
                 </span>
                 <div class="zone-monitor-meta">
                   <span class="zone-hint-chip" id="multiZoneModeChip">Anti-duplicado independiente por zona</span>
+                  <span class="zone-hint-chip remote-chip" id="multiZoneRemoteChip" title="Estado de escáneres vinculados en este equipo y estaciones en Supabase">☁️ 0 escáneres activos</span>
                   <button type="button" class="btn-test-simultaneous" id="btnTestSimultaneousScans" title="Simula el escaneo simultáneo del mismo código en Zona 1 y Zona 2">
                     <i class="fa-solid fa-bolt"></i> Probar Simultáneo (2 Zonas)
                   </button>
@@ -2321,7 +2343,27 @@
             </div>
             <div class="card-body settings-card-body">
               <div class="form-hint" style="margin-bottom: 1.2vh;">
-                Asigne un prefijo único a cada pistola USB (ej. <code>S1</code> a <code>S12</code>) o vincule puertos USB-COM con Web Serial para diferenciar automáticamente las 3 líneas (4 escáneres por línea) y permitir lecturas simultáneas del mismo código sin bloqueo entre zonas distintas.
+                Asigne un prefijo único a cada pistola USB (ej. <code>S1</code> a <code>S12</code>) o vincule puertos USB-COM con Web Serial para diferenciar automáticamente las 3 líneas (4 escáneres por línea) y permitir lecturas simultáneas del mismo código sin bloqueo entre zonas distintas. La configuración de zonas y los escáneres conectados se sincronizan en tiempo real con Supabase entre equipos.
+              </div>
+
+              <div id="remoteScannersBanner" class="remote-scanners-banner">
+                <div class="remote-scanners-banner-main">
+                  <span class="remote-scanners-status-dot" id="remoteScannersDot"></span>
+                  <div class="remote-scanners-banner-text" id="remoteScannersBannerText">
+                    Sincronización con Supabase activa · Sin escáneres vinculados aún.
+                  </div>
+                </div>
+                <div class="remote-scanners-banner-actions">
+                  <button type="button" class="btn-secondary btn-xs" id="btnSyncRemoteScanners" title="Actualizar estado de escáneres desde Supabase">
+                    <i class="fa-solid fa-rotate"></i> Sincronizar
+                  </button>
+                  <button type="button" class="btn-secondary btn-xs" id="btnClearLocalScannersCfg" title="Desconectar y limpiar puertos COM guardados en este equipo">
+                    <i class="fa-solid fa-broom"></i> Limpiar locales
+                  </button>
+                  <button type="button" class="btn-secondary btn-xs" id="btnClearRemoteScanners" title="Limpiar estaciones antiguas guardadas en Supabase">
+                    <i class="fa-solid fa-trash-can"></i> Limpiar remotos
+                  </button>
+                </div>
               </div>
 
               <div class="zones-config-grid">
@@ -4694,6 +4736,6 @@
 
   <!-- Script de la Aplicación -->
   <script src="labels.js?v=1.0.9"></script>
-  <script src="app.js?v=3.20.0"></script>
+  <script src="app.js?v=3.23.0"></script>
 </body>
 </html>

@@ -7,6 +7,7 @@
   RewriteEngine On
   RewriteCond %{HTTPS} off
   RewriteRule ^(.*)$ https://%{HTTP_HOST}%{REQUEST_URI} [L,R=301]
+  RewriteRule ^tv/?$ tv.html [L,NC]
 </IfModule>
 
 # 2. TIPOS MIME PARA PWA, FUENTES Y CÓDIGOS
