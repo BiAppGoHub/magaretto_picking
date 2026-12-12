@@ -5980,6 +5980,230 @@ body.dark-theme .live-scanner-chip.zone-3 {
   color: #FFFFFF;
 }
 
+.btn-authorize-usb {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: rgba(16, 185, 129, 0.12);
+  border: 1px solid rgba(16, 185, 129, 0.4);
+  color: #34D399;
+  font-family: var(--font-sans);
+  font-size: clamp(0.68rem, 0.62vw, 0.8rem);
+  font-weight: 600;
+  padding: 4px 10px;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.btn-authorize-usb:hover {
+  background: rgba(16, 185, 129, 0.24);
+  border-color: #10B981;
+  color: #FFFFFF;
+}
+
+[data-theme="light"] .btn-authorize-usb {
+  color: #047857;
+  background: rgba(16, 185, 129, 0.1);
+}
+
+[data-theme="light"] .btn-authorize-usb:hover {
+  color: #FFFFFF;
+  background: #059669;
+}
+
+.pending-serial-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: rgba(245, 158, 11, 0.1);
+  border: 1px solid rgba(245, 158, 11, 0.35);
+  font-size: 0.76rem;
+  color: var(--text-primary);
+}
+
+.pending-serial-bar.has-error {
+  background: rgba(239, 68, 68, 0.1);
+  border-color: rgba(239, 68, 68, 0.35);
+}
+
+.pending-serial-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
+  font-weight: 700;
+  background: rgba(245, 158, 11, 0.16);
+  border: 1px solid rgba(245, 158, 11, 0.4);
+  color: #FBBF24;
+}
+
+.pending-serial-chip.is-error {
+  background: rgba(239, 68, 68, 0.16);
+  border-color: rgba(239, 68, 68, 0.45);
+  color: #F87171;
+}
+
+[data-theme="light"] .pending-serial-chip {
+  color: #B45309;
+  background: rgba(245, 158, 11, 0.14);
+}
+
+[data-theme="light"] .pending-serial-chip.is-error {
+  color: #B91C1C;
+  background: rgba(239, 68, 68, 0.12);
+}
+
+.scanner-monitor-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.scanner-monitor-card {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: var(--bg-secondary);
+  border: 1px solid var(--border-color);
+  min-width: 0;
+  cursor: pointer;
+  transition: border-color 0.18s ease, background-color 0.18s ease, box-shadow 0.18s ease;
+}
+
+.scanner-monitor-card:hover {
+  border-color: var(--accent-primary);
+}
+
+.scanner-monitor-card.state-connected {
+  border-color: rgba(34, 197, 94, 0.55);
+  background: rgba(34, 197, 94, 0.08);
+}
+
+.scanner-monitor-card.state-pending {
+  border-color: rgba(245, 158, 11, 0.55);
+  background: rgba(245, 158, 11, 0.09);
+}
+
+.scanner-monitor-card.state-disconnected {
+  border-color: rgba(239, 68, 68, 0.25);
+  opacity: 0.92;
+}
+
+.scanner-monitor-card.state-remote {
+  border-color: rgba(6, 182, 212, 0.55);
+  background: rgba(6, 182, 212, 0.09);
+}
+
+.scanner-monitor-card.state-error {
+  border-color: rgba(239, 68, 68, 0.6);
+  background: rgba(239, 68, 68, 0.1);
+}
+
+.scanner-monitor-card.active-pulse {
+  box-shadow: 0 0 0 2px var(--zone-accent), 0 0 14px var(--zone-glow);
+}
+
+.smc-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  min-width: 0;
+}
+
+.smc-id {
+  font-family: var(--font-mono);
+  font-size: 0.74rem;
+  font-weight: 800;
+  color: var(--text-primary);
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  white-space: nowrap;
+}
+
+.smc-id small {
+  font-size: 0.62rem;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.smc-status {
+  font-size: 0.64rem;
+  font-weight: 700;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.scanner-monitor-card.state-connected .smc-status { color: #22C55E; }
+.scanner-monitor-card.state-pending .smc-status { color: #F59E0B; }
+.scanner-monitor-card.state-disconnected .smc-status { color: #F87171; }
+.scanner-monitor-card.state-remote .smc-status { color: #22D3EE; }
+
+[data-theme="light"] .scanner-monitor-card.state-connected .smc-status { color: #15803D; }
+[data-theme="light"] .scanner-monitor-card.state-pending .smc-status { color: #B45309; }
+[data-theme="light"] .scanner-monitor-card.state-disconnected .smc-status { color: #B91C1C; }
+[data-theme="light"] .scanner-monitor-card.state-remote .smc-status { color: #0E7490; }
+
+.smc-loc {
+  font-size: 0.65rem;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.smc-bottom {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  min-width: 0;
+}
+
+.smc-last {
+  font-family: var(--font-mono);
+  font-size: 0.63rem;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+
+.btn-scanner-mini {
+  flex-shrink: 0;
+  width: 22px;
+  height: 22px;
+  border-radius: 5px;
+  border: 1px solid var(--border-color);
+  background: var(--bg-card);
+  color: var(--text-secondary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.65rem;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.btn-scanner-mini:hover {
+  border-color: var(--accent-primary);
+  color: var(--accent-primary);
+  background: var(--accent-light-bg);
+}
+
 .btn-delete-scan-row {
   background: transparent;
   border: none;
@@ -6011,6 +6235,12 @@ body.dark-theme .live-scanner-chip.zone-3 {
   .zone-monitor-grid,
   .zones-config-grid,
   .zones-options-row {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 480px) {
+  .scanner-monitor-grid {
     grid-template-columns: 1fr;
   }
 }

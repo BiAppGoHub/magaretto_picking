@@ -2333,6 +2333,20 @@ const MultiZoneScannerManager = {
   CLOUD_DOC_ID: 'multi_zone_scanners_v1',
   REMOTE_LIVE_TTL_MS: 5 * 60 * 1000,
   TOTAL_SCANNERS: 12,
+  SCANNER_DEFS: [
+    { id: 1,  code: '1L1', zoneId: 'zona_1', line: 1, side: 'Izquierda', position: 1, location: 'Línea 1 · Izquierda 1', shortLoc: 'Izq 1', legacyPrefix: 'S1' },
+    { id: 2,  code: '1L2', zoneId: 'zona_1', line: 1, side: 'Izquierda', position: 2, location: 'Línea 1 · Izquierda 2', shortLoc: 'Izq 2', legacyPrefix: 'S2' },
+    { id: 3,  code: '1R1', zoneId: 'zona_1', line: 1, side: 'Derecha',   position: 1, location: 'Línea 1 · Derecha 1',   shortLoc: 'Der 1', legacyPrefix: 'S3' },
+    { id: 4,  code: '1R2', zoneId: 'zona_1', line: 1, side: 'Derecha',   position: 2, location: 'Línea 1 · Derecha 2',   shortLoc: 'Der 2', legacyPrefix: 'S4' },
+    { id: 5,  code: '2L1', zoneId: 'zona_2', line: 2, side: 'Izquierda', position: 1, location: 'Línea 2 · Izquierda 1', shortLoc: 'Izq 1', legacyPrefix: 'S5' },
+    { id: 6,  code: '2L2', zoneId: 'zona_2', line: 2, side: 'Izquierda', position: 2, location: 'Línea 2 · Izquierda 2', shortLoc: 'Izq 2', legacyPrefix: 'S6' },
+    { id: 7,  code: '2R1', zoneId: 'zona_2', line: 2, side: 'Derecha',   position: 1, location: 'Línea 2 · Derecha 1',   shortLoc: 'Der 1', legacyPrefix: 'S7' },
+    { id: 8,  code: '2R2', zoneId: 'zona_2', line: 2, side: 'Derecha',   position: 2, location: 'Línea 2 · Derecha 2',   shortLoc: 'Der 2', legacyPrefix: 'S8' },
+    { id: 9,  code: '3L1', zoneId: 'zona_3', line: 3, side: 'Izquierda', position: 1, location: 'Línea 3 · Izquierda 1', shortLoc: 'Izq 1', legacyPrefix: 'S9' },
+    { id: 10, code: '3L2', zoneId: 'zona_3', line: 3, side: 'Izquierda', position: 2, location: 'Línea 3 · Izquierda 2', shortLoc: 'Izq 2', legacyPrefix: 'S10' },
+    { id: 11, code: '3R1', zoneId: 'zona_3', line: 3, side: 'Derecha',   position: 1, location: 'Línea 3 · Derecha 1',   shortLoc: 'Der 1', legacyPrefix: 'S11' },
+    { id: 12, code: '3R2', zoneId: 'zona_3', line: 3, side: 'Derecha',   position: 2, location: 'Línea 3 · Derecha 2',   shortLoc: 'Der 2', legacyPrefix: 'S12' }
+  ],
   ZONES: [
     { id: 'zona_1', name: 'Zona 1', shortName: 'Z1', scanners: [1, 2, 3, 4], color: '#60A5FA' },
     { id: 'zona_2', name: 'Zona 2', shortName: 'Z2', scanners: [5, 6, 7, 8], color: '#22C55E' },
@@ -2349,13 +2363,30 @@ const MultiZoneScannerManager = {
   cooldownMetaByZone: {}, // { zona_1: { code, expiresAt, lastLabel } }
   serialConnections: {},
   serialReaders: {},
+  portSessions: new Map(), // Map<SerialPort, PortSession>
+  inFlightOpens: new Set(), // Set<SerialPort>
+  scannerRuntime: {}, // { [scannerId]: { lastCode, lastRawCode, lastAt, lastError } }
   remoteStations: {},
+  autoReconnectPaused: false,
   _tickerInterval: null,
   _heartbeatInterval: null,
+  _reconnectInterval: null,
   _initialized: false,
+  _serialEventsBound: false,
   _reconnectTimeout: null,
   _cloudSyncTimer: null,
   _isSavingCloud: false,
+  _portSeq: 0,
+
+  getScannerDef(scannerIdOrCode) {
+    if (!scannerIdOrCode) return null;
+    const num = Number(scannerIdOrCode);
+    if (!isNaN(num) && num >= 1 && num <= this.TOTAL_SCANNERS) {
+      return this.SCANNER_DEFS.find(d => d.id === num) || null;
+    }
+    const upper = String(scannerIdOrCode).trim().toUpperCase();
+    return this.SCANNER_DEFS.find(d => d.code === upper) || null;
+  },
 
   canManageScanners() {
     return Boolean(typeof AppState !== 'undefined' && AppState.currentUser && AppState.currentUser.rol === 'Admin Escáneres');
@@ -2394,8 +2425,10 @@ const MultiZoneScannerManager = {
     if (!this._initialized) {
       this._initialized = true;
       this.bindUIEvents();
+      this.bindSerialEvents();
       this.startCooldownTicker();
       this.startCloudHeartbeat();
+      this.startReconnectMonitor();
       this.setupUnloadCleanup();
     }
     this.syncSettingsUI();
@@ -2404,31 +2437,100 @@ const MultiZoneScannerManager = {
     if (typeof AppState !== 'undefined' && AppState.supabaseClient && AppState.supabaseConnected) {
       this.loadFromSupabase();
     }
-    // Programar reconexión con breve espera solo si la sesión actual tiene permiso Admin Escáneres
+    // Recuperar automáticamente todos los puertos previamente autorizados al iniciar
     if (this._reconnectTimeout) clearTimeout(this._reconnectTimeout);
     if (this.canManageScanners()) {
-      this._reconnectTimeout = setTimeout(() => this.autoConnectSerialPorts(), 450);
+      this.autoReconnectPaused = false;
+      this._reconnectTimeout = setTimeout(() => this.autoConnectSerialPorts({ silentIfZero: true }), 450);
     }
+  },
+
+  bindSerialEvents() {
+    if (this._serialEventsBound) return;
+    this._serialEventsBound = true;
+
+    if ('serial' in navigator && typeof navigator.serial.addEventListener === 'function') {
+      navigator.serial.addEventListener('connect', (event) => {
+        if (!this.canManageScanners() || this.autoReconnectPaused) return;
+        const port = (event && (event.target || event.port)) || null;
+        console.log('🔌 Web Serial: dispositivo USB conectado');
+        setTimeout(() => {
+          if (port) {
+            this.tryOpenSession(port, null, { reason: 'usb-connect' });
+          }
+          this.autoConnectSerialPorts({ silentIfZero: true, reason: 'usb-connect' });
+        }, 450);
+        // Segundo intento diferido por si Windows demora en inicializar el puerto CDC
+        setTimeout(() => {
+          if (this.canManageScanners() && !this.autoReconnectPaused) {
+            this.autoConnectSerialPorts({ silentIfZero: true, silentToast: true, reason: 'usb-connect-retry' });
+          }
+        }, 1600);
+      });
+
+      navigator.serial.addEventListener('disconnect', (event) => {
+        const port = (event && (event.target || event.port)) || null;
+        console.warn('🔌 Web Serial: dispositivo USB desconectado');
+        if (port) {
+          this.handlePortDisconnected(port, { notify: true });
+        }
+      });
+    }
+
+    window.addEventListener('focus', () => {
+      if (this.canManageScanners() && !this.autoReconnectPaused) {
+        this.autoConnectSerialPorts({ silentIfZero: true, silentToast: true, reason: 'window-focus' });
+      }
+    });
+
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible' && this.canManageScanners() && !this.autoReconnectPaused) {
+        this.autoConnectSerialPorts({ silentIfZero: true, silentToast: true, reason: 'visibility' });
+      }
+    });
+  },
+
+  startReconnectMonitor() {
+    if (this._reconnectInterval) clearInterval(this._reconnectInterval);
+    this._reconnectInterval = setInterval(async () => {
+      if (!('serial' in navigator)) return;
+      if (!this.canManageScanners() || this.autoReconnectPaused) return;
+      try {
+        const ports = await navigator.serial.getPorts();
+        if (!Array.isArray(ports) || ports.length === 0) return;
+        let reopened = 0;
+        for (const port of ports) {
+          if (!this.portSessions.has(port) && !this.inFlightOpens.has(port) && !(port.readable && port.readable.locked)) {
+            const ok = await this.tryOpenSession(port, null, { maxAttempts: 1, silent: true });
+            if (ok) reopened++;
+          }
+        }
+        if (reopened > 0) {
+          this.syncSettingsUI();
+          this.scheduleCloudSync(300);
+          showToast(`🔄 ${reopened} puerto(s) USB-COM recuperado(s) automáticamente.`, 'success');
+        }
+      } catch (_) {}
+    }, 5000);
   },
 
   setupUnloadCleanup() {
     window.addEventListener('beforeunload', () => {
-      // Liberar streams antes de que la página cierre o recargue
-      for (const id in this.serialReaders) {
-        try { this.serialReaders[id].cancel(); } catch (_) {}
-      }
+      this.portSessions.forEach(session => {
+        session.closing = true;
+        if (session.trailingTimer) clearTimeout(session.trailingTimer);
+        if (session.reader) {
+          try { session.reader.cancel(); } catch (_) {}
+        }
+      });
     });
 
-    // Si el navegador postergó la apertura hasta una interacción del usuario, reconectar en el primer clic
+    // Si el navegador postergó la apertura sin gesto previo, reintentar en el primer clic
     let gestureTriggered = false;
     document.addEventListener('click', () => {
-      if (gestureTriggered || !this.canManageScanners()) return;
-      const assignedCount = Object.keys(this.config.serialAssignments || {}).length;
-      const connectedCount = Object.keys(this.serialConnections || {}).length;
-      if (assignedCount > 0 && connectedCount < assignedCount) {
-        gestureTriggered = true;
-        this.autoConnectSerialPorts();
-      }
+      if (gestureTriggered || !this.canManageScanners() || this.autoReconnectPaused) return;
+      gestureTriggered = true;
+      this.autoConnectSerialPorts({ silentIfZero: true, silentToast: true, reason: 'user-gesture' });
     }, { passive: true });
   },
 
@@ -2512,34 +2614,90 @@ const MultiZoneScannerManager = {
 
   buildPrefixEntries() {
     const entries = [];
+
+    // 1. Prefijos físicos permanentes (1L1..3R2) - prioridad máxima e inmutable
+    this.SCANNER_DEFS.forEach(def => {
+      const z = this.getZoneMeta(def.zoneId) || this.ZONES[0];
+      entries.push({
+        prefix: def.code,
+        scannerCode: def.code,
+        zoneId: def.zoneId,
+        zoneName: z.name,
+        location: def.location,
+        scannerId: def.id,
+        source: 'hardware',
+        sepOptional: true
+      });
+    });
+
+    // 2. Prefijos configurables por lector (compatibilidad con lectores Gadnic existentes)
     for (let id = 1; id <= this.TOTAL_SCANNERS; id++) {
       const p = String(this.config.prefixes[id] || `S${id}`).trim().toUpperCase();
       if (p) {
+        const def = this.getScannerDef(id);
         const z = this.getScannerZone(id);
-        entries.push({ prefix: p, zoneId: z.id, zoneName: z.name, scannerId: id, sepOptional: true });
+        entries.push({
+          prefix: p,
+          scannerCode: def ? def.code : `E${id}`,
+          zoneId: z.id,
+          zoneName: z.name,
+          location: def ? def.location : z.name,
+          scannerId: id,
+          source: 'configured',
+          sepOptional: true
+        });
       }
     }
-    // Aliases estándar compatibles (S1..S12, E1..E12, Z1..Z3, 1-..3-, 1:..3:, 1#..3#)
+
+    // 3. Aliases estándar Gadnic compatibles (S1..S12, E1..E12)
     for (let id = 1; id <= this.TOTAL_SCANNERS; id++) {
+      const def = this.getScannerDef(id);
       const z = this.getScannerZone(id);
-      entries.push({ prefix: `S${id}`, zoneId: z.id, zoneName: z.name, scannerId: id, sepOptional: true });
-      entries.push({ prefix: `E${id}`, zoneId: z.id, zoneName: z.name, scannerId: id, sepOptional: true });
+      const loc = def ? def.location : z.name;
+      const code = def ? def.code : `E${id}`;
+      entries.push({ prefix: `S${id}`, scannerCode: code, zoneId: z.id, zoneName: z.name, location: loc, scannerId: id, source: 'legacy', sepOptional: true });
+      entries.push({ prefix: `E${id}`, scannerCode: code, zoneId: z.id, zoneName: z.name, location: loc, scannerId: id, source: 'legacy', sepOptional: true });
     }
+
+    // 4. Aliases de zona (compatibilidad previa)
     this.ZONES.forEach((z, idx) => {
       const num = idx + 1;
-      entries.push({ prefix: `ZONA${num}`, zoneId: z.id, zoneName: z.name, scannerId: z.scanners[0], sepOptional: true });
-      entries.push({ prefix: `Z${num}`, zoneId: z.id, zoneName: z.name, scannerId: z.scanners[0], sepOptional: true });
-      entries.push({ prefix: `${num}-`, zoneId: z.id, zoneName: z.name, scannerId: z.scanners[0], sepOptional: true });
-      entries.push({ prefix: `${num}:`, zoneId: z.id, zoneName: z.name, scannerId: z.scanners[0], sepOptional: true });
-      entries.push({ prefix: `${num}#`, zoneId: z.id, zoneName: z.name, scannerId: z.scanners[0], sepOptional: true });
+      const def = this.getScannerDef(z.scanners[0]);
+      const code = def ? def.code : `E${z.scanners[0]}`;
+      entries.push({ prefix: `ZONA${num}`, scannerCode: code, zoneId: z.id, zoneName: z.name, location: z.name, scannerId: z.scanners[0], source: 'zone', sepOptional: true });
+      entries.push({ prefix: `Z${num}`, scannerCode: code, zoneId: z.id, zoneName: z.name, location: z.name, scannerId: z.scanners[0], source: 'zone', sepOptional: true });
+      entries.push({ prefix: `${num}-`, scannerCode: code, zoneId: z.id, zoneName: z.name, location: z.name, scannerId: z.scanners[0], source: 'zone', sepOptional: true });
+      entries.push({ prefix: `${num}:`, scannerCode: code, zoneId: z.id, zoneName: z.name, location: z.name, scannerId: z.scanners[0], source: 'zone', sepOptional: true });
+      entries.push({ prefix: `${num}#`, scannerCode: code, zoneId: z.id, zoneName: z.name, location: z.name, scannerId: z.scanners[0], source: 'zone', sepOptional: true });
     });
 
-    // Deduplicar conservando prioridad de prefijos configurados y ordenando de mayor a menor longitud
+    // Deduplicar conservando prioridad (hardware > configurado > legacy > zona) y ordenar de mayor a menor longitud
     const seen = new Map();
     entries.forEach(e => {
       if (!seen.has(e.prefix)) seen.set(e.prefix, e);
     });
     return Array.from(seen.values()).sort((a, b) => b.prefix.length - a.prefix.length);
+  },
+
+  detectUnknownPrefix(upperChunk) {
+    const u = String(upperChunk || '').trim().toUpperCase();
+    if (!u || /^\d+$/.test(u)) return null;
+    // Prefijo de 3 caracteres tipo línea/lado/pos inválido (ej: 9L1..., 4R2..., 1X1...)
+    const threeCharLineMatch = u.match(/^([0-9][A-Z][0-9])[-:_#]?([0-9A-Z]{3,})$/);
+    if (threeCharLineMatch) {
+      return threeCharLineMatch[1];
+    }
+    // Prefijo con separador explícito (ej: G9-0000112, ABC:123456)
+    const sepMatch = u.match(/^([A-Z0-9]{1,5})[-:_#]([0-9A-Z]{4,})$/);
+    if (sepMatch && /[A-Z]/.test(sepMatch[1])) {
+      return sepMatch[1];
+    }
+    // Prefijo alfabético seguido de cuerpo numérico de caja (ej: XYZ123456789)
+    const alphaPrefixMatch = u.match(/^([A-Z]{1,4})(\d{4,})$/);
+    if (alphaPrefixMatch) {
+      return alphaPrefixMatch[1];
+    }
+    return null;
   },
 
   matchPrefixAtStart(str, prefixEntries) {
@@ -2548,7 +2706,7 @@ const MultiZoneScannerManager = {
       const entry = prefixEntries[i];
       if (upper.startsWith(entry.prefix)) {
         let rest = upper.slice(entry.prefix.length);
-        // Remover separador opcional después del prefijo (ej: S1-0000121, Z2:0000121)
+        // Remover separador opcional después del prefijo (ej: 1L1-0000121, S1-0000121)
         if (/^[-:_#]/.test(rest)) {
           rest = rest.slice(1);
         }
@@ -2565,7 +2723,7 @@ const MultiZoneScannerManager = {
     const upper = String(chunk || '').trim().toUpperCase();
     if (!upper) return tokens;
 
-    // 1. Intentar separar múltiples códigos prefijados concatenados (ej: S10000121S30000121)
+    // 1. Intentar separar múltiples códigos prefijados concatenados (ej: 1L100001212R10000121 o S1...S3...)
     let pos = 0;
     const firstMatch = this.matchPrefixAtStart(upper, prefixEntries);
     if (firstMatch) {
@@ -2592,10 +2750,14 @@ const MultiZoneScannerManager = {
           tokens.push({
             rawToken: upper.slice(pos, nextPrefixPos),
             cleanCode: rawCodeBody,
+            matchedPrefix: m.entry.prefix,
+            scannerCode: m.entry.scannerCode,
+            location: m.entry.location,
             zoneId: m.entry.zoneId,
             zoneName: m.entry.zoneName,
             scannerId: m.entry.scannerId,
-            hadExplicitZone: true
+            hadExplicitZone: true,
+            unknownPrefix: null
           });
         }
         pos = nextPrefixPos;
@@ -2603,32 +2765,58 @@ const MultiZoneScannerManager = {
       if (tokens.length > 0) return tokens;
     }
 
-    // 2. Sin prefijo explícito: verificar si hay múltiples códigos VETE de 7 dígitos pegados (ej: 00001210000121)
+    // 2. Detectar prefijos desconocidos antes de pasar código numérico
+    const unknownPrefix = this.detectUnknownPrefix(upper);
     const clean = upper.replace(/[^0-9A-Z]/g, '');
+    if (unknownPrefix) {
+      tokens.push({
+        rawToken: upper,
+        cleanCode: clean,
+        matchedPrefix: null,
+        scannerCode: null,
+        location: null,
+        zoneId: null,
+        zoneName: null,
+        scannerId: null,
+        hadExplicitZone: false,
+        unknownPrefix
+      });
+      return tokens;
+    }
+
+    // 3. Sin prefijo explícito: verificar si hay múltiples códigos VETE de 7 dígitos pegados (ej: 00001210000121)
     if (clean.length >= 14 && clean.length % 7 === 0 && /^(?:(?:000|002|003)\d{4}){2,}$/.test(clean)) {
       for (let i = 0; i < clean.length; i += 7) {
         const part = clean.slice(i, i + 7);
         tokens.push({
           rawToken: part,
           cleanCode: part,
+          matchedPrefix: null,
+          scannerCode: null,
+          location: null,
           zoneId: null,
           zoneName: null,
           scannerId: null,
-          hadExplicitZone: false
+          hadExplicitZone: false,
+          unknownPrefix: null
         });
       }
       return tokens;
     }
 
-    // 3. Token único sin prefijo
+    // 4. Token único sin prefijo (código numérico directo o prueba manual)
     if (clean) {
       tokens.push({
         rawToken: upper,
         cleanCode: clean,
+        matchedPrefix: null,
+        scannerCode: null,
+        location: null,
         zoneId: null,
         zoneName: null,
         scannerId: null,
-        hadExplicitZone: false
+        hadExplicitZone: false,
+        unknownPrefix: null
       });
     }
     return tokens;
@@ -2687,15 +2875,20 @@ const MultiZoneScannerManager = {
 
     const zoneMeta = this.getZoneMeta(targetZoneId) || this.ZONES[0];
     const resolvedScannerId = targetScannerId || zoneMeta.scanners[0];
+    const scannerDef = this.getScannerDef(resolvedScannerId);
+    const scannerCode = (tokenInfo && tokenInfo.scannerCode) || (scannerDef ? scannerDef.code : `E${resolvedScannerId}`);
+    const locationLabel = (tokenInfo && tokenInfo.location) || (scannerDef ? scannerDef.location : zoneMeta.name);
     const dedupScopeKey = this.getDedupScopeKey(zoneMeta.id, resolvedScannerId, cleanCode);
     const deviceLabel = options.origenDispositivo
       ? options.origenDispositivo
-      : `Escáner ${resolvedScannerId} (${zoneMeta.name})`;
+      : `Escáner ${scannerCode} (${locationLabel})`;
 
     return {
       zoneId: zoneMeta.id,
       zoneName: zoneMeta.name,
       scannerId: resolvedScannerId,
+      scannerCode,
+      locationLabel,
       deviceLabel,
       hadExplicitZone,
       autoRouted,
@@ -2740,14 +2933,26 @@ const MultiZoneScannerManager = {
       expiresAt: now + tolMs
     };
 
+    const def = this.getScannerDef(resolved.scannerId);
+    const scannerCode = resolved.scannerCode || (def ? def.code : `E${resolved.scannerId}`);
+    if (resolved.scannerId) {
+      this.scannerRuntime[resolved.scannerId] = {
+        lastCode: cleanCode,
+        lastRawCode: meta.rawCode || cleanCode,
+        lastAt: now,
+        lastError: ''
+      };
+    }
+
     const lastEl = document.getElementById(`zoneLastScan_${resolved.zoneId}`);
     if (lastEl) {
       const timeStr = new Date(now).toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
-      lastEl.textContent = `${meta.empName || cleanCode} · E${resolved.scannerId} (${timeStr})`;
+      lastEl.textContent = `${meta.empName || cleanCode} · ${scannerCode} (${timeStr})`;
     }
 
     this.notifyZoneResult(resolved.zoneId, resolved.scannerId, 'ok');
     this.updateCooldownBadges();
+    this.updateSerialUI(resolved.scannerId, !!this.serialConnections[resolved.scannerId], !!(this.config.serialAssignments && this.config.serialAssignments[resolved.scannerId]));
   },
 
   notifyZoneResult(zoneId, scannerId, status) {
@@ -2780,23 +2985,53 @@ const MultiZoneScannerManager = {
     });
   },
 
+  resolveScannerIdFromRecord(scan) {
+    if (!scan) return 0;
+    const orig = String(scan.origen_dispositivo || '');
+    const codeMatch = orig.match(/\b([1-3][LR][12])\b/i);
+    if (codeMatch) {
+      const def = this.getScannerDef(codeMatch[1]);
+      if (def) return def.id;
+    }
+    const escMatch = orig.match(/esc[áa]ner\s+(\d+)/i);
+    return escMatch ? parseInt(escMatch[1], 10) : 0;
+  },
+
   refreshZoneCounts() {
     const counts = { zona_1: 0, zona_2: 0, zona_3: 0 };
     const latest = { zona_1: null, zona_2: null, zona_3: null };
+    const latestByScanner = {};
 
     (AppState.todayScans || []).forEach(s => {
       const linea = String(s.linea_empaque || '').toLowerCase();
       const orig = String(s.origen_dispositivo || '').toLowerCase();
       let zKey = 'zona_1';
-      const escMatch = orig.match(/esc[áa]ner\s+(\d+)/i);
-      const escNum = escMatch ? parseInt(escMatch[1], 10) : 0;
-      if (linea.includes('zona 2') || orig.includes('zona 2') || (escNum >= 5 && escNum <= 8)) {
+      const escNum = this.resolveScannerIdFromRecord(s);
+      if (linea.includes('zona 2') || linea.includes('línea 2') || orig.includes('zona 2') || orig.includes('línea 2') || (escNum >= 5 && escNum <= 8)) {
         zKey = 'zona_2';
-      } else if (linea.includes('zona 3') || orig.includes('zona 3') || (escNum >= 9 && escNum <= 12)) {
+      } else if (linea.includes('zona 3') || linea.includes('línea 3') || orig.includes('zona 3') || orig.includes('línea 3') || (escNum >= 9 && escNum <= 12)) {
         zKey = 'zona_3';
       }
       counts[zKey]++;
       if (!latest[zKey]) latest[zKey] = s;
+      if (escNum >= 1 && escNum <= this.TOTAL_SCANNERS && !latestByScanner[escNum]) {
+        latestByScanner[escNum] = s;
+      }
+    });
+
+    // Completar última lectura de cada escáner desde historial de hoy si aún no hay lectura en memoria
+    Object.entries(latestByScanner).forEach(([idStr, scan]) => {
+      const id = Number(idStr);
+      const dt = new Date(scan.fecha_hora || 0).getTime();
+      const cur = this.scannerRuntime[id];
+      if (!cur || (dt && dt > (cur.lastAt || 0))) {
+        this.scannerRuntime[id] = {
+          lastCode: scan.codigo_barra_leido || '',
+          lastRawCode: scan.codigo_barra_leido || '',
+          lastAt: dt || Date.now(),
+          lastError: ''
+        };
+      }
     });
 
     this.ZONES.forEach(z => {
@@ -2817,6 +3052,9 @@ const MultiZoneScannerManager = {
     for (let id = 1; id <= this.TOTAL_SCANNERS; id++) {
       const lbl = document.getElementById(`scannerPrefixLbl${id}`);
       if (lbl) lbl.textContent = this.config.prefixes[id] || `S${id}`;
+      const isConnected = !!this.serialConnections[id];
+      const isSaved = !!(this.config.serialAssignments && this.config.serialAssignments[id]);
+      this.updateSerialUI(id, isConnected, isSaved);
     }
   },
 
@@ -2860,24 +3098,27 @@ const MultiZoneScannerManager = {
         : 'Anti-duplicado independiente por zona';
     }
 
-    // Reflejar estado de escáneres seriales guardados vs conectados (locales y remotos en Supabase)
+    // Reflejar estado de los 12 lectores (locales identificados, pendientes, desconectados y remotos)
     const assignments = this.config.serialAssignments || {};
     for (let id = 1; id <= this.TOTAL_SCANNERS; id++) {
       const isConnected = !!this.serialConnections[id];
       const isSaved = !!assignments[id];
       this.updateSerialUI(id, isConnected, isSaved);
     }
+    this.renderPendingPortsBar();
     this.renderRemoteStationsBanner();
   },
 
   startCloudHeartbeat() {
     if (this._heartbeatInterval) clearInterval(this._heartbeatInterval);
     this._heartbeatInterval = setInterval(() => {
-      const hasLocalActivity = Object.keys(this.serialConnections || {}).length > 0 ||
+      const hasLocalActivity = this.portSessions.size > 0 ||
+        Object.keys(this.serialConnections || {}).length > 0 ||
         Object.keys(this.config.serialAssignments || {}).length > 0;
       if (this.canManageScanners() && hasLocalActivity && AppState.supabaseClient && AppState.supabaseConnected) {
         this.saveToSupabase({ silent: true });
       }
+      this.renderPendingPortsBar();
       this.renderRemoteStationsBanner();
     }, 25000);
   },
@@ -2887,6 +3128,7 @@ const MultiZoneScannerManager = {
       .map(Number)
       .filter(n => !isNaN(n) && n >= 1 && n <= this.TOTAL_SCANNERS)
       .sort((a, b) => a - b);
+    const pendingCount = Array.from(this.portSessions.values()).filter(s => !s.closing && !s.identifiedScannerId).length;
     const savedIds = Object.keys(this.config.serialAssignments || {})
       .map(Number)
       .filter(n => !isNaN(n) && n >= 1 && n <= this.TOTAL_SCANNERS)
@@ -2896,6 +3138,7 @@ const MultiZoneScannerManager = {
       stationLabel: this.getStationLabel(),
       userName: (AppState.currentUser && AppState.currentUser.username) ? AppState.currentUser.username : '',
       connectedIds,
+      pendingCount,
       savedIds,
       updatedAt: Date.now()
     };
@@ -2951,13 +3194,19 @@ const MultiZoneScannerManager = {
     const myId = this.getStationId();
     const now = Date.now();
     const localConnectedIds = Object.keys(this.serialConnections || {}).map(Number).filter(n => n > 0).sort((a, b) => a - b);
+    const localPendingCount = Array.from(this.portSessions.values()).filter(s => !s.closing && !s.identifiedScannerId).length;
     const localSavedIds = Object.keys(this.config.serialAssignments || {}).map(Number).filter(n => n > 0).sort((a, b) => a - b);
+    const idToCode = (id) => {
+      const def = this.getScannerDef(id);
+      return def ? def.code : `E${id}`;
+    };
 
     const otherStations = Object.values(this.remoteStations || {}).filter(st => {
       if (!st || st.stationId === myId) return false;
       const cLen = Array.isArray(st.connectedIds) ? st.connectedIds.length : 0;
       const sLen = Array.isArray(st.savedIds) ? st.savedIds.length : 0;
-      return cLen > 0 || sLen > 0;
+      const pLen = Number(st.pendingCount) || 0;
+      return cLen > 0 || sLen > 0 || pLen > 0;
     }).sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
 
     let remoteOnlineCount = 0;
@@ -2969,18 +3218,16 @@ const MultiZoneScannerManager = {
     });
 
     if (chip) {
-      const totalOnline = localConnectedIds.length + remoteOnlineCount;
-      if (localConnectedIds.length > 0 && remoteOnlineCount > 0) {
-        chip.textContent = `☁️ ${localConnectedIds.length} locales · ${remoteOnlineCount} en otra PC`;
-        chip.classList.add('has-active');
-      } else if (localConnectedIds.length > 0) {
-        chip.textContent = `🟢 ${localConnectedIds.length} escáner(es) COM activos (Local)`;
+      const totalDisconnected = Math.max(0, this.TOTAL_SCANNERS - localConnectedIds.length);
+      if (localConnectedIds.length > 0 || localPendingCount > 0) {
+        const remoteBit = remoteOnlineCount > 0 ? ` · ☁️ ${remoteOnlineCount} Otra PC` : '';
+        chip.textContent = `🟢 ${localConnectedIds.length}/12 · 🟡 ${localPendingCount} pend. · 🔴 ${totalDisconnected}${remoteBit}`;
         chip.classList.add('has-active');
       } else if (remoteOnlineCount > 0) {
-        chip.textContent = `☁️ ${remoteOnlineCount} escáner(es) conectados (Otra PC)`;
+        chip.textContent = `☁️ ${remoteOnlineCount}/12 conectados (Otra PC)`;
         chip.classList.add('has-active');
       } else {
-        chip.textContent = '☁️ 0 escáneres COM conectados';
+        chip.textContent = `🔴 0/12 identificados`;
         chip.classList.remove('has-active');
       }
     }
@@ -2988,15 +3235,21 @@ const MultiZoneScannerManager = {
     if (!banner || !textEl) return;
 
     const lines = [];
-    if (localConnectedIds.length > 0) {
+    if (localConnectedIds.length > 0 || localPendingCount > 0) {
+      const parts = [];
+      if (localConnectedIds.length > 0) {
+        parts.push(`<strong>🟢 ${localConnectedIds.length} identificado(s):</strong> ${localConnectedIds.map(idToCode).join(', ')}`);
+      }
+      if (localPendingCount > 0) {
+        parts.push(`<strong>🟡 ${localPendingCount} pendiente(s) de 1ª lectura</strong>`);
+      }
       lines.push(
-        `<div class="remote-station-line"><span class="remote-station-badge local-badge">Este equipo</span> ` +
-        `<strong>${localConnectedIds.length} conectado(s):</strong> ${localConnectedIds.map(id => `E${id}`).join(', ')}</div>`
+        `<div class="remote-station-line"><span class="remote-station-badge local-badge">Este equipo</span> ${parts.join(' · ')}</div>`
       );
     } else if (localSavedIds.length > 0) {
       lines.push(
         `<div class="remote-station-line"><span class="remote-station-badge local-badge">Este equipo</span> ` +
-        `<span>${localSavedIds.length} puerto(s) guardados localmente sin conectar (${localSavedIds.map(id => `E${id}`).join(', ')})</span></div>`
+        `<span>${localSavedIds.length} lector(es) registrados sin conectar (${localSavedIds.map(idToCode).join(', ')})</span></div>`
       );
     }
 
@@ -3012,13 +3265,13 @@ const MultiZoneScannerManager = {
       if (isLive) {
         lines.push(
           `<div class="remote-station-line"><span class="remote-station-badge">🖥️ ${safeLabel}</span> ` +
-          `<strong>${connected.length} conectado(s) (${ageTxt}):</strong> ${connected.map(id => `E${id}`).join(', ')}</div>`
+          `<strong>${connected.length} conectado(s) (${ageTxt}):</strong> ${connected.map(idToCode).join(', ')}</div>`
         );
       } else if (saved.length > 0 || connected.length > 0) {
         const list = connected.length > 0 ? connected : saved;
         lines.push(
           `<div class="remote-station-line"><span class="remote-station-badge">🖥️ ${safeLabel}</span> ` +
-          `<span>Último registro (${ageTxt}): ${list.map(id => `E${id}`).join(', ')} (guardado/inactivo)</span></div>`
+          `<span>Último registro (${ageTxt}): ${list.map(idToCode).join(', ')} (guardado/inactivo)</span></div>`
         );
       }
     });
@@ -3252,101 +3505,139 @@ const MultiZoneScannerManager = {
     showToast('Historial remoto limpiado en Supabase.', 'success');
   },
 
-  async autoConnectSerialPorts() {
+  findPendingSessionForScanner(scannerId) {
+    for (const session of this.portSessions.values()) {
+      if (!session.closing && session.identifiedScannerId === null && session.tentativeScannerId === Number(scannerId)) {
+        return session;
+      }
+    }
+    return null;
+  },
+
+  findIdentifiedSession(scannerId, excludeSession = null) {
+    for (const session of this.portSessions.values()) {
+      if (!session.closing && session !== excludeSession && session.identifiedScannerId === Number(scannerId)) {
+        return session;
+      }
+    }
+    return null;
+  },
+
+  syncSerialMapsFromSessions() {
+    const nextConns = {};
+    const nextReaders = {};
+    this.portSessions.forEach(session => {
+      if (session.closing) return;
+      if (session.identifiedScannerId) {
+        nextConns[session.identifiedScannerId] = session.port;
+        if (session.reader) nextReaders[session.identifiedScannerId] = session.reader;
+      }
+    });
+    this.serialConnections = nextConns;
+    this.serialReaders = nextReaders;
+  },
+
+  renderPendingPortsBar() {
+    const bar = document.getElementById('pendingSerialPortsBar');
+    if (!bar) return;
+    const pending = [];
+    const errors = [];
+    this.portSessions.forEach(session => {
+      if (session.closing) return;
+      if (session.status === 'error' && session.lastError) {
+        errors.push(session);
+      } else if (!session.identifiedScannerId) {
+        pending.push(session);
+      }
+    });
+
+    if (pending.length === 0 && errors.length === 0) {
+      bar.style.display = 'none';
+      bar.innerHTML = '';
+      bar.classList.remove('has-error');
+      return;
+    }
+
+    const fmtPortDesc = (s) => {
+      const vid = s.usbVendorId ? `0x${s.usbVendorId.toString(16).toUpperCase()}` : 'USB';
+      const pid = s.usbProductId ? `0x${s.usbProductId.toString(16).toUpperCase()}` : 'CDC';
+      const hint = s.tentativeScannerId ? ` → ${this.getScannerDef(s.tentativeScannerId)?.code || s.tentativeScannerId}` : '';
+      return `Puerto #${s.seq} (${vid}:${pid})${hint}`;
+    };
+
+    const chips = [];
+    pending.forEach(s => {
+      chips.push(`<span class="pending-serial-chip">🟡 ${escapeHtml(fmtPortDesc(s))} · Esperando prefijo (1L1–3R2)</span>`);
+    });
+    errors.forEach(s => {
+      chips.push(`<span class="pending-serial-chip is-error">⚠️ ${escapeHtml(fmtPortDesc(s))}: ${escapeHtml(s.lastError)}</span>`);
+    });
+
+    bar.classList.toggle('has-error', errors.length > 0);
+    bar.innerHTML = `<span><strong>Puertos USB-COM activos:</strong></span> ${chips.join('')}`;
+    bar.style.display = 'flex';
+  },
+
+  async autoConnectSerialPorts(options = {}) {
     if (!('serial' in navigator)) return;
+    if (options.manual) {
+      this.autoReconnectPaused = false;
+    }
     if (!this.canManageScanners()) {
       this.resetUnconnectedUI();
+      this.renderPendingPortsBar();
       this.renderRemoteStationsBanner();
       return;
     }
     try {
       // Breve espera para asegurar que el sistema operativo y Chrome liberen los sockets COM del reload previo
-      await new Promise(r => setTimeout(r, 450));
+      if (!options.skipSettleDelay) {
+        await new Promise(r => setTimeout(r, 350));
+      }
       const ports = await navigator.serial.getPorts();
       if (!ports || ports.length === 0) {
         this.resetUnconnectedUI();
+        this.renderPendingPortsBar();
+        this.renderRemoteStationsBanner();
         return;
       }
 
-      const assignments = this.config.serialAssignments || {};
-      const assignedScannerIds = Object.keys(assignments).map(Number);
-      const usedPorts = new Set();
-      let connectedCount = 0;
-
-      if (assignedScannerIds.length > 0) {
-        for (const scannerId of assignedScannerIds) {
-          if (this.serialConnections[scannerId]) {
-            connectedCount++;
-            continue;
-          }
-          const cfg = assignments[scannerId];
-          let portToUse = null;
-
-          // 1. Intentar por coincidencia de Hardware IDs
-          if (cfg && (cfg.usbVendorId || cfg.usbProductId)) {
-            portToUse = ports.find(p => {
-              if (usedPorts.has(p)) return false;
-              const inf = (p.getInfo && typeof p.getInfo === 'function') ? p.getInfo() : {};
-              return inf.usbVendorId === cfg.usbVendorId && inf.usbProductId === cfg.usbProductId;
-            });
-          }
-
-          // 2. Intentar por índice de puerto en el array
-          if (!portToUse && cfg && typeof cfg.portIndex === 'number' && ports[cfg.portIndex] && !usedPorts.has(ports[cfg.portIndex])) {
-            portToUse = ports[cfg.portIndex];
-          }
-
-          // 3. Fallback: cualquier puerto disponible no asignado
-          if (!portToUse) {
-            portToUse = ports.find(p => !usedPorts.has(p));
-          }
-
-          if (portToUse) {
-            usedPorts.add(portToUse);
-            const ok = await this.tryOpenAndListen(portToUse, scannerId);
-            if (ok) connectedCount++;
-          } else {
-            this.updateSerialUI(scannerId, false, true);
-          }
+      let newlyOpened = 0;
+      for (const port of ports) {
+        if (this.portSessions.has(port) || this.inFlightOpens.has(port) || (port.readable && port.readable.locked)) {
+          continue;
         }
-      } else {
-        // Si no había asignaciones previas, vincular en orden los puertos que el usuario ya autorizó
-        for (let idx = 0; idx < ports.length; idx++) {
-          const scannerId = idx + 1;
-          if (scannerId <= this.TOTAL_SCANNERS && !this.serialConnections[scannerId]) {
-            const ok = await this.tryOpenAndListen(ports[idx], scannerId);
-            if (ok) {
-              connectedCount++;
-              if (!this.config.serialAssignments) this.config.serialAssignments = {};
-              const inf = (ports[idx].getInfo && typeof ports[idx].getInfo === 'function') ? ports[idx].getInfo() : {};
-              this.config.serialAssignments[scannerId] = {
-                portIndex: idx,
-                usbVendorId: inf.usbVendorId || 0,
-                usbProductId: inf.usbProductId || 0,
-                pairedAt: Date.now()
-              };
-            }
-          }
-        }
-        if (connectedCount > 0) {
-          try {
-            localStorage.setItem(this.storageKey, JSON.stringify(this.config));
-          } catch (_) {}
-        }
+        const ok = await this.tryOpenSession(port, null, {
+          maxAttempts: options.manual ? 2 : 1,
+          silent: true
+        });
+        if (ok) newlyOpened++;
       }
 
+      this.syncSerialMapsFromSessions();
       this.resetUnconnectedUI();
+      this.renderPendingPortsBar();
       this.renderRemoteStationsBanner();
 
-      if (connectedCount > 0) {
-        showToast(`⚡ ${connectedCount} escáner(es) USB-COM reconectado(s) automáticamente.`, 'success');
+      if (newlyOpened > 0 && !options.silentToast) {
+        showToast(`🟡 ${newlyOpened} puerto(s) USB-COM abierto(s) automáticamente. Escaneá cualquier código para identificar cada lector por prefijo.`, 'success');
+      } else if (options.manual && newlyOpened === 0) {
+        const activeCount = Array.from(this.portSessions.values()).filter(s => !s.closing).length;
+        showToast(
+          activeCount > 0
+            ? `Los ${activeCount} puerto(s) autorizados ya están abiertos y escuchando.`
+            : 'No se encontraron nuevos puertos autorizados. Usá "Autorizar USB" para agregar un lector.',
+          'info'
+        );
       }
-      if (connectedCount > 0 || assignedScannerIds.length > 0) {
+
+      if (newlyOpened > 0) {
         this.scheduleCloudSync(350);
       }
     } catch (err) {
       console.warn('Error en autoConnectSerialPorts:', err);
       this.resetUnconnectedUI();
+      this.renderPendingPortsBar();
     }
   },
 
@@ -3359,112 +3650,335 @@ const MultiZoneScannerManager = {
     }
   },
 
-  async tryOpenAndListen(port, scannerId, maxAttempts = 2) {
-    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-      try {
-        const ok = await this.openAndStartListening(port, scannerId);
-        if (ok) return true;
-      } catch (err) {
-        console.warn(`Intento ${attempt} al abrir puerto para Escáner ${scannerId}:`, err);
-        if (attempt < maxAttempts) {
-          await new Promise(r => setTimeout(r, 600));
+  async tryOpenSession(port, tentativeScannerId = null, opts = {}) {
+    if (!port) return false;
+    if (this.portSessions.has(port)) {
+      const existing = this.portSessions.get(port);
+      if (tentativeScannerId && !existing.identifiedScannerId) {
+        existing.tentativeScannerId = Number(tentativeScannerId);
+        this.updateSerialUI(tentativeScannerId, false, true);
+        this.renderPendingPortsBar();
+      }
+      return true;
+    }
+    if (this.inFlightOpens.has(port) || (port.readable && port.readable.locked)) {
+      return false;
+    }
+
+    this.inFlightOpens.add(port);
+    const maxAttempts = opts.maxAttempts || 2;
+    try {
+      for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+        try {
+          const ok = await this.openSessionAndListen(port, tentativeScannerId, opts);
+          if (ok) return true;
+        } catch (err) {
+          console.warn(`Intento ${attempt} al abrir puerto serial:`, err);
+          if (attempt < maxAttempts) {
+            await new Promise(r => setTimeout(r, 550));
+          }
         }
       }
+      return false;
+    } finally {
+      this.inFlightOpens.delete(port);
     }
-    const isSaved = !!(this.config.serialAssignments && this.config.serialAssignments[scannerId]);
-    this.updateSerialUI(scannerId, false, isSaved);
-    return false;
   },
 
-  async openAndStartListening(port, scannerId) {
+  async openSessionAndListen(port, tentativeScannerId = null, opts = {}) {
+    if (this.portSessions.has(port)) return true;
     if (!port.readable) {
       await port.open({ baudRate: 9600 });
     }
-    const zone = this.getScannerZone(scannerId);
-    this.serialConnections[scannerId] = port;
-    this.updateSerialUI(scannerId, true, true);
+    const info = (port.getInfo && typeof port.getInfo === 'function') ? port.getInfo() : {};
+    this._portSeq += 1;
+    const session = {
+      seq: this._portSeq,
+      port,
+      reader: null,
+      usbVendorId: info.usbVendorId || 0,
+      usbProductId: info.usbProductId || 0,
+      identifiedScannerId: null,
+      tentativeScannerId: tentativeScannerId ? Number(tentativeScannerId) : null,
+      status: 'pending',
+      lastError: '',
+      lastRawRead: '',
+      lastReadAt: 0,
+      buffer: '',
+      trailingTimer: null,
+      connectedAt: Date.now(),
+      closing: false
+    };
+
+    this.portSessions.set(port, session);
+    this.syncSerialMapsFromSessions();
+    if (session.tentativeScannerId) {
+      this.updateSerialUI(session.tentativeScannerId, false, true);
+    }
+    this.renderPendingPortsBar();
     this.renderRemoteStationsBanner();
-    this.scheduleCloudSync(300);
 
-    showToast(`Escáner ${scannerId} (${zone.name}) vinculado por Web Serial.`, 'success');
+    if (!opts.silent) {
+      const def = session.tentativeScannerId ? this.getScannerDef(session.tentativeScannerId) : null;
+      showToast(
+        def
+          ? `🟡 Puerto abierto para ${def.code} (pendiente de identificación por prefijo).`
+          : `🟡 Puerto USB #${session.seq} conectado (pendiente de identificación).`,
+        'info'
+      );
+    }
 
-    // Iniciar loop de lectura en segundo plano (NO bloquea los demás escáneres en el bucle de reconexión)
-    this.runReaderLoop(port, scannerId, zone).catch(err => {
-      console.warn(`Error en lectura de Escáner ${scannerId}:`, err);
+    this.runReaderLoop(session).catch(err => {
+      console.warn(`Error en loop de lectura Puerto #${session.seq}:`, err);
     });
-
     return true;
   },
 
-  async runReaderLoop(port, scannerId, zone) {
+  handlePortLine(session, rawLine) {
+    const cleanLine = String(rawLine || '').replace(/[\x00\x02\x03]/g, '').trim();
+    if (!cleanLine || session.closing) return;
+
+    session.lastRawRead = cleanLine;
+    session.lastReadAt = Date.now();
+    const tokens = this.parseBurst(cleanLine);
+    if (tokens.length === 0) return;
+
+    tokens.forEach(tok => {
+      // 1. Bloquear prefijos desconocidos para evitar asignaciones incorrectas o códigos corruptos
+      if (tok.unknownPrefix) {
+        session.status = 'error';
+        session.lastError = `Prefijo desconocido (${tok.unknownPrefix})`;
+        this.renderPendingPortsBar();
+        if (typeof AudioPlayer !== 'undefined') AudioPlayer.playErrorBeep();
+        showToast(`⚠️ Prefijo desconocido "${tok.unknownPrefix}" en Puerto #${session.seq}. Configurá 1L1–3R2 o S1–S12.`, 'warning');
+        return;
+      }
+
+      // 2. Identificación automática por los primeros caracteres del prefijo (1L1..3R2 o Gadnic S1..S12)
+      if (tok.hadExplicitZone && tok.scannerId) {
+        const targetId = Number(tok.scannerId);
+        const def = this.getScannerDef(targetId);
+        const otherActive = this.findIdentifiedSession(targetId, session);
+
+        if (otherActive) {
+          session.status = 'error';
+          session.lastError = `Prefijo ${def ? def.code : targetId} duplicado (ya activo en Puerto #${otherActive.seq})`;
+          this.renderPendingPortsBar();
+          if (typeof AudioPlayer !== 'undefined') AudioPlayer.playErrorBeep();
+          showToast(`⚠️ Conflicto de prefijo duplicado: ${def ? def.code : `E${targetId}`} ya está conectado en otro puerto COM.`, 'error');
+          return;
+        }
+
+        const wasNewlyIdentified = session.identifiedScannerId !== targetId;
+        if (wasNewlyIdentified) {
+          const prevId = session.identifiedScannerId;
+          session.identifiedScannerId = targetId;
+          session.tentativeScannerId = null;
+          session.status = 'identified';
+          session.lastError = '';
+          this.syncSerialMapsFromSessions();
+
+          if (!this.config.serialAssignments) this.config.serialAssignments = {};
+          this.config.serialAssignments[targetId] = {
+            portIndex: Math.max(0, session.seq - 1),
+            usbVendorId: session.usbVendorId || 0,
+            usbProductId: session.usbProductId || 0,
+            scannerCode: def ? def.code : `E${targetId}`,
+            pairedAt: Date.now()
+          };
+          try {
+            localStorage.setItem(this.storageKey, JSON.stringify(this.config));
+          } catch (_) {}
+
+          if (prevId && prevId !== targetId) {
+            this.updateSerialUI(prevId, false, !!(this.config.serialAssignments && this.config.serialAssignments[prevId]));
+          }
+          showToast(`🟢 Escáner ${def ? `${def.code} (${def.location})` : targetId} conectado e identificado.`, 'success');
+        } else {
+          session.status = 'identified';
+          session.lastError = '';
+        }
+
+        this.scannerRuntime[targetId] = {
+          lastCode: tok.cleanCode,
+          lastRawCode: cleanLine,
+          lastAt: Date.now(),
+          lastError: ''
+        };
+        this.updateSerialUI(targetId, true, true);
+        this.renderPendingPortsBar();
+        this.renderRemoteStationsBanner();
+        if (wasNewlyIdentified) {
+          this.scheduleCloudSync(250);
+        }
+
+        const zoneMeta = this.getZoneMeta(tok.zoneId) || this.getScannerZone(targetId);
+        handleBarcodeScanned(tok.cleanCode, {
+          _fromBurst: true,
+          _parsedToken: tok,
+          zoneId: tok.zoneId || zoneMeta.id,
+          scannerId: targetId,
+          scannerCode: def ? def.code : `E${targetId}`,
+          locationLabel: def ? def.location : zoneMeta.name,
+          hadExplicitZone: true,
+          origenDispositivo: `Escáner ${def ? def.code : targetId} · ${def ? def.location : zoneMeta.name} (COM)`
+        });
+        return;
+      }
+
+      // 3. Lectura sin prefijo (lector Gadnic sin prefijo programado): usar vínculo identificado/tentativo o zona activa
+      const boundId = session.identifiedScannerId || session.tentativeScannerId || 0;
+      if (boundId) {
+        const def = this.getScannerDef(boundId);
+        const zone = this.getScannerZone(boundId);
+        this.scannerRuntime[boundId] = {
+          lastCode: tok.cleanCode,
+          lastRawCode: cleanLine,
+          lastAt: Date.now(),
+          lastError: ''
+        };
+        this.updateSerialUI(boundId, !!this.serialConnections[boundId], true);
+        handleBarcodeScanned(tok.cleanCode, {
+          _fromBurst: true,
+          _parsedToken: tok,
+          zoneId: zone.id,
+          scannerId: boundId,
+          scannerCode: def ? def.code : `E${boundId}`,
+          locationLabel: def ? def.location : zone.name,
+          hadExplicitZone: true,
+          origenDispositivo: `Escáner ${def ? def.code : boundId} COM (${def ? def.location : zone.name})`
+        });
+      } else {
+        handleBarcodeScanned(tok.cleanCode, {
+          _fromBurst: true,
+          _parsedToken: tok,
+          origenDispositivo: `Puerto USB #${session.seq} (Pendiente ID)`
+        });
+      }
+    });
+  },
+
+  async runReaderLoop(session) {
+    const port = session.port;
     const reader = port.readable.getReader();
-    this.serialReaders[scannerId] = reader;
-    const decoder = new TextDecoder();
-    let buffer = '';
-    let serialTrailingTimer = null;
+    session.reader = reader;
+    this.syncSerialMapsFromSessions();
+    const decoder = new TextDecoder('utf-8');
+    session.buffer = '';
+
+    const flushPendingBuffer = () => {
+      const leftover = String(session.buffer || '').trim();
+      if (leftover) {
+        session.buffer = '';
+        this.handlePortLine(session, leftover);
+      }
+    };
 
     try {
-      while (true) {
+      while (!session.closing) {
         const { value, done } = await reader.read();
         if (done) break;
         if (value) {
-          buffer += decoder.decode(value, { stream: true });
-          const lines = buffer.split(/[\r\n\t\x03]+/);
-          buffer = lines.pop() || '';
+          session.buffer += decoder.decode(value, { stream: true });
+          // Soportar terminadores CR (\r), LF (\n) y CR+LF (\r\n) en el buffer independiente de cada puerto
+          const lines = session.buffer.split(/\r\n|\r|\n|\t|\x03/);
+          session.buffer = lines.pop() || '';
           for (const line of lines) {
-            const code = line.trim();
-            if (code) {
-              dispatchBarcodeBurst(code, {
-                zoneId: zone.id,
-                scannerId,
-                hadExplicitZone: true,
-                origenDispositivo: `Escáner ${scannerId} COM (${zone.name})`
-              });
+            if (line && line.trim()) {
+              this.handlePortLine(session, line);
             }
           }
 
-          // Buffer flush por inactividad (100ms): si el escáner envía sin Enter ni salto de línea
-          if (serialTrailingTimer) clearTimeout(serialTrailingTimer);
-          if (buffer.trim().length >= 4) {
-            serialTrailingTimer = setTimeout(() => {
-              if (buffer.trim()) {
-                const code = buffer.trim();
-                buffer = '';
-                dispatchBarcodeBurst(code, {
-                  zoneId: zone.id,
-                  scannerId,
-                  hadExplicitZone: true,
-                  origenDispositivo: `Escáner ${scannerId} COM (${zone.name})`
-                });
-              }
-            }, 100);
+          if (session.trailingTimer) clearTimeout(session.trailingTimer);
+          if (session.buffer.trim().length >= 4) {
+            session.trailingTimer = setTimeout(flushPendingBuffer, 100);
           }
         }
       }
     } catch (err) {
-      if (err && err.name !== 'AbortError') {
-        console.warn(`Puerto serial Escáner ${scannerId} cerrado o desconectado:`, err);
+      if (err && err.name !== 'AbortError' && !session.closing) {
+        console.warn(`Puerto serial #${session.seq} cerrado o desconectado:`, err);
       }
     } finally {
-      if (serialTrailingTimer) clearTimeout(serialTrailingTimer);
+      if (session.trailingTimer) clearTimeout(session.trailingTimer);
       try {
         reader.releaseLock();
       } catch (_) {}
-      delete this.serialReaders[scannerId];
-      delete this.serialConnections[scannerId];
-      const isSaved = !!(this.config.serialAssignments && this.config.serialAssignments[scannerId]);
-      this.updateSerialUI(scannerId, false, isSaved);
-      this.renderRemoteStationsBanner();
-      this.scheduleCloudSync(300);
+      this.cleanupClosedSession(session);
     }
   },
 
+  cleanupClosedSession(session, opts = {}) {
+    if (!session) return;
+    const wasIdentified = session.identifiedScannerId;
+    const wasTentative = session.tentativeScannerId;
+    session.closing = true;
+    session.reader = null;
+    if (session.trailingTimer) {
+      clearTimeout(session.trailingTimer);
+      session.trailingTimer = null;
+    }
+    this.portSessions.delete(session.port);
+    this.syncSerialMapsFromSessions();
+
+    if (wasIdentified) {
+      const isSaved = !!(this.config.serialAssignments && this.config.serialAssignments[wasIdentified]);
+      this.updateSerialUI(wasIdentified, false, isSaved);
+      if (opts.notify) {
+        const def = this.getScannerDef(wasIdentified);
+        showToast(`🔴 Escáner ${def ? def.code : wasIdentified} desconectado. Esperando reconexión...`, 'warning');
+      }
+    } else if (wasTentative) {
+      this.updateSerialUI(wasTentative, false, !!(this.config.serialAssignments && this.config.serialAssignments[wasTentative]));
+    }
+    this.renderPendingPortsBar();
+    this.renderRemoteStationsBanner();
+    this.scheduleCloudSync(250);
+  },
+
+  async handlePortDisconnected(port, opts = {}) {
+    const session = this.portSessions.get(port);
+    if (!session) return;
+    session.closing = true;
+    if (session.reader) {
+      try { await session.reader.cancel(); } catch (_) {}
+    }
+    this.cleanupClosedSession(session, opts);
+  },
+
+  formatShortTime(ts) {
+    if (!ts) return '';
+    const d = new Date(ts);
+    if (isNaN(d.getTime())) return '';
+    return d.toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  },
+
   updateSerialUI(scannerId, isConnected, isSaved = false) {
+    const def = this.getScannerDef(scannerId);
+    const scannerCode = def ? def.code : `E${scannerId}`;
+    const scannerLoc = def ? def.location : `Escáner ${scannerId}`;
     const btn = document.getElementById(`btnPairSerial_${scannerId}`);
-    const pill = document.getElementById(`scannerPill${scannerId}`);
+    const card = document.getElementById(`scannerPill${scannerId}`);
+    const statusEl = document.getElementById(`scannerStatus${scannerId}`);
+    const lastReadEl = document.getElementById(`scannerLastRead${scannerId}`);
+    const btnMini = document.getElementById(`btnReconnectScanner_${scannerId}`);
     const canManage = this.canManageScanners();
-    const remote = !isConnected ? this.getRemoteScannerState(scannerId) : null;
-    const pfx = this.config.prefixes[scannerId] || `S${scannerId}`;
+
+    const pendingSession = !isConnected ? this.findPendingSessionForScanner(scannerId) : null;
+    const remote = (!isConnected && !pendingSession) ? this.getRemoteScannerState(scannerId) : null;
+    const gadnicPfx = this.config.prefixes[scannerId] || `S${scannerId}`;
+    const rt = this.scannerRuntime[scannerId] || null;
+
+    if (lastReadEl) {
+      if (rt && rt.lastCode) {
+        const t = this.formatShortTime(rt.lastAt);
+        lastReadEl.textContent = t ? `${rt.lastCode} · ${t}` : rt.lastCode;
+        lastReadEl.title = `Última lectura (${scannerCode}): ${rt.lastRawCode || rt.lastCode}`;
+      } else {
+        lastReadEl.textContent = 'Sin lecturas';
+        lastReadEl.title = '';
+      }
+    }
 
     if (btn) {
       btn.classList.remove('paired', 'pairing', 'remote-paired', 'remote-saved', 'is-readonly');
@@ -3474,56 +3988,79 @@ const MultiZoneScannerManager = {
       if (isConnected) {
         btn.classList.add('paired');
         btn.innerHTML = canManage
-          ? `<i class="fa-solid fa-link-slash"></i> Desconectar COM ${scannerId}`
-          : `<i class="fa-solid fa-circle-check"></i> COM ${scannerId} · En Línea`;
+          ? `<i class="fa-solid fa-link-slash"></i> 🟢 ${scannerCode}`
+          : `<i class="fa-solid fa-circle-check"></i> 🟢 ${scannerCode}`;
         btn.title = canManage
-          ? `Escáner ${scannerId} conectado en este equipo. Clic para desconectar.`
-          : `Escáner ${scannerId} conectado en este equipo (solo lectura).`;
+          ? `${scannerCode} (${scannerLoc}) conectado e identificado. Clic para desconectar.`
+          : `${scannerCode} conectado e identificado (solo lectura).`;
+      } else if (pendingSession) {
+        btn.classList.add('pairing');
+        btn.innerHTML = `<i class="fa-solid fa-hourglass-half"></i> 🟡 ${scannerCode}`;
+        btn.title = `${scannerCode} conectado pendiente de identificación (escaneá 1 código para confirmar).`;
       } else if (remote && remote.state === 'online') {
         btn.classList.add('remote-paired');
-        btn.innerHTML = `<i class="fa-solid fa-wifi"></i> COM ${scannerId} · En Línea`;
+        btn.innerHTML = `<i class="fa-solid fa-wifi"></i> ${scannerCode} · En Línea`;
         btn.title = canManage
-          ? `Escáner ${scannerId} conectado en ${remote.station.stationLabel} (${this.formatAgeLabel(remote.station.ageMs)}). Clic si deseás vincularlo en este equipo.`
-          : `Escáner ${scannerId} conectado en ${remote.station.stationLabel} (${this.formatAgeLabel(remote.station.ageMs)} · solo lectura).`;
+          ? `${scannerCode} conectado en ${remote.station.stationLabel} (${this.formatAgeLabel(remote.station.ageMs)}). Clic para vincular en este equipo.`
+          : `${scannerCode} conectado en ${remote.station.stationLabel} (${this.formatAgeLabel(remote.station.ageMs)} · solo lectura).`;
       } else if (isSaved) {
-        btn.innerHTML = `<i class="fa-solid fa-plug"></i> COM ${scannerId} (Guardado)`;
+        btn.innerHTML = `<i class="fa-solid fa-plug"></i> 🔴 ${scannerCode}`;
         btn.title = canManage
-          ? `Escáner ${scannerId} asignado en este equipo. Clic para conectar o reasignar.`
-          : `Escáner ${scannerId} asignado en este equipo (solo Admin Escáneres puede conectar).`;
+          ? `${scannerCode} (${scannerLoc}) desconectado. Clic para reconectar o autorizar puerto.`
+          : `${scannerCode} desconectado (solo Admin Escáneres puede conectar).`;
       } else if (remote && remote.state === 'saved') {
         btn.classList.add('remote-saved');
-        btn.innerHTML = `<i class="fa-solid fa-cloud"></i> COM ${scannerId} · Otra PC`;
-        btn.title = `Escáner ${scannerId} registrado en ${remote.station.stationLabel} (${this.formatAgeLabel(remote.station.ageMs)}).`;
+        btn.innerHTML = `<i class="fa-solid fa-cloud"></i> ${scannerCode} · Otra PC`;
+        btn.title = `${scannerCode} registrado en ${remote.station.stationLabel} (${this.formatAgeLabel(remote.station.ageMs)}).`;
       } else {
-        btn.innerHTML = `<i class="fa-solid fa-plug"></i> COM ${scannerId}`;
+        btn.innerHTML = `<i class="fa-solid fa-plug"></i> ${scannerCode}`;
         btn.title = canManage
-          ? `Vincular puerto USB-COM para Escáner ${scannerId}`
-          : `Escáner ${scannerId} desconectado (solo Admin Escáneres puede vincular).`;
+          ? `Autorizar o reconectar lector ${scannerCode} (${scannerLoc})`
+          : `${scannerCode} desconectado (solo Admin Escáneres puede vincular).`;
       }
     }
-    if (pill) {
-      pill.classList.remove('serial-connected', 'remote-connected', 'remote-saved', 'is-readonly');
-      if (!canManage) pill.classList.add('is-readonly');
+
+    if (card) {
+      card.classList.remove(
+        'serial-connected',
+        'remote-connected',
+        'remote-saved',
+        'is-readonly',
+        'state-connected',
+        'state-pending',
+        'state-disconnected',
+        'state-remote',
+        'state-error'
+      );
+      if (!canManage) card.classList.add('is-readonly');
+
       if (isConnected) {
-        pill.classList.add('serial-connected');
-        pill.title = canManage
-          ? `Escáner ${scannerId} conectado (Web Serial local). Clic para desconectar.`
-          : `Escáner ${scannerId} conectado en tiempo real (solo lectura).`;
+        card.classList.add('state-connected', 'serial-connected');
+        if (statusEl) statusEl.textContent = '🟢 Conectado';
+        card.title = canManage
+          ? `${scannerCode} · ${scannerLoc} — Conectado e identificado. Clic para desconectar.`
+          : `${scannerCode} · ${scannerLoc} — Conectado e identificado (solo lectura).`;
+      } else if (pendingSession) {
+        card.classList.add('state-pending');
+        if (statusEl) statusEl.textContent = '🟡 Pendiente ID';
+        card.title = `${scannerCode} · Puerto conectado pendiente de identificación por prefijo.`;
       } else if (remote && remote.state === 'online') {
-        pill.classList.add('remote-connected');
-        pill.title = `Escáner ${scannerId} conectado en ${remote.station.stationLabel} (Supabase · ${this.formatAgeLabel(remote.station.ageMs)})`;
-      } else if (isSaved) {
-        pill.title = canManage
-          ? `Escáner ${scannerId} asignado a puerto COM local (Clic para reconectar)`
-          : `Escáner ${scannerId} asignado localmente (sin conexión activa)`;
-      } else if (remote && remote.state === 'saved') {
-        pill.classList.add('remote-saved');
-        pill.title = `Escáner ${scannerId} registrado en ${remote.station.stationLabel} (inactivo ${this.formatAgeLabel(remote.station.ageMs)})`;
+        card.classList.add('state-remote', 'remote-connected');
+        if (statusEl) statusEl.textContent = '☁️ En Línea';
+        card.title = `${scannerCode} conectado en ${remote.station.stationLabel} (${this.formatAgeLabel(remote.station.ageMs)}).`;
       } else {
-        pill.title = canManage
-          ? `Escáner ${scannerId} (Prefijo ${pfx} o Clic para conectar COM)`
-          : `Escáner ${scannerId} (Prefijo ${pfx} · solo lectura)`;
+        card.classList.add('state-disconnected');
+        if (statusEl) statusEl.textContent = '🔴 Desconectado';
+        card.title = canManage
+          ? `${scannerCode} · ${scannerLoc} (Prefijos: ${scannerCode} / ${gadnicPfx}) — Clic para reconectar o autorizar.`
+          : `${scannerCode} · ${scannerLoc} — Desconectado.`;
       }
+    }
+
+    if (btnMini) {
+      btnMini.title = isConnected
+        ? `Reintentar / reautorizar ${scannerCode}`
+        : `Reconectar o autorizar lector ${scannerCode}`;
     }
   },
 
@@ -3532,46 +4069,41 @@ const MultiZoneScannerManager = {
       showToast('🔒 Solo el rol "Admin Escáneres" puede desconectar escáneres.', 'warning');
       return;
     }
-    const port = this.serialConnections[scannerId];
-    const reader = this.serialReaders[scannerId];
-
-    if (!port && !reader) {
-      if (this.config.serialAssignments && this.config.serialAssignments[scannerId]) {
-        delete this.config.serialAssignments[scannerId];
-        this.saveConfig();
+    const targetId = Number(scannerId);
+    const targets = [];
+    this.portSessions.forEach(session => {
+      if (session.identifiedScannerId === targetId || session.tentativeScannerId === targetId) {
+        targets.push(session);
       }
-      this.updateSerialUI(scannerId, false, false);
-      this.renderRemoteStationsBanner();
-      this.scheduleCloudSync(250);
-      return;
+    });
+
+    for (const session of targets) {
+      session.closing = true;
+      if (session.trailingTimer) clearTimeout(session.trailingTimer);
+      try {
+        if (session.reader) await session.reader.cancel();
+      } catch (e) {
+        console.warn('Error cancelando reader serial:', e);
+      }
+      try {
+        if (session.port) await session.port.close();
+      } catch (e) {
+        console.warn('Error cerrando puerto serial:', e);
+      }
+      this.portSessions.delete(session.port);
     }
 
-    try {
-      if (reader) {
-        await reader.cancel();
-      }
-    } catch (e) {
-      console.warn('Error cancelando reader serial:', e);
-    }
-
-    try {
-      if (port) {
-        await port.close();
-      }
-    } catch (e) {
-      console.warn('Error cerrando puerto serial:', e);
-    }
-
-    delete this.serialConnections[scannerId];
-    delete this.serialReaders[scannerId];
-    if (this.config.serialAssignments && this.config.serialAssignments[scannerId]) {
-      delete this.config.serialAssignments[scannerId];
+    this.syncSerialMapsFromSessions();
+    if (this.config.serialAssignments && this.config.serialAssignments[targetId]) {
+      delete this.config.serialAssignments[targetId];
       this.saveConfig();
     }
-    this.updateSerialUI(scannerId, false, false);
+    this.updateSerialUI(targetId, false, false);
+    this.renderPendingPortsBar();
     this.renderRemoteStationsBanner();
     this.scheduleCloudSync(250);
-    showToast(`Escáner ${scannerId} desconectado.`, 'info');
+    const def = this.getScannerDef(targetId);
+    showToast(`🔴 Escáner ${def ? def.code : targetId} desconectado.`, 'info');
   },
 
   async disconnectAllScanners() {
@@ -3579,21 +4111,94 @@ const MultiZoneScannerManager = {
       showToast('🔒 Solo el rol "Admin Escáneres" puede desconectar escáneres.', 'warning');
       return;
     }
-    const connectedIds = Object.keys(this.serialConnections);
+    this.autoReconnectPaused = true;
+    const openSessions = Array.from(this.portSessions.values());
     const assignedIds = Object.keys(this.config.serialAssignments || {});
-    const allIds = Array.from(new Set([...connectedIds, ...assignedIds]));
-    if (allIds.length === 0) {
+    if (openSessions.length === 0 && assignedIds.length === 0) {
       showToast('No hay escáneres COM conectados o guardados en este equipo.', 'info');
       return;
     }
-    for (const id of allIds) {
-      await this.disconnectSerialScanner(Number(id));
+
+    for (const session of openSessions) {
+      session.closing = true;
+      if (session.trailingTimer) clearTimeout(session.trailingTimer);
+      try {
+        if (session.reader) await session.reader.cancel();
+      } catch (_) {}
+      try {
+        if (session.port) await session.port.close();
+      } catch (_) {}
+      this.portSessions.delete(session.port);
     }
+
+    this.serialConnections = {};
+    this.serialReaders = {};
     this.config.serialAssignments = {};
     this.saveConfig();
+    this.resetUnconnectedUI();
+    this.renderPendingPortsBar();
     this.renderRemoteStationsBanner();
     this.scheduleCloudSync(200);
-    showToast('Todos los escáneres seriales de este equipo han sido desconectados y limpiados.', 'success');
+    showToast('Todos los escáneres seriales han sido desconectados.', 'success');
+  },
+
+  async reconnectSingleScanner(scannerId) {
+    if (!this.canManageScanners()) {
+      showToast('🔒 Solo el rol "Admin Escáneres" puede reconectar o autorizar escáneres.', 'warning');
+      return;
+    }
+    if (!('serial' in navigator)) {
+      showToast('Web Serial requiere Chrome/Edge en HTTPS o localhost.', 'warning');
+      return;
+    }
+    this.autoReconnectPaused = false;
+    const def = this.getScannerDef(scannerId);
+    const codeLabel = def ? def.code : `E${scannerId}`;
+
+    // 1. Intentar recuperar puertos autorizados cerrados primero
+    await this.autoConnectSerialPorts({ skipSettleDelay: true, silentToast: true });
+
+    if (this.serialConnections[scannerId]) {
+      showToast(`🟢 ${codeLabel} (${def ? def.location : ''}) ya está conectado e identificado.`, 'success');
+      return;
+    }
+
+    // 2. Si aún no está conectado, abrir diálogo de autorización manual para nuevo puerto USB
+    await this.authorizeNewPort(scannerId);
+  },
+
+  async authorizeNewPort(optionalScannerId = null) {
+    if (!this.canManageScanners()) {
+      showToast('🔒 Solo el rol "Admin Escáneres" puede autorizar escáneres.', 'warning');
+      return;
+    }
+    if (!('serial' in navigator)) {
+      showToast('Web Serial requiere Chrome/Edge en HTTPS o localhost. En red local usá prefijos 1L1–3R2 o S1–S12.', 'warning');
+      return;
+    }
+    this.autoReconnectPaused = false;
+    try {
+      const port = await navigator.serial.requestPort();
+      const ok = await this.tryOpenSession(port, optionalScannerId, { maxAttempts: 2, silent: false });
+      if (ok && optionalScannerId) {
+        const info = (port.getInfo && typeof port.getInfo === 'function') ? port.getInfo() : {};
+        if (!this.config.serialAssignments) this.config.serialAssignments = {};
+        const def = this.getScannerDef(optionalScannerId);
+        this.config.serialAssignments[optionalScannerId] = {
+          portIndex: Math.max(0, Number(optionalScannerId) - 1),
+          usbVendorId: info.usbVendorId || 0,
+          usbProductId: info.usbProductId || 0,
+          scannerCode: def ? def.code : `E${optionalScannerId}`,
+          pairedAt: Date.now()
+        };
+        this.saveConfig({ serialAssignments: this.config.serialAssignments });
+      }
+      this.scheduleCloudSync(250);
+    } catch (err) {
+      if (err && err.name !== 'NotFoundError') {
+        showToast(`No se pudo abrir puerto USB-COM: ${err.message}`, 'error');
+      }
+    }
   },
 
   async toggleSerialPairing(scannerId) {
@@ -3601,83 +4206,48 @@ const MultiZoneScannerManager = {
       showToast('🔒 Solo lectura: únicamente el rol "Admin Escáneres" puede conectar o desconectar escáneres.', 'warning');
       return;
     }
+    const def = this.getScannerDef(scannerId);
+    const codeLabel = def ? def.code : `E${scannerId}`;
     if (this.serialConnections[scannerId]) {
-      if (confirm(`¿Desea desconectar el Escáner ${scannerId} del puerto COM?`)) {
+      if (confirm(`¿Desea desconectar el lector ${codeLabel} (${def ? def.location : ''})?`)) {
         await this.disconnectSerialScanner(scannerId);
       }
       return;
     }
     const remote = this.getRemoteScannerState(scannerId);
     if (remote && remote.state === 'online') {
-      if (!confirm(`El Escáner ${scannerId} figura conectado en ${remote.station.stationLabel}.\n¿Desea vincular un puerto USB-COM también en este equipo?`)) {
+      if (!confirm(`El lector ${codeLabel} figura conectado en ${remote.station.stationLabel}.\n¿Desea autorizar o reconectar un puerto USB-COM en este equipo?`)) {
         return;
       }
     }
-    await this.pairSerialScanner(scannerId);
+    await this.reconnectSingleScanner(scannerId);
   },
 
   async handlePillClick(scannerId) {
+    const def = this.getScannerDef(scannerId);
+    const codeLabel = def ? `${def.code} (${def.location})` : `Escáner ${scannerId}`;
     if (!this.canManageScanners()) {
       const remote = this.getRemoteScannerState(scannerId);
       const isLoc = !!this.serialConnections[scannerId];
       const msg = isLoc
-        ? `Escáner ${scannerId} conectado localmente (solo lectura para tu rol).`
+        ? `${codeLabel} conectado localmente (solo lectura para tu rol).`
         : (remote && remote.state === 'online'
-            ? `Escáner ${scannerId} conectado en ${remote.station.stationLabel} (solo lectura).`
+            ? `${codeLabel} conectado en ${remote.station.stationLabel} (solo lectura).`
             : `🔒 Solo el rol "Admin Escáneres" puede conectar o desconectar escáneres.`);
       showToast(msg, 'info');
       return;
     }
     if (this.serialConnections[scannerId]) {
-      if (confirm(`El Escáner ${scannerId} está conectado por puerto COM.\n¿Desea desconectarlo?`)) {
+      if (confirm(`${codeLabel} está conectado por puerto COM.\n¿Desea desconectarlo?`)) {
         await this.disconnectSerialScanner(scannerId);
       }
     } else {
-      const remote = this.getRemoteScannerState(scannerId);
-      const extraMsg = (remote && remote.state === 'online')
-        ? `\n(Actualmente conectado en ${remote.station.stationLabel})`
-        : '';
-      if (confirm(`¿Desea conectar el Escáner ${scannerId} a un puerto USB-COM en este equipo?${extraMsg}`)) {
-        await this.pairSerialScanner(scannerId);
-      }
+      await this.reconnectSingleScanner(scannerId);
     }
   },
 
   async pairSerialScanner(scannerId) {
-    if (!this.canManageScanners()) {
-      showToast('🔒 Solo el rol "Admin Escáneres" puede conectar escáneres.', 'warning');
-      return;
-    }
-    if (!('serial' in navigator)) {
-      showToast('Web Serial requiere Chrome/Edge en HTTPS o localhost. En red local usá prefijos S1..S12 en las pistolas USB.', 'warning');
-      return;
-    }
-    try {
-      const port = await navigator.serial.requestPort();
-      await this.openAndStartListening(port, scannerId);
-
-      // Persistir asignación exacta en localStorage
-      const allPorts = await navigator.serial.getPorts();
-      let portIndex = allPorts.indexOf(port);
-      if (portIndex === -1) {
-        portIndex = allPorts.findIndex(p => p.readable !== null);
-      }
-      const info = (port.getInfo && typeof port.getInfo === 'function') ? port.getInfo() : {};
-
-      if (!this.config.serialAssignments) this.config.serialAssignments = {};
-      this.config.serialAssignments[scannerId] = {
-        portIndex: portIndex >= 0 ? portIndex : (Number(scannerId) - 1),
-        usbVendorId: info.usbVendorId || 0,
-        usbProductId: info.usbProductId || 0,
-        pairedAt: Date.now()
-      };
-      this.saveConfig({ serialAssignments: this.config.serialAssignments });
-      this.scheduleCloudSync(250);
-    } catch (err) {
-      if (err && err.name !== 'NotFoundError') {
-        showToast(`No se pudo abrir puerto COM ${scannerId}: ${err.message}`, 'error');
-      }
-    }
+    return this.authorizeNewPort(scannerId);
   },
 
   runSimultaneousTest() {
@@ -3742,8 +4312,20 @@ const MultiZoneScannerManager = {
     if (btnSaveZones) {
       btnSaveZones.addEventListener('click', async () => {
         const prefixes = {};
+        const usedMap = new Map();
         for (let id = 1; id <= this.TOTAL_SCANNERS; id++) {
-          prefixes[id] = document.getElementById(`cfgScanner${id}Prefix`)?.value || `S${id}`;
+          const val = String(document.getElementById(`cfgScanner${id}Prefix`)?.value || `S${id}`).trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '') || `S${id}`;
+          const hwOwner = this.getScannerDef(val);
+          if (hwOwner && hwOwner.id !== id) {
+            showToast(`⚠️ El prefijo "${val}" pertenece de forma fija a ${hwOwner.code} (${hwOwner.location}). No se puede asignar a otro lector.`, 'warning');
+            return;
+          }
+          if (usedMap.has(val)) {
+            showToast(`⚠️ Prefijo duplicado "${val}" entre Escáner ${usedMap.get(val)} y Escáner ${id}. Usá prefijos únicos.`, 'warning');
+            return;
+          }
+          usedMap.set(val, id);
+          prefixes[id] = val;
         }
         const duplicateScope = document.getElementById('cfgDuplicateScope')?.value || 'zone';
         const autoRouteSimultaneous = document.getElementById('cfgAutoRouteNoPrefix')?.checked !== false;
@@ -3754,6 +4336,7 @@ const MultiZoneScannerManager = {
           const allPorts = ('serial' in navigator) ? await navigator.serial.getPorts().catch(() => []) : [];
           for (const id in this.serialConnections) {
             const port = this.serialConnections[id];
+            const def = this.getScannerDef(id);
             let portIdx = allPorts.indexOf(port);
             if (portIdx === -1) portIdx = Number(id) - 1;
             const info = (port.getInfo && typeof port.getInfo === 'function') ? port.getInfo() : {};
@@ -3761,6 +4344,7 @@ const MultiZoneScannerManager = {
               portIndex: portIdx >= 0 ? portIdx : 0,
               usbVendorId: info.usbVendorId || 0,
               usbProductId: info.usbProductId || 0,
+              scannerCode: def ? def.code : `E${id}`,
               pairedAt: Date.now()
             };
           }
@@ -4971,7 +5555,7 @@ function dismissDuplicateAlertModal() {
 function handleBarcodeScanned(barcode, options = {}) {
   if (!options._fromBurst && typeof MultiZoneScannerManager !== 'undefined') {
     const burstTokens = MultiZoneScannerManager.parseBurst(barcode);
-    if (burstTokens.length > 1 || (burstTokens.length === 1 && burstTokens[0].zoneId && !options.zoneId)) {
+    if (burstTokens.length > 1 || (burstTokens.length === 1 && (burstTokens[0].zoneId || burstTokens[0].unknownPrefix) && !options.zoneId)) {
       burstTokens.forEach(tok => {
         handleBarcodeScanned(tok.cleanCode, {
           ...options,
@@ -4988,6 +5572,12 @@ function handleBarcodeScanned(barcode, options = {}) {
   const now = Date.now();
   const currentDate = new Date();
   const rawToken = options._parsedToken || null;
+  if (rawToken && rawToken.unknownPrefix) {
+    AudioPlayer.playErrorBeep();
+    triggerHeroFlash('error', barcode, `Prefijo desconocido: ${rawToken.unknownPrefix}`, null, 0, 0, currentDate);
+    showToast(`⚠️ Prefijo desconocido "${rawToken.unknownPrefix}". Configurá un prefijo válido (1L1–3R2 o S1–S12).`, 'warning');
+    return;
+  }
   const cleanCode = String(rawToken ? rawToken.cleanCode : (barcode || '')).trim().replace(/[^0-9a-zA-Z]/g, '');
   if (!cleanCode) return;
 
@@ -5952,8 +6542,13 @@ function renderEmployeeAccumulatedList() {
 function formatLiveScannerOrigin(scan) {
   const rawOrigin = String(scan?.origen_dispositivo || '').trim();
   const rawZone = String(scan?.linea_empaque || '').trim();
-  const escMatch = rawOrigin.match(/esc[áa]ner\s+(\d+)/i);
-  const scannerNum = escMatch ? parseInt(escMatch[1], 10) : 0;
+  const codeMatch = rawOrigin.match(/\b([1-3][LR][12])\b/i);
+  const escNumMatch = rawOrigin.match(/esc[áa]ner\s+(\d+)/i);
+  const scannerCode = codeMatch ? codeMatch[1].toUpperCase() : '';
+  const def = (scannerCode && typeof MultiZoneScannerManager !== 'undefined')
+    ? MultiZoneScannerManager.getScannerDef(scannerCode)
+    : null;
+  const scannerNum = def ? def.id : (escNumMatch ? parseInt(escNumMatch[1], 10) : 0);
 
   let zoneClass = 'zone-1';
   const zoneText = `${rawOrigin} ${rawZone}`.toLowerCase();
@@ -5966,7 +6561,18 @@ function formatLiveScannerOrigin(scan) {
   let icon = 'fa-barcode';
   let label = rawOrigin || rawZone || 'Pistola USB';
 
-  if (scannerNum > 0) {
+  if (scannerCode) {
+    const isCom = /\bcom\b/i.test(rawOrigin);
+    const isTest = /prueba/i.test(rawOrigin);
+    icon = isCom ? 'fa-plug' : (isTest ? 'fa-flask' : 'fa-barcode');
+    if (isCom) {
+      label = `Escáner ${scannerCode} (COM)`;
+    } else if (isTest) {
+      label = `Escáner ${scannerCode} (Prueba)`;
+    } else {
+      label = `Escáner ${scannerCode}`;
+    }
+  } else if (scannerNum > 0) {
     const isCom = /\bcom\b/i.test(rawOrigin);
     const isTest = /prueba/i.test(rawOrigin);
     icon = isCom ? 'fa-plug' : (isTest ? 'fa-flask' : 'fa-barcode');
