@@ -1263,13 +1263,23 @@ const PackingOptions = {
 // ==============================================================================
 const OperativeParamsConfig = {
   CLOUD_DOC_ID: 'parametros_operativos_v1',
+  _syncTimer: null,
+  _isSaving: false,
+  _pendingSave: false,
 
   getToleranceMs() {
     const val = Number(APP_CONFIG.TOLERANCIA_DUPLICADO_MS);
     return (Number.isFinite(val) && val >= 0) ? val : 2000;
   },
 
-  applyObject(obj = {}) {
+  scheduleCloudSync(delayMs = 150) {
+    if (this._syncTimer) clearTimeout(this._syncTimer);
+    this._syncTimer = setTimeout(() => {
+      this.saveToSupabase();
+    }, delayMs);
+  },
+
+  applyObject(obj = {}, options = {}) {
     if (!obj || typeof obj !== 'object') return;
     if (obj.tarifaBase !== undefined) {
       const tarifa = parseFloat(obj.tarifaBase);
@@ -1301,6 +1311,47 @@ const OperativeParamsConfig = {
         } catch (_) {}
       }
     }
+
+    if (typeof TestBarcodePresets !== 'undefined') {
+      let presetsChanged = false;
+      if (typeof obj.testPresetsMasterEnabled === 'boolean' && TestBarcodePresets.masterEnabled !== obj.testPresetsMasterEnabled) {
+        TestBarcodePresets.masterEnabled = obj.testPresetsMasterEnabled;
+        presetsChanged = true;
+      }
+      if (obj.testPresetsEnabledMap && typeof obj.testPresetsEnabledMap === 'object') {
+        TestBarcodePresets.presets.forEach(p => {
+          if (typeof obj.testPresetsEnabledMap[p.id] === 'boolean' && TestBarcodePresets.enabledMap[p.id] !== obj.testPresetsEnabledMap[p.id]) {
+            TestBarcodePresets.enabledMap[p.id] = obj.testPresetsEnabledMap[p.id];
+            presetsChanged = true;
+          }
+        });
+      }
+      if (presetsChanged) {
+        TestBarcodePresets.saveState();
+        TestBarcodePresets.render();
+      }
+    }
+
+    if (typeof obj.modoPrueba === 'boolean') {
+      const prevMode = !!APP_CONFIG.MODO_PRUEBA;
+      if (prevMode !== obj.modoPrueba) {
+        if (typeof setTestMode === 'function') {
+          setTestMode(obj.modoPrueba, {
+            syncCloud: false,
+            fromRemote: !!options.fromRemote,
+            silentToast: !options.fromRemote
+          });
+        } else {
+          APP_CONFIG.MODO_PRUEBA = obj.modoPrueba;
+          AppState.testMode = obj.modoPrueba;
+          try {
+            localStorage.setItem('magaretto_modo_prueba', obj.modoPrueba ? 'true' : 'false');
+          } catch (_) {}
+          if (typeof updateTestModeUI === 'function') updateTestModeUI();
+        }
+      }
+    }
+
     if (typeof syncSettingsInputs === 'function') syncSettingsInputs();
     if (typeof updateAllDashboardStats === 'function') updateAllDashboardStats();
   },
@@ -1309,7 +1360,7 @@ const OperativeParamsConfig = {
     if (!rawVal) return;
     try {
       const parsed = typeof rawVal === 'string' ? JSON.parse(rawVal) : rawVal;
-      this.applyObject(parsed);
+      this.applyObject(parsed, { fromRemote: true });
     } catch (e) {
       console.warn('Error procesando parámetros operativos remotos:', e);
     }
@@ -1337,11 +1388,19 @@ const OperativeParamsConfig = {
 
   async saveToSupabase() {
     if (!AppState.supabaseClient || !AppState.supabaseConnected) return false;
+    if (this._isSaving) {
+      this._pendingSave = true;
+      return false;
+    }
+    this._isSaving = true;
     const ms = this.getToleranceMs();
     const payload = {
       tarifaBase: APP_CONFIG.TARIFA_BASE,
       toleranciaDuplicadoMs: ms,
       lineaEmpaque: APP_CONFIG.LINEA_EMPAQUE,
+      modoPrueba: !!APP_CONFIG.MODO_PRUEBA,
+      testPresetsMasterEnabled: (typeof TestBarcodePresets !== 'undefined') ? !!TestBarcodePresets.masterEnabled : true,
+      testPresetsEnabledMap: (typeof TestBarcodePresets !== 'undefined') ? { ...TestBarcodePresets.enabledMap } : {},
       updatedAt: new Date().toISOString()
     };
     try {
@@ -1362,6 +1421,12 @@ const OperativeParamsConfig = {
     } catch (e) {
       console.warn('Excepción guardando parámetros en Supabase:', e);
       return false;
+    } finally {
+      this._isSaving = false;
+      if (this._pendingSave) {
+        this._pendingSave = false;
+        this.scheduleCloudSync(120);
+      }
     }
   }
 };
@@ -5074,19 +5139,33 @@ const BarcodeScanner = new BarcodeScannerDriver(handleBarcodeScanned);
 // ==============================================================================
 // 5B. CONTROL DEL MODO DE PRUEBA (ACEPTAR CUALQUIER CÓDIGO DE BARRA)
 // ==============================================================================
-function setTestMode(enable) {
-  APP_CONFIG.MODO_PRUEBA = !!enable;
-  AppState.testMode = !!enable;
+function setTestMode(enable, options = {}) {
+  const nextVal = !!enable;
+  APP_CONFIG.MODO_PRUEBA = nextVal;
+  AppState.testMode = nextVal;
   try {
-    localStorage.setItem('magaretto_modo_prueba', enable ? 'true' : 'false');
+    localStorage.setItem('magaretto_modo_prueba', nextVal ? 'true' : 'false');
   } catch (_) {}
 
   updateTestModeUI();
 
-  if (enable) {
-    showToast('🧪 Modo de Prueba ACTIVADO: Se aceptará cualquier código de barra en todas las zonas.', 'success');
-  } else {
-    showToast('Modo de Prueba DESACTIVADO: Volviendo a validación estricta de empleados.', 'info');
+  if (options.syncCloud !== false && !options.fromRemote && typeof OperativeParamsConfig !== 'undefined') {
+    OperativeParamsConfig.scheduleCloudSync(120);
+  }
+
+  if (!options.silentToast) {
+    if (options.fromRemote) {
+      showToast(
+        nextVal
+          ? '🧪 Modo de Prueba ACTIVADO desde otro equipo (Realtime).'
+          : 'Modo de Prueba DESACTIVADO desde otro equipo (Realtime).',
+        nextVal ? 'warning' : 'info'
+      );
+    } else if (nextVal) {
+      showToast('🧪 Modo de Prueba ACTIVADO en todas las sesiones (Supabase Realtime).', 'success');
+    } else {
+      showToast('Modo de Prueba DESACTIVADO en todas las sesiones.', 'info');
+    }
   }
 }
 
@@ -5220,12 +5299,18 @@ const TestBarcodePresets = {
     this.enabledMap[presetId] = !!enabled;
     this.saveState();
     this.render();
+    if (typeof OperativeParamsConfig !== 'undefined') {
+      OperativeParamsConfig.scheduleCloudSync(150);
+    }
   },
 
   toggleMaster() {
     this.masterEnabled = !this.masterEnabled;
     this.saveState();
     this.render();
+    if (typeof OperativeParamsConfig !== 'undefined') {
+      OperativeParamsConfig.scheduleCloudSync(150);
+    }
   },
 
   firePreset(presetId) {
@@ -14945,7 +15030,7 @@ function initializeApp() {
 
       const chkModoPrueba = document.getElementById('cfgModoPrueba');
       if (chkModoPrueba) {
-        setTestMode(chkModoPrueba.checked);
+        setTestMode(chkModoPrueba.checked, { syncCloud: false, silentToast: true });
       }
 
       const prevHtml = btnSaveParams.innerHTML;
