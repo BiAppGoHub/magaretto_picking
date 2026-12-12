@@ -759,7 +759,8 @@ button, input, select, textarea {
 .app-sidebar.compact {
   width: var(--sidebar-width-compact);
   min-width: var(--sidebar-width-compact);
-  overflow: visible;
+  height: 100vh;
+  overflow: hidden;
 }
 
 .app-sidebar.compact .sidebar-brand-text,
@@ -794,8 +795,10 @@ button, input, select, textarea {
 }
 
 .app-sidebar.compact .sidebar-nav {
-  padding: 1.1vh 10%;
-  overflow: visible;
+  padding: 1.1vh 8%;
+  overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-width: thin;
 }
 
 .app-sidebar.compact .nav-tab {
@@ -835,30 +838,26 @@ button, input, select, textarea {
   padding: 0;
 }
 
-/* Tooltip limpio en estado compacto (hover y foco de teclado) */
-.app-sidebar.compact .nav-tab:hover::after,
-.app-sidebar.compact .nav-tab:focus-visible::after,
-.app-sidebar.compact .sidebar-search-btn:hover::after,
-.app-sidebar.compact .sidebar-search-btn:focus-visible::after,
-.app-sidebar.compact .sidebar-expand-btn:hover::after,
-.app-sidebar.compact .sidebar-expand-btn:focus-visible::after,
-.app-sidebar.compact .sidebar-logout-btn:hover::after,
-.app-sidebar.compact .sidebar-logout-btn:focus-visible::after {
-  content: attr(title);
-  position: absolute;
-  left: calc(100% + 0.65vw);
-  top: 50%;
+/* Tooltip flotante en estado compacto (hover y foco de teclado, sin recorte por scroll) */
+.compact-sidebar-tooltip {
+  position: fixed;
   transform: translateY(-50%);
   background: var(--text-primary);
   color: var(--bg-card);
   font-size: 0.82rem;
   font-weight: 600;
-  padding: 0.45vh 0.7vw;
-  border-radius: 6px;
+  padding: 6px 11px;
+  border-radius: 7px;
   white-space: nowrap;
-  z-index: 1200;
+  z-index: 2500;
   pointer-events: none;
   box-shadow: var(--shadow-md);
+  opacity: 0;
+  transition: opacity 0.12s var(--ease-ui);
+}
+
+.compact-sidebar-tooltip.visible {
+  opacity: 1;
 }
 
 /* ==============================================================================

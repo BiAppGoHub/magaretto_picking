@@ -6974,6 +6974,48 @@ function initSidebarController() {
       document.body.classList.remove('mobile-menu-open');
     });
   }
+
+  // Tooltip flotante fixed para estado compacto (permite scroll vertical en .sidebar-nav sin recortar el tooltip)
+  if (sidebar) {
+    let tipEl = document.getElementById('compactSidebarTooltip');
+    if (!tipEl) {
+      tipEl = document.createElement('div');
+      tipEl.id = 'compactSidebarTooltip';
+      tipEl.className = 'compact-sidebar-tooltip';
+      tipEl.setAttribute('role', 'tooltip');
+      document.body.appendChild(tipEl);
+    }
+
+    const showTip = (target) => {
+      if (!sidebar.classList.contains('compact')) {
+        tipEl.classList.remove('visible');
+        return;
+      }
+      const label = target.getAttribute('title') || target.getAttribute('aria-label') || '';
+      if (!label) return;
+      const rect = target.getBoundingClientRect();
+      tipEl.textContent = label;
+      tipEl.style.left = `${Math.round(rect.right + 10)}px`;
+      tipEl.style.top = `${Math.round(rect.top + rect.height / 2)}px`;
+      tipEl.classList.add('visible');
+    };
+
+    const hideTip = () => {
+      tipEl.classList.remove('visible');
+    };
+
+    const navScroller = document.getElementById('mainNavTabs');
+    if (navScroller) {
+      navScroller.addEventListener('scroll', hideTip, { passive: true });
+    }
+
+    sidebar.querySelectorAll('.nav-tab, .sidebar-search-btn, .sidebar-expand-btn, .sidebar-logout-btn').forEach(el => {
+      el.addEventListener('mouseenter', () => showTip(el));
+      el.addEventListener('mouseleave', hideTip);
+      el.addEventListener('focus', () => showTip(el));
+      el.addEventListener('blur', hideTip);
+    });
+  }
 }
 
 // ==============================================================================
