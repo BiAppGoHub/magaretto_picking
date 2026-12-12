@@ -83,7 +83,7 @@
     values.push(STOP_CODE);
 
     // Convertir a secuencia de módulos (barras y espacios)
-    const quietModules = 10;
+    const quietModules = 5;
     let totalModules = quietModules * 2;
     const bars = [];
     let x = quietModules;
@@ -145,8 +145,8 @@
   const STORAGE_KEY_LAST_CORR = 'magaretto_label_last_correlativo_v1';
 
   const LABEL_SIZE_PRESETS = {
-    '50x30_2col': { widthMm: 50, heightMm: 30, columns: 2, colGapMm: 2, paddingMm: 1.5, barcodeHeightMm: 10, fontScale: 'sm', subtitleText: '', showEnvase: false, showFecha: false, name: '50 × 30 mm (2 Columnas · 5×3 cm)' },
-    '50x30':  { widthMm: 50,  heightMm: 30, columns: 1, colGapMm: 2, paddingMm: 1.5, barcodeHeightMm: 10, fontScale: 'sm', subtitleText: '', showEnvase: false, showFecha: false, name: '50 × 30 mm (1 Columna)' },
+    '50x30_2col': { widthMm: 50, heightMm: 30, columns: 2, colGapMm: 2, paddingMm: 1.5, barcodeHeightMm: 14, fontScale: 'sm', subtitleText: '', showEnvase: false, showFecha: false, name: '50 × 30 mm (2 Columnas · 5×3 cm)' },
+    '50x30':  { widthMm: 50,  heightMm: 30, columns: 1, colGapMm: 2, paddingMm: 1.5, barcodeHeightMm: 14, fontScale: 'sm', subtitleText: '', showEnvase: false, showFecha: false, name: '50 × 30 mm (1 Columna)' },
     '100x50': { widthMm: 100, heightMm: 50, columns: 1, colGapMm: 2, name: '100 × 50 mm (Caja Estándar)' },
     '100x70': { widthMm: 100, heightMm: 70, columns: 1, colGapMm: 2, name: '100 × 70 mm (Horizontal)' },
     '70x100': { widthMm: 70,  heightMm: 100, columns: 1, colGapMm: 2, name: '70 × 100 mm (Vertical)' },
@@ -195,7 +195,7 @@
     customText: '',
 
     // Código de barras
-    barcodeHeightMm: 10,
+    barcodeHeightMm: 14,
     showBarcodeText: true
   };
 
@@ -572,14 +572,14 @@
       else if (d.empacadorFormat === 'name') empText = item.empName;
 
       // Escala de barra SVG
-      const barPx = Math.max(24, Math.round(d.barcodeHeightMm * 3.2));
-      const textHeightMm = d.showBarcodeText ? 3.5 : 0;
-      const barsHeightMm = Math.max(5, d.barcodeHeightMm - textHeightMm);
+      const barPx = Math.max(32, Math.round(d.barcodeHeightMm * 3.5));
+      const barsHeightMm = Math.max(6, d.barcodeHeightMm);
       const svgMarkup = renderCode128SVG(item.barcode, {
         barHeight: barPx
       });
+      const numFontPt = Math.max(9.0, 10.5 * fs).toFixed(1);
       const barcodeHumanText = d.showBarcodeText
-        ? `<div style="text-align:center; font-family:'JetBrains Mono', monospace; font-size:${(8.2 * fs).toFixed(1)}pt; font-weight:800; letter-spacing:1.4px; color:#000; line-height:1.1; margin-top:0.5mm;">${escapeHtmlSafe(item.barcode)}</div>`
+        ? `<div style="text-align:center; font-family:'JetBrains Mono', monospace; font-size:${numFontPt}pt; font-weight:800; letter-spacing:1.6px; color:#000; line-height:1.15; margin-top:0.8mm;">${escapeHtmlSafe(item.barcode)}</div>`
         : '';
 
       const borderStyle = d.showBorder ? 'border: 1px solid #000;' : (forPrint ? 'border: none;' : 'border: 1px dashed #cbd5e1;');
