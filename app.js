@@ -31,9 +31,10 @@ const APP_CONFIG = {
   SUPABASE_KEY: localStorage.getItem('magaretto_supabase_key') || localStorage.getItem('vete_supabase_key') || 'sb_publishable_eoaaNmuekqgQ2pl8T5a5Jg_uwhsHsLH',
   TARIFA_BASE: parseFloat(localStorage.getItem('magaretto_tarifa_base') || localStorage.getItem('vete_tarifa_base')) || 150.00,
   TOLERANCIA_DUPLICADO_MS: (() => {
-    const raw = parseInt(localStorage.getItem('magaretto_tolerancia_dup') || localStorage.getItem('vete_tolerancia_dup'), 10);
-    if (!isNaN(raw) && raw > 0) {
-      return raw <= 60 ? raw * 1000 : raw;
+    const rawStr = localStorage.getItem('magaretto_tolerancia_dup') ?? localStorage.getItem('vete_tolerancia_dup');
+    const raw = rawStr !== null ? parseInt(rawStr, 10) : NaN;
+    if (!isNaN(raw) && raw >= 0) {
+      return raw;
     }
     return 2000;
   })(),
@@ -42,7 +43,9 @@ const APP_CONFIG = {
   },
   set TOLERANCIA_DUPLICADO_SEG(val) {
     const num = Number(val);
-    this.TOLERANCIA_DUPLICADO_MS = num <= 60 ? num * 1000 : num;
+    if (!isNaN(num) && num >= 0) {
+      this.TOLERANCIA_DUPLICADO_MS = num;
+    }
   },
   LINEA_EMPAQUE: localStorage.getItem('magaretto_linea') || localStorage.getItem('vete_linea') || 'Línea 1 - Galpón Principal',
   AUDIO_VOLUME: parseFloat(localStorage.getItem('magaretto_audio_vol') || localStorage.getItem('vete_audio_vol')) || 0.9,
@@ -1252,6 +1255,114 @@ const PackingOptions = {
     }
 
     this.loadFromSupabase();
+  }
+};
+
+// ==============================================================================
+// 2C. PARÁMETROS OPERATIVOS SINCRONIZADOS CON SUPABASE (TOLERANCIA MS, TARIFA, LÍNEA)
+// ==============================================================================
+const OperativeParamsConfig = {
+  CLOUD_DOC_ID: 'parametros_operativos_v1',
+
+  getToleranceMs() {
+    const val = Number(APP_CONFIG.TOLERANCIA_DUPLICADO_MS);
+    return (Number.isFinite(val) && val >= 0) ? val : 2000;
+  },
+
+  applyObject(obj = {}) {
+    if (!obj || typeof obj !== 'object') return;
+    if (obj.tarifaBase !== undefined) {
+      const tarifa = parseFloat(obj.tarifaBase);
+      if (Number.isFinite(tarifa) && tarifa >= 0) {
+        APP_CONFIG.TARIFA_BASE = tarifa;
+        try {
+          localStorage.setItem('magaretto_tarifa_base', tarifa);
+          localStorage.setItem('vete_tarifa_base', tarifa);
+        } catch (_) {}
+      }
+    }
+    if (obj.toleranciaDuplicadoMs !== undefined) {
+      const ms = parseInt(obj.toleranciaDuplicadoMs, 10);
+      if (!isNaN(ms) && ms >= 0 && ms <= 60000) {
+        APP_CONFIG.TOLERANCIA_DUPLICADO_MS = ms;
+        try {
+          localStorage.setItem('magaretto_tolerancia_dup', ms);
+          localStorage.setItem('vete_tolerancia_dup', ms);
+        } catch (_) {}
+      }
+    }
+    if (obj.lineaEmpaque) {
+      const linea = String(obj.lineaEmpaque).trim();
+      if (linea) {
+        APP_CONFIG.LINEA_EMPAQUE = linea;
+        try {
+          localStorage.setItem('magaretto_linea', linea);
+          localStorage.setItem('vete_linea', linea);
+        } catch (_) {}
+      }
+    }
+    if (typeof syncSettingsInputs === 'function') syncSettingsInputs();
+    if (typeof updateAllDashboardStats === 'function') updateAllDashboardStats();
+  },
+
+  handleRemoteUpdate(rawVal) {
+    if (!rawVal) return;
+    try {
+      const parsed = typeof rawVal === 'string' ? JSON.parse(rawVal) : rawVal;
+      this.applyObject(parsed);
+    } catch (e) {
+      console.warn('Error procesando parámetros operativos remotos:', e);
+    }
+  },
+
+  async loadFromSupabase() {
+    if (!AppState.supabaseClient || !AppState.supabaseConnected) return false;
+    try {
+      const { data, error } = await AppState.supabaseClient
+        .from('configuracion')
+        .select('id, nombre_empresa')
+        .eq('id', this.CLOUD_DOC_ID)
+        .maybeSingle();
+
+      if (!error && data && data.nombre_empresa) {
+        this.handleRemoteUpdate(data.nombre_empresa);
+        return true;
+      }
+      return false;
+    } catch (e) {
+      console.warn('Error leyendo parámetros operativos desde Supabase:', e);
+      return false;
+    }
+  },
+
+  async saveToSupabase() {
+    if (!AppState.supabaseClient || !AppState.supabaseConnected) return false;
+    const ms = this.getToleranceMs();
+    const payload = {
+      tarifaBase: APP_CONFIG.TARIFA_BASE,
+      toleranciaDuplicadoMs: ms,
+      lineaEmpaque: APP_CONFIG.LINEA_EMPAQUE,
+      updatedAt: new Date().toISOString()
+    };
+    try {
+      const { error } = await AppState.supabaseClient
+        .from('configuracion')
+        .upsert({
+          id: this.CLOUD_DOC_ID,
+          nombre_empresa: JSON.stringify(payload),
+          tarifa_por_caja_default: Number(APP_CONFIG.TARIFA_BASE) || 150,
+          tolerancia_duplicado_segundos: Math.max(0, Math.round(ms / 1000)),
+          updated_at: payload.updatedAt
+        });
+      if (error) {
+        console.warn('Error guardando parámetros en Supabase:', error);
+        return false;
+      }
+      return true;
+    } catch (e) {
+      console.warn('Excepción guardando parámetros en Supabase:', e);
+      return false;
+    }
   }
 };
 
@@ -2465,7 +2576,9 @@ const MultiZoneScannerManager = {
   },
 
   resolveZoneForScan(tokenInfo, cleanCode, now, options = {}) {
-    const toleranceMs = APP_CONFIG.TOLERANCIA_DUPLICADO_MS || 2000;
+    const toleranceMs = (typeof APP_CONFIG.TOLERANCIA_DUPLICADO_MS === 'number' && !isNaN(APP_CONFIG.TOLERANCIA_DUPLICADO_MS) && APP_CONFIG.TOLERANCIA_DUPLICADO_MS >= 0)
+      ? APP_CONFIG.TOLERANCIA_DUPLICADO_MS
+      : 2000;
     let targetZoneId = options.zoneId || (tokenInfo && tokenInfo.zoneId) || this.config.activeZoneId || 'zona_1';
     let targetScannerId = options.scannerId || (tokenInfo && tokenInfo.scannerId) || this.getDefaultScannerForZone(targetZoneId);
     const hadExplicitZone = Boolean(options.zoneId || (tokenInfo && tokenInfo.hadExplicitZone));
@@ -2514,11 +2627,13 @@ const MultiZoneScannerManager = {
   isDuplicate(dedupScopeKey, now, toleranceVal) {
     const lastTime = this.lastTimeByScopeKey[dedupScopeKey] || 0;
     const elapsedMs = now - lastTime;
-    let tolMs = Number(toleranceVal);
-    if (isNaN(tolMs) || tolMs <= 0) tolMs = APP_CONFIG.TOLERANCIA_DUPLICADO_MS || 2000;
-    else if (tolMs <= 60) tolMs = tolMs * 1000; // Compatibilidad con segundos heredados
+    const defaultTol = (typeof APP_CONFIG.TOLERANCIA_DUPLICADO_MS === 'number' && !isNaN(APP_CONFIG.TOLERANCIA_DUPLICADO_MS) && APP_CONFIG.TOLERANCIA_DUPLICADO_MS >= 0)
+      ? APP_CONFIG.TOLERANCIA_DUPLICADO_MS
+      : 2000;
+    let tolMs = (toleranceVal === undefined || toleranceVal === null) ? defaultTol : Number(toleranceVal);
+    if (isNaN(tolMs) || tolMs < 0) tolMs = defaultTol;
 
-    const blocked = lastTime > 0 && elapsedMs < tolMs;
+    const blocked = tolMs > 0 && lastTime > 0 && elapsedMs < tolMs;
     const remainingMs = Math.max(0, tolMs - elapsedMs);
     const elapsedSec = (elapsedMs / 1000).toFixed(1);
     const remainingSec = (remainingMs / 1000).toFixed(1);
@@ -2537,7 +2652,9 @@ const MultiZoneScannerManager = {
     this.lastTimeByScopeKey[resolved.dedupScopeKey] = now;
     AppState.lastScannedTimeByCode[resolved.dedupScopeKey] = now;
 
-    const tolMs = APP_CONFIG.TOLERANCIA_DUPLICADO_MS || 2000;
+    const tolMs = (typeof APP_CONFIG.TOLERANCIA_DUPLICADO_MS === 'number' && !isNaN(APP_CONFIG.TOLERANCIA_DUPLICADO_MS) && APP_CONFIG.TOLERANCIA_DUPLICADO_MS >= 0)
+      ? APP_CONFIG.TOLERANCIA_DUPLICADO_MS
+      : 2000;
     this.cooldownMetaByZone[resolved.zoneId] = {
       code: cleanCode,
       empName: meta.empName || '',
@@ -3926,6 +4043,7 @@ class DatabaseEngine {
       await PickingCatalogConfig.loadFromSupabase();
       if (typeof LabelStudio !== 'undefined') await LabelStudio.loadTemplatesFromSupabase();
       await PackingOptions.loadFromSupabase();
+      if (typeof OperativeParamsConfig !== 'undefined') await OperativeParamsConfig.loadFromSupabase();
       if (typeof BoxReturnManager !== 'undefined') await BoxReturnManager.loadFromSupabase();
       if (typeof MultiZoneScannerManager !== 'undefined') {
         await MultiZoneScannerManager.loadFromSupabase();
@@ -4392,9 +4510,14 @@ class DatabaseEngine {
         await this.loadTodayScans(false);
         // 3. Sincronizar el envase activo de la jornada si fue cambiado en otro dispositivo
         await PackingOptions.loadFromSupabase();
-        // 4. Cada ~9 segundos refrescar estado de escáneres conectados en Supabase
-        if (this._syncTickCount % 3 === 0 && typeof MultiZoneScannerManager !== 'undefined') {
-          await MultiZoneScannerManager.loadFromSupabase();
+        // 4. Cada ~9 segundos refrescar estado de escáneres y parámetros operativos desde Supabase
+        if (this._syncTickCount % 3 === 0) {
+          if (typeof MultiZoneScannerManager !== 'undefined') {
+            await MultiZoneScannerManager.loadFromSupabase();
+          }
+          if (typeof OperativeParamsConfig !== 'undefined') {
+            await OperativeParamsConfig.loadFromSupabase();
+          }
         }
       }
     }, 3000);
@@ -4487,6 +4610,8 @@ class DatabaseEngine {
               if (typeof BoxReturnManager !== 'undefined') BoxReturnManager.handleRemoteUpdate(payload.new.nombre_empresa);
             } else if (typeof MultiZoneScannerManager !== 'undefined' && payload.new && payload.new.id === MultiZoneScannerManager.CLOUD_DOC_ID) {
               MultiZoneScannerManager.handleRemoteUpdate(payload.new.nombre_empresa);
+            } else if (typeof OperativeParamsConfig !== 'undefined' && payload.new && payload.new.id === OperativeParamsConfig.CLOUD_DOC_ID) {
+              OperativeParamsConfig.handleRemoteUpdate(payload.new.nombre_empresa);
             }
           }
         )
@@ -4749,7 +4874,10 @@ function handleBarcodeScanned(barcode, options = {}) {
   const parsed = parseVeteBarcode(cleanCode);
 
   // 2. FILTRO ANTI-DUPLICADO POR REBOTE EN MILISEGUNDOS (INDEPENDIENTE POR ZONA / ESCÁNER)
-  const effectiveTolMs = APP_CONFIG.MODO_PRUEBA ? 350 : (APP_CONFIG.TOLERANCIA_DUPLICADO_MS || 2000);
+  const configuredTolMs = (typeof APP_CONFIG.TOLERANCIA_DUPLICADO_MS === 'number' && !isNaN(APP_CONFIG.TOLERANCIA_DUPLICADO_MS) && APP_CONFIG.TOLERANCIA_DUPLICADO_MS >= 0)
+    ? APP_CONFIG.TOLERANCIA_DUPLICADO_MS
+    : 2000;
+  const effectiveTolMs = APP_CONFIG.MODO_PRUEBA ? 350 : configuredTolMs;
   const dupInfo = (typeof MultiZoneScannerManager !== 'undefined')
     ? MultiZoneScannerManager.isDuplicate(resolved.dedupScopeKey, now, effectiveTolMs)
     : { blocked: false, elapsedMs: 99999, remainingMs: 0, elapsedSec: '99', remainingSec: '0', toleranceMs: effectiveTolMs };
@@ -5511,8 +5639,10 @@ function triggerHeroFlash(status, barcode, message, employee = null, empBoxes = 
     statusBadge.className = 'scan-status-badge duplicate';
     statusBadge.innerHTML = '<i class="fa-solid fa-clock"></i> ' + message;
     heroEmpName.innerHTML = `<span style="color:var(--status-warning); font-weight:700;">TOLERANCIA ANTI-DUPLICADO</span>`;
-    const tolMs = APP_CONFIG.TOLERANCIA_DUPLICADO_MS || 2000;
-    const tolLabel = tolMs < 1000 ? `${tolMs}ms` : `${(tolMs / 1000).toFixed(1)}s`;
+    const tolMs = (typeof APP_CONFIG.TOLERANCIA_DUPLICADO_MS === 'number' && !isNaN(APP_CONFIG.TOLERANCIA_DUPLICADO_MS) && APP_CONFIG.TOLERANCIA_DUPLICADO_MS >= 0)
+      ? APP_CONFIG.TOLERANCIA_DUPLICADO_MS
+      : 2000;
+    const tolLabel = tolMs === 0 ? '0 ms' : (tolMs < 1000 ? `${tolMs}ms` : `${(tolMs / 1000).toFixed(1)}s`);
     heroCodeText.innerHTML = `
       <span class="ui-badge ui-badge-warning">
         <i class="fa-solid fa-hourglass-half"></i> Espera ${tolLabel} entre lecturas consecutivas en esta zona
@@ -7268,8 +7398,8 @@ function syncSettingsInputs() {
   if (elTol && APP_CONFIG.TOLERANCIA_DUPLICADO_MS !== undefined) {
     elTol.value = APP_CONFIG.TOLERANCIA_DUPLICADO_MS;
     if (elTolPreview) {
-      const ms = APP_CONFIG.TOLERANCIA_DUPLICADO_MS;
-      elTolPreview.textContent = ms < 1000 ? `${ms} ms` : `${(ms / 1000).toFixed(1)} s`;
+      const ms = Number(APP_CONFIG.TOLERANCIA_DUPLICADO_MS);
+      elTolPreview.textContent = ms === 0 ? '0 ms (Sin espera)' : (ms < 1000 ? `${ms} ms` : `${(ms / 1000).toFixed(1)} s`);
     }
   }
 
@@ -14785,20 +14915,22 @@ function initializeApp() {
     searchInput.addEventListener('input', renderEmployeesTable);
   }
 
-  // 9. Configuración de Parámetros
+  // 9. Configuración de Parámetros (Local + Supabase)
   const btnSaveParams = document.getElementById('btnSaveParamsConfig');
   if (btnSaveParams) {
-    btnSaveParams.addEventListener('click', () => {
+    btnSaveParams.addEventListener('click', async () => {
       const tarifaVal = parseFloat(document.getElementById('cfgTarifaBase')?.value);
       if (!isNaN(tarifaVal) && tarifaVal >= 0) {
         APP_CONFIG.TARIFA_BASE = tarifaVal;
       }
-      const tolInput = document.getElementById('cfgToleranciaDuplicado')?.value;
-      const tolVal = parseInt(tolInput, 10);
-      if (!isNaN(tolVal) && tolVal >= 50) {
-        // Si el usuario ingresó un valor <= 60 (ej: 2 por 2 segundos), convertir a ms (2000 ms)
-        APP_CONFIG.TOLERANCIA_DUPLICADO_MS = tolVal <= 60 ? tolVal * 1000 : tolVal;
+      const tolRaw = document.getElementById('cfgToleranciaDuplicado')?.value;
+      const tolVal = parseInt(tolRaw, 10);
+      if (isNaN(tolVal) || tolVal < 0 || tolVal > 60000) {
+        showToast('La tolerancia debe estar entre 0 y 60000 ms.', 'error');
+        return;
       }
+      APP_CONFIG.TOLERANCIA_DUPLICADO_MS = tolVal;
+
       const lineaVal = document.getElementById('cfgLineaEmpaque')?.value?.trim();
       if (lineaVal) {
         APP_CONFIG.LINEA_EMPAQUE = lineaVal;
@@ -14816,12 +14948,28 @@ function initializeApp() {
         setTestMode(chkModoPrueba.checked);
       }
 
+      const prevHtml = btnSaveParams.innerHTML;
+      btnSaveParams.disabled = true;
+      btnSaveParams.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Guardando...';
+      let cloudSaved = false;
+      try {
+        if (typeof OperativeParamsConfig !== 'undefined') {
+          cloudSaved = await OperativeParamsConfig.saveToSupabase();
+        }
+      } finally {
+        btnSaveParams.disabled = false;
+        btnSaveParams.innerHTML = prevHtml;
+      }
+
       syncSettingsInputs();
       updateAllDashboardStats();
-      const tolDisplay = APP_CONFIG.TOLERANCIA_DUPLICADO_MS < 1000 
-        ? `${APP_CONFIG.TOLERANCIA_DUPLICADO_MS} ms` 
-        : `${(APP_CONFIG.TOLERANCIA_DUPLICADO_MS / 1000).toFixed(1)} s`;
-      showToast(`Parámetros guardados: Tolerancia ${tolDisplay}, Tarifa $${APP_CONFIG.TARIFA_BASE}.`, 'success');
+      const msVal = Number(APP_CONFIG.TOLERANCIA_DUPLICADO_MS);
+      const tolDisplay = msVal === 0 ? '0 ms' : (msVal < 1000 ? `${msVal} ms` : `${(msVal / 1000).toFixed(1)} s`);
+      if (cloudSaved) {
+        showToast(`✅ Parámetros guardados en Supabase: Tolerancia ${tolDisplay}, Tarifa $${APP_CONFIG.TARIFA_BASE}.`, 'success');
+      } else {
+        showToast(`Parámetros guardados localmente (${tolDisplay}, sin conexión a Supabase).`, 'warning');
+      }
     });
   }
 
@@ -14831,11 +14979,12 @@ function initializeApp() {
     elTolInput.addEventListener('input', () => {
       const elTolPreview = document.getElementById('cfgToleranciaPreview');
       if (elTolPreview) {
-        let val = parseInt(elTolInput.value, 10);
-        if (isNaN(val) || val <= 0) {
+        const val = parseInt(elTolInput.value, 10);
+        if (isNaN(val) || val < 0) {
           elTolPreview.textContent = '-';
+        } else if (val === 0) {
+          elTolPreview.textContent = '0 ms (Sin espera)';
         } else {
-          if (val <= 60) val = val * 1000;
           elTolPreview.textContent = val < 1000 ? `${val} ms` : `${(val / 1000).toFixed(1)} s`;
         }
       }
