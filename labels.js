@@ -295,6 +295,53 @@
       try {
         localStorage.setItem(STORAGE_KEY_TEMPLATES, JSON.stringify(this.templates));
       } catch (_) {}
+      this.saveTemplatesToSupabase();
+    },
+
+    async saveTemplatesToSupabase() {
+      const client = global.AppState && global.AppState.supabaseClient;
+      const connected = global.AppState && global.AppState.supabaseConnected;
+      if (!client || !connected) return;
+      try {
+        await client
+          .from('configuracion')
+          .upsert({
+            id: 'label_templates_v1',
+            nombre_empresa: JSON.stringify({
+              templates: this.templates,
+              updatedAt: new Date().toISOString()
+            }),
+            updated_at: new Date().toISOString()
+          });
+      } catch (e) {
+        console.warn('Error guardando plantillas en Supabase:', e);
+      }
+    },
+
+    async loadTemplatesFromSupabase() {
+      const client = global.AppState && global.AppState.supabaseClient;
+      const connected = global.AppState && global.AppState.supabaseConnected;
+      if (!client || !connected) return;
+      try {
+        const { data, error } = await client
+          .from('configuracion')
+          .select('id, nombre_empresa')
+          .eq('id', 'label_templates_v1')
+          .maybeSingle();
+
+        if (!error && data && data.nombre_empresa) {
+          const parsed = JSON.parse(data.nombre_empresa);
+          if (parsed && Array.isArray(parsed.templates) && parsed.templates.length > 0) {
+            this.templates = parsed.templates;
+            try {
+              localStorage.setItem(STORAGE_KEY_TEMPLATES, JSON.stringify(this.templates));
+            } catch (_) {}
+            this.renderTemplateSelect();
+          }
+        }
+      } catch (e) {
+        console.warn('Error cargando plantillas desde Supabase:', e);
+      }
     },
 
     getLastCorrelativo() {

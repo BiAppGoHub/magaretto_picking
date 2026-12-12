@@ -3442,6 +3442,7 @@ class DatabaseEngine {
       this.updateConnectionStatus(true, 'Base de Datos En Línea');
       await this.loadLocalEmployees();
       await PickingCatalogConfig.loadFromSupabase();
+      if (typeof LabelStudio !== 'undefined') await LabelStudio.loadTemplatesFromSupabase();
       await PackingOptions.loadFromSupabase();
       if (typeof BoxReturnManager !== 'undefined') await BoxReturnManager.loadFromSupabase();
       await this.loadTodayScans(true);
