@@ -15,8 +15,12 @@
   const POLL_MS = 5000;
 
   function getRowPageSize() {
-    if (typeof window !== 'undefined' && window.innerHeight < 820) return 8;
-    return 10;
+    if (typeof window !== 'undefined') {
+      if (window.innerWidth >= 1100 && window.innerHeight >= 780) return 12;
+      if (window.innerWidth >= 1100) return 9;
+      if (window.innerHeight < 780) return 6;
+    }
+    return 8;
   }
 
   function getFeedLimit() {

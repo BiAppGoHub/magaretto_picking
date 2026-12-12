@@ -252,9 +252,8 @@
     .tv-main {
       flex: 1 1 0;
       display: grid;
-      grid-template-columns: minmax(270px, 0.9fr) minmax(0, 1.55fr);
+      grid-template-columns: minmax(0, 1fr);
       grid-template-rows: minmax(0, 1fr);
-      gap: clamp(10px, 1.3vw, 24px);
       min-height: 0;
       overflow: hidden;
     }
@@ -650,11 +649,28 @@
 
     .tv-ranking-list {
       display: grid;
-      grid-template-columns: repeat(2, minmax(0, 1fr));
+      grid-template-columns: repeat(3, minmax(0, 1fr));
       gap: clamp(8px, 0.9vw, 14px);
       align-content: start;
       flex: 1;
       min-height: 0;
+    }
+
+    .tv-total-pill {
+      background: var(--tv-accent-soft);
+      border-color: rgba(59, 130, 246, 0.45);
+      color: var(--tv-accent);
+    }
+
+    .tv-total-pill strong {
+      color: var(--tv-text);
+      font-weight: 800;
+    }
+
+    @media (max-width: 1099px) {
+      .tv-ranking-list {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
     }
 
     .tv-rank-row {
@@ -809,57 +825,7 @@
 <body>
   <div class="tv-shell">
     <main class="tv-main">
-      <!-- COLUMNA IZQUIERDA: TOTAL DEL DÍA Y ACTIVIDAD EN VIVO -->
-      <section class="tv-left-col" aria-label="Totales de la jornada">
-        <div class="tv-hero-card">
-          <div class="tv-hero-label">
-            <span>Cajas del Día Corriente</span>
-            <span class="tv-hero-date-tag" id="tvDateBadge">-</span>
-          </div>
-          <div class="tv-hero-number-wrap">
-            <div class="tv-hero-number" id="tvTotalBoxes">0</div>
-            <div class="tv-hero-unit">cajas registradas hoy</div>
-          </div>
-
-          <div class="tv-kpi-row">
-            <div class="tv-mini-kpi">
-              <span class="tv-mini-kpi-label">Empacadores</span>
-              <span class="tv-mini-kpi-val" id="tvActivePackers">0</span>
-              <span class="tv-mini-kpi-sub">activos hoy</span>
-            </div>
-            <div class="tv-mini-kpi">
-              <span class="tv-mini-kpi-label">Ritmo Planta</span>
-              <span class="tv-mini-kpi-val" id="tvBoxesPerHour">0</span>
-              <span class="tv-mini-kpi-sub">cajas / hora</span>
-            </div>
-            <div class="tv-mini-kpi">
-              <span class="tv-mini-kpi-label">Líder Hoy</span>
-              <span class="tv-mini-kpi-val" id="tvLeaderBoxes">0</span>
-              <span class="tv-mini-kpi-sub" id="tvLeaderName">-</span>
-            </div>
-          </div>
-
-          <div class="tv-quality-chips" id="tvQualityChips"></div>
-        </div>
-
-        <div class="tv-card" style="flex:1;">
-          <div class="tv-card-header">
-            <h2 class="tv-card-title">
-              <i class="fa-solid fa-bolt"></i>
-              <span>Últimas Cajas Escaneadas</span>
-            </h2>
-            <span class="tv-page-pill" id="tvLastUpdateTag">Esperando datos...</span>
-          </div>
-          <div class="tv-feed-list" id="tvLiveFeed">
-            <div class="tv-empty-state">
-              <i class="fa-solid fa-barcode"></i>
-              <strong>Esperando lecturas del día...</strong>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      <!-- COLUMNA DERECHA: RANKING DE EMPACADORES DEL DÍA -->
+      <!-- RANKING DE EMPACADORES DEL DÍA A PANTALLA COMPLETA -->
       <section class="tv-card tv-ranking-card" aria-label="Ranking de empacadores del día">
         <div class="tv-card-header">
           <h2 class="tv-card-title">
@@ -867,6 +833,7 @@
             <span>Ranking de Empacadores · Día Corriente</span>
           </h2>
           <div class="tv-ranking-meta">
+            <span class="tv-page-pill tv-total-pill" id="tvTotalBoxesPill"><strong id="tvTotalBoxes">0</strong> cajas hoy</span>
             <span class="tv-page-pill" id="tvRankingCount">0 empacadores</span>
             <span class="tv-page-pill" id="tvPageIndicator" style="display:none;">Pág. 1 / 1</span>
           </div>
@@ -888,6 +855,6 @@
     </footer>
   </div>
 
-  <script src="tv.js?v=1.0.2"></script>
+  <script src="tv.js?v=1.0.3"></script>
 </body>
 </html>
