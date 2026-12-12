@@ -3524,6 +3524,10 @@ class DatabaseEngine {
           renderEmployeeAccumulatedList();
           if (typeof DescarteManager !== 'undefined') DescarteManager.populateEmployees();
           if (typeof DashboardManager !== 'undefined') DashboardManager.populateEmployeeFilter();
+          if (typeof LabelStudio !== 'undefined' && LabelStudio.initialized) {
+            LabelStudio.refreshVariantSelectors();
+            LabelStudio.generateBatch();
+          }
           return;
         }
       } catch (e) {
@@ -3548,6 +3552,10 @@ class DatabaseEngine {
     renderEmployeeAccumulatedList();
     if (typeof DescarteManager !== 'undefined') DescarteManager.populateEmployees();
     if (typeof DashboardManager !== 'undefined') DashboardManager.populateEmployeeFilter();
+    if (typeof LabelStudio !== 'undefined' && LabelStudio.initialized) {
+      LabelStudio.refreshVariantSelectors();
+      LabelStudio.generateBatch();
+    }
   }
 
   saveEmployeesToLocalStorage(emps) {
