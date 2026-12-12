@@ -27,7 +27,7 @@
     (function() {
       try {
         const isSecureOrLocal = window.location.protocol === 'https:' || window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
-        const TARGET_VERSION = 'v3.28.0';
+        const TARGET_VERSION = 'v3.29.0';
         if (localStorage.getItem('magaretto_ui_version') !== TARGET_VERSION) {
           localStorage.setItem('magaretto_ui_version', TARGET_VERSION);
           localStorage.setItem('magaretto_theme', 'dark');
@@ -98,7 +98,7 @@
   </script>
 
   <!-- Custom Styles -->
-  <link rel="stylesheet" href="styles.css?v=3.30.0">
+  <link rel="stylesheet" href="styles.css?v=3.31.0">
 
   <!-- Estilos embebidos de máxima prioridad: Filtros de Dashboard Finca en una sola línea horizontal -->
   <style id="dash-finca-filters-inline-style">
@@ -455,7 +455,7 @@
 
         <!-- Versión Opcional -->
         <div class="sidebar-version">
-          <span>v3.28.0</span>
+          <span>v3.29.0</span>
         </div>
 
         <!-- Botón de Cerrar Sesión -->
@@ -679,60 +679,19 @@
               <div class="pending-serial-bar" id="pendingSerialPortsBar" style="display:none;"></div>
 
               <div class="zone-monitor-grid">
-                <!-- ZONA 1 / LÍNEA 1 -->
+                <!-- ZONA 1 -->
                 <div class="zone-card is-default" data-zone="zona_1" id="zoneCard_zona_1">
                   <div class="zone-card-top">
                     <div class="zone-title-wrap">
                       <span class="zone-color-dot"></span>
-                      <span class="zone-name-label">LÍNEA 1 · ZONA 1</span>
+                      <span class="zone-name-label">ZONA 1</span>
                       <span class="zone-default-tag">ACTIVA</span>
                     </div>
-                    <span class="zone-cooldown-badge" id="zoneCooldown_zona_1">LISTO</span>
-                  </div>
-                  <div class="scanner-monitor-grid">
-                    <div class="scanner-monitor-card state-disconnected" id="scannerPill1" data-scanner-id="1">
-                      <div class="smc-top">
-                        <span class="smc-id">1L1 <small id="scannerPrefixLbl1">S1</small></span>
-                        <span class="smc-status" id="scannerStatus1">🔴 Desconectado</span>
-                      </div>
-                      <div class="smc-loc">Línea 1 · Izquierda 1</div>
-                      <div class="smc-bottom">
-                        <span class="smc-last" id="scannerLastRead1">Sin lecturas</span>
-                        <button type="button" class="btn-scanner-mini" id="btnReconnectScanner_1" data-roles-action="Admin Escáneres" onclick="event.stopPropagation(); MultiZoneScannerManager.reconnectSingleScanner(1)" title="Reconectar o autorizar 1L1"><i class="fa-solid fa-rotate"></i></button>
-                      </div>
-                    </div>
-                    <div class="scanner-monitor-card state-disconnected" id="scannerPill2" data-scanner-id="2">
-                      <div class="smc-top">
-                        <span class="smc-id">1L2 <small id="scannerPrefixLbl2">S2</small></span>
-                        <span class="smc-status" id="scannerStatus2">🔴 Desconectado</span>
-                      </div>
-                      <div class="smc-loc">Línea 1 · Izquierda 2</div>
-                      <div class="smc-bottom">
-                        <span class="smc-last" id="scannerLastRead2">Sin lecturas</span>
-                        <button type="button" class="btn-scanner-mini" id="btnReconnectScanner_2" data-roles-action="Admin Escáneres" onclick="event.stopPropagation(); MultiZoneScannerManager.reconnectSingleScanner(2)" title="Reconectar o autorizar 1L2"><i class="fa-solid fa-rotate"></i></button>
-                      </div>
-                    </div>
-                    <div class="scanner-monitor-card state-disconnected" id="scannerPill3" data-scanner-id="3">
-                      <div class="smc-top">
-                        <span class="smc-id">1R1 <small id="scannerPrefixLbl3">S3</small></span>
-                        <span class="smc-status" id="scannerStatus3">🔴 Desconectado</span>
-                      </div>
-                      <div class="smc-loc">Línea 1 · Derecha 1</div>
-                      <div class="smc-bottom">
-                        <span class="smc-last" id="scannerLastRead3">Sin lecturas</span>
-                        <button type="button" class="btn-scanner-mini" id="btnReconnectScanner_3" data-roles-action="Admin Escáneres" onclick="event.stopPropagation(); MultiZoneScannerManager.reconnectSingleScanner(3)" title="Reconectar o autorizar 1R1"><i class="fa-solid fa-rotate"></i></button>
-                      </div>
-                    </div>
-                    <div class="scanner-monitor-card state-disconnected" id="scannerPill4" data-scanner-id="4">
-                      <div class="smc-top">
-                        <span class="smc-id">1R2 <small id="scannerPrefixLbl4">S4</small></span>
-                        <span class="smc-status" id="scannerStatus4">🔴 Desconectado</span>
-                      </div>
-                      <div class="smc-loc">Línea 1 · Derecha 2</div>
-                      <div class="smc-bottom">
-                        <span class="smc-last" id="scannerLastRead4">Sin lecturas</span>
-                        <button type="button" class="btn-scanner-mini" id="btnReconnectScanner_4" data-roles-action="Admin Escáneres" onclick="event.stopPropagation(); MultiZoneScannerManager.reconnectSingleScanner(4)" title="Reconectar o autorizar 1R2"><i class="fa-solid fa-rotate"></i></button>
-                      </div>
+                    <div class="scanner-pill-group">
+                      <span class="scanner-hw-pill" id="scannerPill1" title="1L1 · Línea 1 · Izquierda 1">1L1 · <span id="scannerPrefixLbl1">S1</span></span>
+                      <span class="scanner-hw-pill" id="scannerPill2" title="1L2 · Línea 1 · Izquierda 2">1L2 · <span id="scannerPrefixLbl2">S2</span></span>
+                      <span class="scanner-hw-pill" id="scannerPill3" title="1R1 · Línea 1 · Derecha 1">1R1 · <span id="scannerPrefixLbl3">S3</span></span>
+                      <span class="scanner-hw-pill" id="scannerPill4" title="1R2 · Línea 1 · Derecha 2">1R2 · <span id="scannerPrefixLbl4">S4</span></span>
                     </div>
                   </div>
                   <div class="zone-card-stats">
@@ -740,67 +699,27 @@
                       <span class="zone-count-val" id="zoneCount_zona_1">0</span>
                       <span class="zone-count-unit">cajas hoy</span>
                     </div>
-                    <span class="zone-last-scan" id="zoneLastScan_zona_1">Esperando lectura en Línea 1...</span>
+                    <span class="zone-cooldown-badge" id="zoneCooldown_zona_1">LISTO</span>
                   </div>
+                  <div class="zone-last-scan" id="zoneLastScan_zona_1">Esperando lectura en Zona 1...</div>
                   <form class="zone-quick-form" data-zone="zona_1" onsubmit="return false;">
-                    <input type="text" class="zone-quick-input" id="zoneInput_zona_1" placeholder="Escanear / probar en Línea 1 (ej. 1L10000112)..." autocomplete="off">
+                    <input type="text" class="zone-quick-input" id="zoneInput_zona_1" placeholder="Escanear / probar en Zona 1..." autocomplete="off">
                   </form>
                 </div>
 
-                <!-- ZONA 2 / LÍNEA 2 -->
+                <!-- ZONA 2 -->
                 <div class="zone-card" data-zone="zona_2" id="zoneCard_zona_2">
                   <div class="zone-card-top">
                     <div class="zone-title-wrap">
                       <span class="zone-color-dot"></span>
-                      <span class="zone-name-label">LÍNEA 2 · ZONA 2</span>
+                      <span class="zone-name-label">ZONA 2</span>
                       <span class="zone-default-tag">ACTIVA</span>
                     </div>
-                    <span class="zone-cooldown-badge" id="zoneCooldown_zona_2">LISTO</span>
-                  </div>
-                  <div class="scanner-monitor-grid">
-                    <div class="scanner-monitor-card state-disconnected" id="scannerPill5" data-scanner-id="5">
-                      <div class="smc-top">
-                        <span class="smc-id">2L1 <small id="scannerPrefixLbl5">S5</small></span>
-                        <span class="smc-status" id="scannerStatus5">🔴 Desconectado</span>
-                      </div>
-                      <div class="smc-loc">Línea 2 · Izquierda 1</div>
-                      <div class="smc-bottom">
-                        <span class="smc-last" id="scannerLastRead5">Sin lecturas</span>
-                        <button type="button" class="btn-scanner-mini" id="btnReconnectScanner_5" data-roles-action="Admin Escáneres" onclick="event.stopPropagation(); MultiZoneScannerManager.reconnectSingleScanner(5)" title="Reconectar o autorizar 2L1"><i class="fa-solid fa-rotate"></i></button>
-                      </div>
-                    </div>
-                    <div class="scanner-monitor-card state-disconnected" id="scannerPill6" data-scanner-id="6">
-                      <div class="smc-top">
-                        <span class="smc-id">2L2 <small id="scannerPrefixLbl6">S6</small></span>
-                        <span class="smc-status" id="scannerStatus6">🔴 Desconectado</span>
-                      </div>
-                      <div class="smc-loc">Línea 2 · Izquierda 2</div>
-                      <div class="smc-bottom">
-                        <span class="smc-last" id="scannerLastRead6">Sin lecturas</span>
-                        <button type="button" class="btn-scanner-mini" id="btnReconnectScanner_6" data-roles-action="Admin Escáneres" onclick="event.stopPropagation(); MultiZoneScannerManager.reconnectSingleScanner(6)" title="Reconectar o autorizar 2L2"><i class="fa-solid fa-rotate"></i></button>
-                      </div>
-                    </div>
-                    <div class="scanner-monitor-card state-disconnected" id="scannerPill7" data-scanner-id="7">
-                      <div class="smc-top">
-                        <span class="smc-id">2R1 <small id="scannerPrefixLbl7">S7</small></span>
-                        <span class="smc-status" id="scannerStatus7">🔴 Desconectado</span>
-                      </div>
-                      <div class="smc-loc">Línea 2 · Derecha 1</div>
-                      <div class="smc-bottom">
-                        <span class="smc-last" id="scannerLastRead7">Sin lecturas</span>
-                        <button type="button" class="btn-scanner-mini" id="btnReconnectScanner_7" data-roles-action="Admin Escáneres" onclick="event.stopPropagation(); MultiZoneScannerManager.reconnectSingleScanner(7)" title="Reconectar o autorizar 2R1"><i class="fa-solid fa-rotate"></i></button>
-                      </div>
-                    </div>
-                    <div class="scanner-monitor-card state-disconnected" id="scannerPill8" data-scanner-id="8">
-                      <div class="smc-top">
-                        <span class="smc-id">2R2 <small id="scannerPrefixLbl8">S8</small></span>
-                        <span class="smc-status" id="scannerStatus8">🔴 Desconectado</span>
-                      </div>
-                      <div class="smc-loc">Línea 2 · Derecha 2</div>
-                      <div class="smc-bottom">
-                        <span class="smc-last" id="scannerLastRead8">Sin lecturas</span>
-                        <button type="button" class="btn-scanner-mini" id="btnReconnectScanner_8" data-roles-action="Admin Escáneres" onclick="event.stopPropagation(); MultiZoneScannerManager.reconnectSingleScanner(8)" title="Reconectar o autorizar 2R2"><i class="fa-solid fa-rotate"></i></button>
-                      </div>
+                    <div class="scanner-pill-group">
+                      <span class="scanner-hw-pill" id="scannerPill5" title="2L1 · Línea 2 · Izquierda 1">2L1 · <span id="scannerPrefixLbl5">S5</span></span>
+                      <span class="scanner-hw-pill" id="scannerPill6" title="2L2 · Línea 2 · Izquierda 2">2L2 · <span id="scannerPrefixLbl6">S6</span></span>
+                      <span class="scanner-hw-pill" id="scannerPill7" title="2R1 · Línea 2 · Derecha 1">2R1 · <span id="scannerPrefixLbl7">S7</span></span>
+                      <span class="scanner-hw-pill" id="scannerPill8" title="2R2 · Línea 2 · Derecha 2">2R2 · <span id="scannerPrefixLbl8">S8</span></span>
                     </div>
                   </div>
                   <div class="zone-card-stats">
@@ -808,67 +727,27 @@
                       <span class="zone-count-val" id="zoneCount_zona_2">0</span>
                       <span class="zone-count-unit">cajas hoy</span>
                     </div>
-                    <span class="zone-last-scan" id="zoneLastScan_zona_2">Esperando lectura en Línea 2...</span>
+                    <span class="zone-cooldown-badge" id="zoneCooldown_zona_2">LISTO</span>
                   </div>
+                  <div class="zone-last-scan" id="zoneLastScan_zona_2">Esperando lectura en Zona 2...</div>
                   <form class="zone-quick-form" data-zone="zona_2" onsubmit="return false;">
-                    <input type="text" class="zone-quick-input" id="zoneInput_zona_2" placeholder="Escanear / probar en Línea 2 (ej. 2L10000112)..." autocomplete="off">
+                    <input type="text" class="zone-quick-input" id="zoneInput_zona_2" placeholder="Escanear / probar en Zona 2..." autocomplete="off">
                   </form>
                 </div>
 
-                <!-- ZONA 3 / LÍNEA 3 -->
+                <!-- ZONA 3 -->
                 <div class="zone-card" data-zone="zona_3" id="zoneCard_zona_3">
                   <div class="zone-card-top">
                     <div class="zone-title-wrap">
                       <span class="zone-color-dot"></span>
-                      <span class="zone-name-label">LÍNEA 3 · ZONA 3</span>
+                      <span class="zone-name-label">ZONA 3</span>
                       <span class="zone-default-tag">ACTIVA</span>
                     </div>
-                    <span class="zone-cooldown-badge" id="zoneCooldown_zona_3">LISTO</span>
-                  </div>
-                  <div class="scanner-monitor-grid">
-                    <div class="scanner-monitor-card state-disconnected" id="scannerPill9" data-scanner-id="9">
-                      <div class="smc-top">
-                        <span class="smc-id">3L1 <small id="scannerPrefixLbl9">S9</small></span>
-                        <span class="smc-status" id="scannerStatus9">🔴 Desconectado</span>
-                      </div>
-                      <div class="smc-loc">Línea 3 · Izquierda 1</div>
-                      <div class="smc-bottom">
-                        <span class="smc-last" id="scannerLastRead9">Sin lecturas</span>
-                        <button type="button" class="btn-scanner-mini" id="btnReconnectScanner_9" data-roles-action="Admin Escáneres" onclick="event.stopPropagation(); MultiZoneScannerManager.reconnectSingleScanner(9)" title="Reconectar o autorizar 3L1"><i class="fa-solid fa-rotate"></i></button>
-                      </div>
-                    </div>
-                    <div class="scanner-monitor-card state-disconnected" id="scannerPill10" data-scanner-id="10">
-                      <div class="smc-top">
-                        <span class="smc-id">3L2 <small id="scannerPrefixLbl10">S10</small></span>
-                        <span class="smc-status" id="scannerStatus10">🔴 Desconectado</span>
-                      </div>
-                      <div class="smc-loc">Línea 3 · Izquierda 2</div>
-                      <div class="smc-bottom">
-                        <span class="smc-last" id="scannerLastRead10">Sin lecturas</span>
-                        <button type="button" class="btn-scanner-mini" id="btnReconnectScanner_10" data-roles-action="Admin Escáneres" onclick="event.stopPropagation(); MultiZoneScannerManager.reconnectSingleScanner(10)" title="Reconectar o autorizar 3L2"><i class="fa-solid fa-rotate"></i></button>
-                      </div>
-                    </div>
-                    <div class="scanner-monitor-card state-disconnected" id="scannerPill11" data-scanner-id="11">
-                      <div class="smc-top">
-                        <span class="smc-id">3R1 <small id="scannerPrefixLbl11">S11</small></span>
-                        <span class="smc-status" id="scannerStatus11">🔴 Desconectado</span>
-                      </div>
-                      <div class="smc-loc">Línea 3 · Derecha 1</div>
-                      <div class="smc-bottom">
-                        <span class="smc-last" id="scannerLastRead11">Sin lecturas</span>
-                        <button type="button" class="btn-scanner-mini" id="btnReconnectScanner_11" data-roles-action="Admin Escáneres" onclick="event.stopPropagation(); MultiZoneScannerManager.reconnectSingleScanner(11)" title="Reconectar o autorizar 3R1"><i class="fa-solid fa-rotate"></i></button>
-                      </div>
-                    </div>
-                    <div class="scanner-monitor-card state-disconnected" id="scannerPill12" data-scanner-id="12">
-                      <div class="smc-top">
-                        <span class="smc-id">3R2 <small id="scannerPrefixLbl12">S12</small></span>
-                        <span class="smc-status" id="scannerStatus12">🔴 Desconectado</span>
-                      </div>
-                      <div class="smc-loc">Línea 3 · Derecha 2</div>
-                      <div class="smc-bottom">
-                        <span class="smc-last" id="scannerLastRead12">Sin lecturas</span>
-                        <button type="button" class="btn-scanner-mini" id="btnReconnectScanner_12" data-roles-action="Admin Escáneres" onclick="event.stopPropagation(); MultiZoneScannerManager.reconnectSingleScanner(12)" title="Reconectar o autorizar 3R2"><i class="fa-solid fa-rotate"></i></button>
-                      </div>
+                    <div class="scanner-pill-group">
+                      <span class="scanner-hw-pill" id="scannerPill9" title="3L1 · Línea 3 · Izquierda 1">3L1 · <span id="scannerPrefixLbl9">S9</span></span>
+                      <span class="scanner-hw-pill" id="scannerPill10" title="3L2 · Línea 3 · Izquierda 2">3L2 · <span id="scannerPrefixLbl10">S10</span></span>
+                      <span class="scanner-hw-pill" id="scannerPill11" title="3R1 · Línea 3 · Derecha 1">3R1 · <span id="scannerPrefixLbl11">S11</span></span>
+                      <span class="scanner-hw-pill" id="scannerPill12" title="3R2 · Línea 3 · Derecha 2">3R2 · <span id="scannerPrefixLbl12">S12</span></span>
                     </div>
                   </div>
                   <div class="zone-card-stats">
@@ -876,10 +755,11 @@
                       <span class="zone-count-val" id="zoneCount_zona_3">0</span>
                       <span class="zone-count-unit">cajas hoy</span>
                     </div>
-                    <span class="zone-last-scan" id="zoneLastScan_zona_3">Esperando lectura en Línea 3...</span>
+                    <span class="zone-cooldown-badge" id="zoneCooldown_zona_3">LISTO</span>
                   </div>
+                  <div class="zone-last-scan" id="zoneLastScan_zona_3">Esperando lectura en Zona 3...</div>
                   <form class="zone-quick-form" data-zone="zona_3" onsubmit="return false;">
-                    <input type="text" class="zone-quick-input" id="zoneInput_zona_3" placeholder="Escanear / probar en Línea 3 (ej. 3L10000112)..." autocomplete="off">
+                    <input type="text" class="zone-quick-input" id="zoneInput_zona_3" placeholder="Escanear / probar en Zona 3..." autocomplete="off">
                   </form>
                 </div>
               </div>
@@ -4862,6 +4742,6 @@
 
   <!-- Script de la Aplicación -->
   <script src="labels.js?v=1.0.9"></script>
-  <script src="app.js?v=3.30.0"></script>
+  <script src="app.js?v=3.31.0"></script>
 </body>
 </html>

@@ -4023,6 +4023,7 @@ const MultiZoneScannerManager = {
     if (card) {
       card.classList.remove(
         'serial-connected',
+        'serial-pending',
         'remote-connected',
         'remote-saved',
         'is-readonly',
@@ -4033,27 +4034,32 @@ const MultiZoneScannerManager = {
         'state-error'
       );
       if (!canManage) card.classList.add('is-readonly');
+      const lastReadSuffix = (rt && rt.lastCode) ? ` · Última lectura: ${rt.lastCode} (${this.formatShortTime(rt.lastAt)})` : '';
 
       if (isConnected) {
         card.classList.add('state-connected', 'serial-connected');
         if (statusEl) statusEl.textContent = '🟢 Conectado';
         card.title = canManage
-          ? `${scannerCode} · ${scannerLoc} — Conectado e identificado. Clic para desconectar.`
-          : `${scannerCode} · ${scannerLoc} — Conectado e identificado (solo lectura).`;
+          ? `🟢 ${scannerCode} · ${scannerLoc} — Conectado e identificado${lastReadSuffix}. Clic para desconectar.`
+          : `🟢 ${scannerCode} · ${scannerLoc} — Conectado e identificado${lastReadSuffix} (solo lectura).`;
       } else if (pendingSession) {
-        card.classList.add('state-pending');
+        card.classList.add('state-pending', 'serial-pending');
         if (statusEl) statusEl.textContent = '🟡 Pendiente ID';
-        card.title = `${scannerCode} · Puerto conectado pendiente de identificación por prefijo.`;
+        card.title = `🟡 ${scannerCode} · Puerto conectado pendiente de identificación por prefijo.`;
       } else if (remote && remote.state === 'online') {
         card.classList.add('state-remote', 'remote-connected');
         if (statusEl) statusEl.textContent = '☁️ En Línea';
-        card.title = `${scannerCode} conectado en ${remote.station.stationLabel} (${this.formatAgeLabel(remote.station.ageMs)}).`;
+        card.title = `☁️ ${scannerCode} conectado en ${remote.station.stationLabel} (${this.formatAgeLabel(remote.station.ageMs)})${lastReadSuffix}.`;
+      } else if (remote && remote.state === 'saved') {
+        card.classList.add('state-disconnected', 'remote-saved');
+        if (statusEl) statusEl.textContent = '🔴 Desconectado';
+        card.title = `🔴 ${scannerCode} · ${scannerLoc} — Último registro en ${remote.station.stationLabel} (${this.formatAgeLabel(remote.station.ageMs)})${lastReadSuffix}.`;
       } else {
         card.classList.add('state-disconnected');
         if (statusEl) statusEl.textContent = '🔴 Desconectado';
         card.title = canManage
-          ? `${scannerCode} · ${scannerLoc} (Prefijos: ${scannerCode} / ${gadnicPfx}) — Clic para reconectar o autorizar.`
-          : `${scannerCode} · ${scannerLoc} — Desconectado.`;
+          ? `🔴 ${scannerCode} · ${scannerLoc} (Prefijos: ${scannerCode} / ${gadnicPfx})${lastReadSuffix} — Clic para reconectar o autorizar.`
+          : `🔴 ${scannerCode} · ${scannerLoc}${lastReadSuffix} — Desconectado.`;
       }
     }
 
