@@ -4519,6 +4519,7 @@ class BarcodeScannerDriver {
         const scannedCode = inputVal || this.buffer.trim();
         if (scannedCode) {
           e.preventDefault();
+          e.stopPropagation();
           this.processBarcode(scannedCode);
         }
         this.buffer = '';
@@ -4598,7 +4599,8 @@ const MobileCameraScanner = {
   async open() {
     const modal = document.getElementById('mobileCameraModal');
     if (!modal) return;
-    modal.style.display = 'flex';
+    modal._openedAt = Date.now();
+  modal.style.display = 'flex';
 
     if (this.isScanning) return;
 
@@ -5615,6 +5617,7 @@ function showDuplicateAlertModal(barcode10d, duplicateRecord, parsed) {
     elProd.innerText = `${qualTxt}${calTxt ? ' · ' + calTxt : ''} · ${box}`;
   }
 
+  modal._openedAt = Date.now();
   modal.style.display = 'flex';
 
   const btnAck = document.getElementById('btnDismissDuplicateAlert');
@@ -6489,19 +6492,32 @@ function triggerHeroFlash(status, barcode, message, employee = null, empBoxes = 
     heroCard.classList.add('error-flash');
     statusBadge.className = 'scan-status-badge duplicate';
     statusBadge.innerHTML = '<i class="fa-solid fa-clock"></i> ' + message;
-    heroEmpName.innerHTML = `<span style="color:var(--status-warning); font-weight:700;">TOLERANCIA ANTI-DUPLICADO</span>`;
-    const tolMs = (typeof APP_CONFIG.TOLERANCIA_DUPLICADO_MS === 'number' && !isNaN(APP_CONFIG.TOLERANCIA_DUPLICADO_MS) && APP_CONFIG.TOLERANCIA_DUPLICADO_MS >= 0)
-      ? APP_CONFIG.TOLERANCIA_DUPLICADO_MS
-      : 2000;
-    const tolLabel = tolMs === 0 ? '0 ms' : (tolMs < 1000 ? `${tolMs}ms` : `${(tolMs / 1000).toFixed(1)}s`);
-    heroCodeText.innerHTML = `
-      <span class="ui-badge ui-badge-warning">
-        <i class="fa-solid fa-hourglass-half"></i> Espera ${tolLabel} entre lecturas consecutivas en esta zona
-      </span>
-      ${zoneBadgeHtml}
-    `;
-    heroDniText.innerText = `Anti-rebote activo (${tolLabel})`;
-    if (heroAccumText) heroAccumText.innerHTML = `<span style="color:var(--status-warning); font-weight:600;">⏱️ Escaneo muy rápido. Otras zonas siguen libres para leer el mismo código.</span>`;
+    const isCorrDup = Boolean(employee) || /correlativo/i.test(String(message || ''));
+    if (isCorrDup) {
+      heroEmpName.innerHTML = `<span style="color:var(--status-warning); font-weight:700;">${employee ? escapeHtml(employee.nombre_completo) : 'CAJA DUPLICADA'}</span>`;
+      heroCodeText.innerHTML = `
+        <span class="ui-badge ui-badge-warning">
+          <i class="fa-solid fa-ban"></i> Correlativo #${escapeHtml(p?.correlativo || '----')} ya registrado · No se vuelve a sumar
+        </span>
+        ${zoneBadgeHtml}
+      `;
+      heroDniText.innerText = 'Control de duplicidad activo';
+      if (heroAccumText) heroAccumText.innerHTML = `<span style="color:var(--status-warning); font-weight:600;">🚫 Esta caja ya fue registrada previamente.</span>`;
+    } else {
+      heroEmpName.innerHTML = `<span style="color:var(--status-warning); font-weight:700;">TOLERANCIA ANTI-DUPLICADO</span>`;
+      const tolMs = (typeof APP_CONFIG.TOLERANCIA_DUPLICADO_MS === 'number' && !isNaN(APP_CONFIG.TOLERANCIA_DUPLICADO_MS) && APP_CONFIG.TOLERANCIA_DUPLICADO_MS >= 0)
+        ? APP_CONFIG.TOLERANCIA_DUPLICADO_MS
+        : 2000;
+      const tolLabel = tolMs === 0 ? '0 ms' : (tolMs < 1000 ? `${tolMs}ms` : `${(tolMs / 1000).toFixed(1)}s`);
+      heroCodeText.innerHTML = `
+        <span class="ui-badge ui-badge-warning">
+          <i class="fa-solid fa-hourglass-half"></i> Espera ${tolLabel} entre lecturas consecutivas en esta zona
+        </span>
+        ${zoneBadgeHtml}
+      `;
+      heroDniText.innerText = `Anti-rebote activo (${tolLabel})`;
+      if (heroAccumText) heroAccumText.innerHTML = `<span style="color:var(--status-warning); font-weight:600;">⏱️ Escaneo muy rápido. Otras zonas siguen libres para leer el mismo código.</span>`;
+    }
     if (heroBarcodeRead) heroBarcodeRead.innerHTML = `<span style="color:var(--status-warning); font-family:var(--font-mono); font-weight:700;">${escapeHtml(barcode)}</span>`;
   } else {
     heroCard.classList.add('error-flash');
@@ -13945,7 +13961,8 @@ const FincaManager = window.FincaManager = {
     `;
 
     if (modal) {
-      modal.style.display = 'flex';
+      modal._openedAt = Date.now();
+  modal.style.display = 'flex';
       modal.classList.add('open');
     }
   },
@@ -16001,6 +16018,9 @@ function initializeApp() {
   }
   document.addEventListener('keydown', (e) => {
     if ((e.key === 'Escape' || e.key === 'Enter') && modalDup && modalDup.style.display === 'flex') {
+      if (e.key === 'Enter' && Date.now() - (modalDup._openedAt || 0) < 250) {
+        return;
+      }
       e.preventDefault();
       dismissDuplicateAlertModal();
     }
