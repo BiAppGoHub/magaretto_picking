@@ -11,9 +11,18 @@
     localStorage.getItem('vete_supabase_key') ||
     'sb_publishable_eoaaNmuekqgQ2pl8T5a5Jg_uwhsHsLH';
 
-  const ROW_PAGE_SIZE = 10; // Cantidad de filas (#4+) visibles por página debajo del podio
   const ROTATE_MS = 9000;
   const POLL_MS = 5000;
+
+  function getRowPageSize() {
+    if (typeof window !== 'undefined' && window.innerHeight < 820) return 8;
+    return 10;
+  }
+
+  function getFeedLimit() {
+    if (typeof window !== 'undefined' && window.innerHeight < 760) return 3;
+    return 4;
+  }
 
   const state = {
     client: null,
@@ -279,7 +288,7 @@
     const feedEl = document.getElementById('tvLiveFeed');
     if (!feedEl) return;
 
-    const latest = scans.slice(0, 5);
+    const latest = scans.slice(0, getFeedLimit());
     if (latest.length === 0) {
       feedEl.innerHTML = `
         <div class="tv-empty-state">
@@ -368,7 +377,8 @@
       }).join('');
     }
 
-    state.totalPages = Math.max(1, Math.ceil(rest.length / ROW_PAGE_SIZE));
+    const pageSize = getRowPageSize();
+    state.totalPages = Math.max(1, Math.ceil(rest.length / pageSize));
     if (state.currentPage >= state.totalPages) state.currentPage = 0;
 
     if (pageEl) {
@@ -387,8 +397,8 @@
       return;
     }
 
-    const start = state.currentPage * ROW_PAGE_SIZE;
-    const slice = rest.slice(start, start + ROW_PAGE_SIZE);
+    const start = state.currentPage * pageSize;
+    const slice = rest.slice(start, start + pageSize);
 
     listEl.innerHTML = slice.map((emp, idx) => {
       const globalRank = 4 + start + idx;
@@ -587,6 +597,12 @@
         renderDashboard();
       }
     }, ROTATE_MS);
+
+    let resizeTimer = null;
+    window.addEventListener('resize', () => {
+      if (resizeTimer) clearTimeout(resizeTimer);
+      resizeTimer = setTimeout(() => renderDashboard(), 150);
+    });
   }
 
   document.addEventListener('DOMContentLoaded', init);
