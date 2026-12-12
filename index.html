@@ -27,7 +27,7 @@
     (function() {
       try {
         const isSecureOrLocal = window.location.protocol === 'https:' || window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
-        const TARGET_VERSION = 'v3.33.0';
+        const TARGET_VERSION = 'v3.34.0';
         if (localStorage.getItem('magaretto_ui_version') !== TARGET_VERSION) {
           localStorage.setItem('magaretto_ui_version', TARGET_VERSION);
           localStorage.setItem('magaretto_theme', 'dark');
@@ -464,7 +464,7 @@
 
         <!-- Versión Opcional -->
         <div class="sidebar-version">
-          <span>v3.33.0</span>
+          <span>v3.34.0</span>
         </div>
 
         <!-- Botón de Cerrar Sesión -->
@@ -4902,6 +4902,6 @@
 
   <!-- Script de la Aplicación -->
   <script src="labels.js?v=1.0.10"></script>
-  <script src="app.js?v=3.35.0"></script>
+  <script src="app.js?v=3.36.0"></script>
 </body>
 </html>

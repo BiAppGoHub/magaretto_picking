@@ -1986,9 +1986,12 @@ const BoxReturnManager = window.BoxReturnManager = {
           if (remoteIds.length > 0) {
             await AppState.supabaseClient.from('registros_cajas').delete().in('id', remoteIds);
           }
-          // Respaldo adicional por código exacto de barra hoy por si el ID local difería
-          const todayIso = new Date().toISOString().split('T')[0];
-          await AppState.supabaseClient.from('registros_cajas').delete().eq('codigo_barra_leido', cleanCode).eq('fecha_dia', todayIso);
+          // Respaldo adicional por código exacto sin restricción de fecha para liberar la caja en cualquier jornada
+          await AppState.supabaseClient
+            .from('registros_cajas')
+            .delete()
+            .eq('codigo_barra_leido', normCode)
+            .not('codigo_calidad', 'in', '("DS","DESCARTE")');
         } catch (err) {
           console.warn('Error borrando registro devuelto en Supabase:', err);
         }
@@ -5782,10 +5785,10 @@ async function handleBarcodeScanned(barcode, options = {}) {
     return { status: 'routed_box_return' };
   }
 
-  // NIVEL 1: Bloqueo inmediato y sincrónico en memoria compartido entre todos los escáneres
-  // Se agrega el ID antes de cualquier operación asincrónica y se libera siempre en finally.
+  // NIVEL 1: Bloqueo inmediato y sincrónico en memoria compartido entre todos los escáneres (independiente de fecha)
+  // Se agrega el ID único de la caja antes de cualquier operación asincrónica y se libera siempre en finally.
   const todayDia = getLocalDateString(currentDate);
-  const boxLockKey = `${todayDia}::${cleanCode}`;
+  const boxLockKey = cleanCode;
   if (!options.ignoreDuplicate && IN_FLIGHT_PICKING_BOX_IDS.has(boxLockKey)) {
     return { status: 'ignored_in_flight', boxId: cleanCode };
   }

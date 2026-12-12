@@ -142,8 +142,8 @@ CREATE INDEX IF NOT EXISTS idx_registros_tipo_caja ON public.registros_cajas (co
 CREATE INDEX IF NOT EXISTS idx_registros_correlativo ON public.registros_cajas (numero_correlativo);
 CREATE INDEX IF NOT EXISTS idx_registros_dia_correlativo ON public.registros_cajas (fecha_dia, numero_correlativo);
 CREATE INDEX IF NOT EXISTS idx_registros_codigo_leido ON public.registros_cajas (codigo_barra_leido);
-CREATE UNIQUE INDEX IF NOT EXISTS uq_registros_cajas_picking_box_dia
-ON public.registros_cajas (fecha_dia, codigo_barra_leido)
+CREATE UNIQUE INDEX IF NOT EXISTS uq_registros_cajas_picking_box_global
+ON public.registros_cajas (codigo_barra_leido)
 WHERE duplicado_historico_previo = FALSE
   AND COALESCE(codigo_calidad, '') NOT IN ('DS', 'DESCARTE');
 
@@ -204,7 +204,7 @@ BEGIN
       COALESCE(p_turno, 'Mañana'), COALESCE(p_linea_empaque, 'Línea 1'),
       COALESCE(p_origen_dispositivo, 'Pistola USB'), FALSE
     )
-    ON CONFLICT (fecha_dia, codigo_barra_leido)
+    ON CONFLICT (codigo_barra_leido)
     WHERE duplicado_historico_previo = FALSE
       AND COALESCE(codigo_calidad, '') NOT IN ('DS', 'DESCARTE')
     DO NOTHING
@@ -226,7 +226,7 @@ BEGIN
         COALESCE(p_turno, 'Mañana'), COALESCE(p_linea_empaque, 'Línea 1'),
         COALESCE(p_origen_dispositivo, 'Pistola USB'), FALSE
       )
-      ON CONFLICT (fecha_dia, codigo_barra_leido)
+      ON CONFLICT (codigo_barra_leido)
       WHERE duplicado_historico_previo = FALSE
         AND COALESCE(codigo_calidad, '') NOT IN ('DS', 'DESCARTE')
       DO NOTHING
