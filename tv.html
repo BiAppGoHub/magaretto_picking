@@ -748,7 +748,7 @@
       flex-shrink: 0;
       display: flex;
       align-items: center;
-      justify-content: space-between;
+      justify-content: flex-end;
       gap: 12px;
       padding: 0 4px;
       font-size: clamp(0.7rem, 0.74vw, 0.9rem);
@@ -808,48 +808,6 @@
 </head>
 <body>
   <div class="tv-shell">
-    <header class="tv-header">
-      <div class="tv-brand">
-        <div class="tv-logo">
-          <img src="favicon.png" alt="Logo Magaretto">
-        </div>
-        <div class="tv-brand-text">
-          <h1>MAGARETTO · MONITOR DE PRODUCCIÓN</h1>
-          <div class="tv-brand-sub">
-            <span>Resumen de Planta en Tiempo Real</span>
-          </div>
-        </div>
-      </div>
-
-      <div class="tv-header-right">
-        <div class="tv-live-pill" id="tvLiveStatus">
-          <span class="tv-live-dot"></span>
-          <span id="tvLiveText">CONECTANDO...</span>
-        </div>
-
-        <div class="tv-clock-box">
-          <span class="tv-date" id="tvCurrentDate">-</span>
-          <span class="tv-clock" id="tvClock">--:--:--</span>
-        </div>
-
-        <div class="tv-actions">
-          <button type="button" class="tv-btn" id="btnTvRotate" title="Pausar o reanudar rotación automática de páginas">
-            <i class="fa-solid fa-play" id="tvRotateIcon"></i>
-            <span id="tvRotateLabel">Auto</span>
-          </button>
-          <button type="button" class="tv-btn" id="btnTvRefresh" title="Actualizar ahora">
-            <i class="fa-solid fa-rotate"></i>
-          </button>
-          <button type="button" class="tv-btn" id="btnTvTheme" title="Cambiar modo Claro / Oscuro">
-            <i class="fa-solid fa-sun" id="tvThemeIcon"></i>
-          </button>
-          <button type="button" class="tv-btn" id="btnTvFullscreen" title="Pantalla completa (F11)">
-            <i class="fa-solid fa-expand" id="tvFullscreenIcon"></i>
-          </button>
-        </div>
-      </div>
-    </header>
-
     <main class="tv-main">
       <!-- COLUMNA IZQUIERDA: TOTAL DEL DÍA Y ACTIVIDAD EN VIVO -->
       <section class="tv-left-col" aria-label="Totales de la jornada">
@@ -926,11 +884,10 @@
     </main>
 
     <footer class="tv-footer">
-      <span id="tvFooterStatus">Sincronización en vivo con Supabase (Realtime + respaldo automático cada 5s)</span>
       <span>Desarrollado por <a href="https://biappgo.com" target="_blank" rel="noopener noreferrer"><strong>BiAppGo</strong></a></span>
     </footer>
   </div>
 
-  <script src="tv.js?v=1.0.1"></script>
+  <script src="tv.js?v=1.0.2"></script>
 </body>
 </html>

@@ -578,7 +578,10 @@
       return;
     }
 
-    state.client = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+    state.client = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY, {
+      auth: { persistSession: false },
+      realtime: { params: { eventsPerSecond: 10 } }
+    });
     await fetchEmployees();
     await fetchTodayScans();
     setupRealtime();
