@@ -16,11 +16,12 @@
 
   function getRowPageSize() {
     if (typeof window !== 'undefined') {
-      if (window.innerWidth >= 1100 && window.innerHeight >= 780) return 12;
-      if (window.innerWidth >= 1100) return 9;
-      if (window.innerHeight < 780) return 6;
+      if (window.innerWidth < 768) return 12;
+      const availH = Math.max(360, window.innerHeight - 150);
+      const rows = Math.max(4, Math.min(10, Math.floor(availH / 72)));
+      return rows * 2;
     }
-    return 8;
+    return 14;
   }
 
   function getFeedLimit() {
@@ -327,7 +328,6 @@
   }
 
   function renderRanking(ranking, totalBoxes) {
-    const podiumEl = document.getElementById('tvPodiumGrid');
     const listEl = document.getElementById('tvRankingList');
     const countEl = document.getElementById('tvRankingCount');
     const pageEl = document.getElementById('tvPageIndicator');
@@ -337,52 +337,21 @@
     }
 
     if (!ranking || ranking.length === 0) {
-      if (podiumEl) podiumEl.innerHTML = '';
       if (pageEl) pageEl.style.display = 'none';
       if (listEl) {
         listEl.innerHTML = `
           <div class="tv-empty-state">
             <i class="fa-solid fa-ranking-star"></i>
             <strong>Sin ranking todavía en la jornada de hoy</strong>
-            <span>Cuando comiencen los escaneos, el podio y ranking aparecerán automáticamente aquí.</span>
+            <span>Cuando comiencen los escaneos, el ranking aparecerá automáticamente aquí.</span>
           </div>
         `;
       }
       return;
     }
 
-    const maxBoxes = Math.max(ranking[0].count, 1);
-    const podium = ranking.slice(0, 3);
-    const rest = ranking.slice(3);
-
-    const medalLabels = ['🥇 1° LUGAR', '🥈 2° LUGAR', '🥉 3° LUGAR'];
-
-    if (podiumEl) {
-      podiumEl.innerHTML = podium.map((emp, idx) => {
-        const rankNum = idx + 1;
-        const barPct = Math.max(8, Math.round((emp.count / maxBoxes) * 100));
-        const sharePct = totalBoxes > 0 ? Math.round((emp.count / totalBoxes) * 100) : 0;
-        return `
-          <div class="tv-podium-card rank-${rankNum}">
-            <div class="tv-podium-top">
-              <span class="tv-rank-medal">${medalLabels[idx]}</span>
-              <span class="tv-emp-code">#${escapeHtml(emp.code)}</span>
-            </div>
-            <div class="tv-podium-name" title="${escapeHtml(emp.name)}">${escapeHtml(emp.name)}</div>
-            <div class="tv-podium-count-row">
-              <span class="tv-podium-count">${emp.count.toLocaleString('es-AR')}</span>
-              <span class="tv-podium-share">${sharePct}% del día</span>
-            </div>
-            <div class="tv-progress-track">
-              <div class="tv-progress-fill" style="width:${barPct}%;"></div>
-            </div>
-          </div>
-        `;
-      }).join('');
-    }
-
     const pageSize = getRowPageSize();
-    state.totalPages = Math.max(1, Math.ceil(rest.length / pageSize));
+    state.totalPages = Math.max(1, Math.ceil(ranking.length / pageSize));
     if (state.currentPage >= state.totalPages) state.currentPage = 0;
 
     if (pageEl) {
@@ -396,34 +365,23 @@
 
     if (!listEl) return;
 
-    if (rest.length === 0) {
-      listEl.innerHTML = '';
-      return;
-    }
-
     const start = state.currentPage * pageSize;
-    const slice = rest.slice(start, start + pageSize);
+    const slice = ranking.slice(start, start + pageSize);
+    const medalIcons = { 1: '🥇 ', 2: '🥈 ', 3: '🥉 ' };
 
     listEl.innerHTML = slice.map((emp, idx) => {
-      const globalRank = 4 + start + idx;
-      const barPct = Math.max(6, Math.round((emp.count / maxBoxes) * 100));
-      const sharePct = totalBoxes > 0 ? Math.round((emp.count / totalBoxes) * 100) : 0;
+      const globalRank = 1 + start + idx;
+      const rankClass = globalRank <= 3 ? ` rank-${globalRank}` : '';
+      const posLabel = `${medalIcons[globalRank] || ''}${globalRank}°`;
+      const unitLabel = emp.count === 1 ? 'caja' : 'cajas';
       return `
-        <div class="tv-rank-row">
-          <span class="tv-rank-pos">#${globalRank}</span>
-          <div class="tv-rank-info">
-            <div class="tv-rank-name-row">
-              <span class="tv-rank-name" title="${escapeHtml(emp.name)}">${escapeHtml(emp.name)}</span>
-              <span class="tv-emp-code">#${escapeHtml(emp.code)}</span>
-            </div>
-            <div class="tv-progress-track">
-              <div class="tv-progress-fill" style="width:${barPct}%;"></div>
-            </div>
-          </div>
-          <div class="tv-rank-score">
+        <div class="tv-rank-row${rankClass}">
+          <span class="tv-rank-pos">${posLabel}</span>
+          <span class="tv-rank-name" title="${escapeHtml(emp.name)}">${escapeHtml(emp.name)}</span>
+          <span class="tv-rank-score">
             <span class="tv-rank-boxes">${emp.count.toLocaleString('es-AR')}</span>
-            <span class="tv-rank-pct">${sharePct}%</span>
-          </div>
+            <span class="tv-rank-unit">${unitLabel}</span>
+          </span>
         </div>
       `;
     }).join('');

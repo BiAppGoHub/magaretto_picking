@@ -649,8 +649,8 @@
 
     .tv-ranking-list {
       display: grid;
-      grid-template-columns: repeat(3, minmax(0, 1fr));
-      gap: clamp(8px, 0.9vw, 14px);
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: clamp(8px, 1vw, 14px) clamp(12px, 1.4vw, 22px);
       align-content: start;
       flex: 1;
       min-height: 0;
@@ -667,74 +667,77 @@
       font-weight: 800;
     }
 
-    @media (max-width: 1099px) {
-      .tv-ranking-list {
-        grid-template-columns: repeat(2, minmax(0, 1fr));
-      }
-    }
-
     .tv-rank-row {
       display: grid;
       grid-template-columns: auto minmax(0, 1fr) auto;
       align-items: center;
-      gap: clamp(8px, 0.85vw, 14px);
-      padding: clamp(9px, 1vh, 15px) clamp(12px, 1.1vw, 18px);
-      border-radius: 12px;
+      gap: clamp(10px, 1.1vw, 18px);
+      padding: clamp(10px, 1.25vh, 18px) clamp(14px, 1.4vw, 24px);
+      border-radius: 13px;
       background: var(--tv-surface-2);
       border: 1px solid var(--tv-border);
+      min-width: 0;
+    }
+
+    .tv-rank-row.rank-1 {
+      border-color: rgba(245, 158, 11, 0.55);
+      background: linear-gradient(90deg, var(--tv-gold-soft), var(--tv-surface-2) 55%);
+    }
+
+    .tv-rank-row.rank-2 {
+      border-color: rgba(203, 213, 225, 0.45);
+      background: linear-gradient(90deg, rgba(203, 213, 225, 0.12), var(--tv-surface-2) 55%);
+    }
+
+    .tv-rank-row.rank-3 {
+      border-color: rgba(251, 146, 60, 0.45);
+      background: linear-gradient(90deg, rgba(251, 146, 60, 0.12), var(--tv-surface-2) 55%);
     }
 
     .tv-rank-pos {
       font-family: var(--font-mono);
-      font-size: clamp(0.85rem, 1vw, 1.2rem);
+      font-size: clamp(0.95rem, 1.2vw, 1.55rem);
       font-weight: 800;
       color: var(--tv-text-sec);
-      min-width: 2.3ch;
-      text-align: center;
+      min-width: 3.4ch;
+      white-space: nowrap;
+      text-align: left;
     }
 
-    .tv-rank-info {
-      display: flex;
-      flex-direction: column;
-      gap: 6px;
-      min-width: 0;
-    }
-
-    .tv-rank-name-row {
-      display: flex;
-      align-items: center;
-      gap: 8px;
-      min-width: 0;
-    }
+    .tv-rank-row.rank-1 .tv-rank-pos { color: var(--tv-gold); }
+    .tv-rank-row.rank-2 .tv-rank-pos { color: var(--tv-silver); }
+    .tv-rank-row.rank-3 .tv-rank-pos { color: var(--tv-bronze); }
 
     .tv-rank-name {
-      font-size: clamp(0.86rem, 1.05vw, 1.28rem);
+      font-size: clamp(1rem, 1.35vw, 1.75rem);
       font-weight: 700;
+      color: var(--tv-text);
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
+      min-width: 0;
     }
 
     .tv-rank-score {
-      display: flex;
-      flex-direction: column;
-      align-items: flex-end;
-      gap: 2px;
+      display: inline-flex;
+      align-items: baseline;
+      gap: 6px;
+      white-space: nowrap;
+      flex-shrink: 0;
     }
 
     .tv-rank-boxes {
       font-family: var(--font-mono);
-      font-size: clamp(1.15rem, 1.55vw, 1.95rem);
+      font-size: clamp(1.25rem, 1.75vw, 2.25rem);
       font-weight: 800;
       line-height: 1;
       font-variant-numeric: tabular-nums;
       color: var(--tv-text);
     }
 
-    .tv-rank-pct {
-      font-family: var(--font-mono);
-      font-size: clamp(0.68rem, 0.74vw, 0.88rem);
-      color: var(--tv-text-muted);
+    .tv-rank-unit {
+      font-size: clamp(0.75rem, 0.85vw, 1.05rem);
+      color: var(--tv-text-sec);
       font-weight: 600;
     }
 
@@ -839,12 +842,11 @@
           </div>
         </div>
 
-        <div class="tv-podium-grid" id="tvPodiumGrid"></div>
         <div class="tv-ranking-list" id="tvRankingList">
           <div class="tv-empty-state">
             <i class="fa-solid fa-ranking-star"></i>
             <strong>Sin ranking todavía en la jornada de hoy</strong>
-            <span>Cuando comiencen los escaneos, el podio y ranking aparecerán automáticamente aquí.</span>
+            <span>Cuando comiencen los escaneos, el ranking aparecerá automáticamente aquí.</span>
           </div>
         </div>
       </section>
@@ -855,6 +857,6 @@
     </footer>
   </div>
 
-  <script src="tv.js?v=1.0.3"></script>
+  <script src="tv.js?v=1.0.4"></script>
 </body>
 </html>
