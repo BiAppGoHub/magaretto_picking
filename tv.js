@@ -16,12 +16,13 @@
 
   function getRowPageSize() {
     if (typeof window !== 'undefined') {
-      if (window.innerWidth < 768) return 12;
-      const availH = Math.max(360, window.innerHeight - 150);
-      const rows = Math.max(4, Math.min(10, Math.floor(availH / 72)));
+      if (window.innerWidth < 768) return 10;
+      const rowHeightPx = Math.max(84, Math.min(128, Math.round(window.innerHeight * 0.115)));
+      const availH = Math.max(320, window.innerHeight - 170);
+      const rows = Math.max(3, Math.min(8, Math.floor(availH / rowHeightPx)));
       return rows * 2;
     }
-    return 14;
+    return 12;
   }
 
   function getFeedLimit() {
@@ -373,11 +374,12 @@
       const globalRank = 1 + start + idx;
       const rankClass = globalRank <= 3 ? ` rank-${globalRank}` : '';
       const posLabel = `${medalIcons[globalRank] || ''}${globalRank}°`;
-      const unitLabel = emp.count === 1 ? 'caja' : 'cajas';
+      const unitLabel = emp.count === 1 ? 'CAJA' : 'CAJAS';
+      const upperName = String(emp.name || '').toUpperCase();
       return `
         <div class="tv-rank-row${rankClass}">
           <span class="tv-rank-pos">${posLabel}</span>
-          <span class="tv-rank-name" title="${escapeHtml(emp.name)}">${escapeHtml(emp.name)}</span>
+          <span class="tv-rank-name" title="${escapeHtml(upperName)}">${escapeHtml(upperName)}</span>
           <span class="tv-rank-score">
             <span class="tv-rank-boxes">${emp.count.toLocaleString('es-AR')}</span>
             <span class="tv-rank-unit">${unitLabel}</span>

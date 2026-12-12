@@ -446,9 +446,9 @@
     .tv-card-title {
       display: flex;
       align-items: center;
-      gap: 10px;
-      font-size: clamp(0.9rem, 1.15vw, 1.45rem);
-      font-weight: 800;
+      gap: 12px;
+      font-size: clamp(1.35rem, 2.3vw, 2.9rem);
+      font-weight: 900;
       letter-spacing: -0.01em;
     }
 
@@ -517,23 +517,26 @@
     /* RIGHT COLUMN: RANKING DE EMPACADORES */
     .tv-ranking-card {
       flex: 1;
+      text-transform: uppercase;
     }
 
     .tv-ranking-meta {
       display: flex;
       align-items: center;
-      gap: 10px;
+      gap: 12px;
+      flex-wrap: wrap;
     }
 
     .tv-page-pill {
       font-family: var(--font-mono);
-      font-size: clamp(0.74rem, 0.82vw, 0.98rem);
-      font-weight: 700;
-      padding: 4px 12px;
+      font-size: clamp(1rem, 1.65vw, 1.95rem);
+      font-weight: 800;
+      padding: clamp(5px, 0.7vh, 10px) clamp(12px, 1.25vw, 20px);
       border-radius: 999px;
       background: var(--tv-surface-2);
       border: 1px solid var(--tv-border);
       color: var(--tv-text-sec);
+      white-space: nowrap;
     }
 
     .tv-podium-grid {
@@ -671,9 +674,9 @@
       display: grid;
       grid-template-columns: auto minmax(0, 1fr) auto;
       align-items: center;
-      gap: clamp(10px, 1.1vw, 18px);
-      padding: clamp(10px, 1.25vh, 18px) clamp(14px, 1.4vw, 24px);
-      border-radius: 13px;
+      gap: clamp(10px, 1.2vw, 22px);
+      padding: clamp(12px, 1.4vh, 22px) clamp(14px, 1.5vw, 26px);
+      border-radius: 14px;
       background: var(--tv-surface-2);
       border: 1px solid var(--tv-border);
       min-width: 0;
@@ -696,12 +699,13 @@
 
     .tv-rank-pos {
       font-family: var(--font-mono);
-      font-size: clamp(0.95rem, 1.2vw, 1.55rem);
-      font-weight: 800;
+      font-size: clamp(1.35rem, 2.4vw, 3.1rem);
+      font-weight: 900;
       color: var(--tv-text-sec);
-      min-width: 3.4ch;
+      min-width: 3.1ch;
       white-space: nowrap;
       text-align: left;
+      line-height: 1.05;
     }
 
     .tv-rank-row.rank-1 .tv-rank-pos { color: var(--tv-gold); }
@@ -709,36 +713,38 @@
     .tv-rank-row.rank-3 .tv-rank-pos { color: var(--tv-bronze); }
 
     .tv-rank-name {
-      font-size: clamp(1rem, 1.35vw, 1.75rem);
-      font-weight: 700;
+      font-size: clamp(1.35rem, 2.7vw, 3.5rem);
+      font-weight: 800;
       color: var(--tv-text);
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
       min-width: 0;
+      line-height: 1.1;
+      text-transform: uppercase;
     }
 
     .tv-rank-score {
       display: inline-flex;
       align-items: baseline;
-      gap: 6px;
+      gap: 8px;
       white-space: nowrap;
       flex-shrink: 0;
     }
 
     .tv-rank-boxes {
       font-family: var(--font-mono);
-      font-size: clamp(1.25rem, 1.75vw, 2.25rem);
-      font-weight: 800;
+      font-size: clamp(1.7rem, 3.5vw, 4.5rem);
+      font-weight: 900;
       line-height: 1;
       font-variant-numeric: tabular-nums;
       color: var(--tv-text);
     }
 
     .tv-rank-unit {
-      font-size: clamp(0.75rem, 0.85vw, 1.05rem);
+      font-size: clamp(0.95rem, 1.7vw, 2.1rem);
       color: var(--tv-text-sec);
-      font-weight: 600;
+      font-weight: 700;
     }
 
     .tv-empty-state {
@@ -748,18 +754,20 @@
       align-items: center;
       justify-content: center;
       text-align: center;
-      padding: clamp(24px, 5vh, 64px) 20px;
+      padding: clamp(28px, 6vh, 72px) 24px;
       color: var(--tv-text-muted);
-      gap: 10px;
+      gap: 14px;
+      font-size: clamp(1.2rem, 2vw, 2.5rem);
+      font-weight: 700;
       background: var(--tv-surface-2);
       border: 1px dashed var(--tv-border);
-      border-radius: 14px;
+      border-radius: 16px;
     }
 
     .tv-empty-state i {
-      font-size: 2.4rem;
+      font-size: clamp(2.8rem, 4.8vw, 5.4rem);
       color: var(--tv-accent);
-      opacity: 0.7;
+      opacity: 0.75;
     }
 
     /* FOOTER */
@@ -857,6 +865,6 @@
     </footer>
   </div>
 
-  <script src="tv.js?v=1.0.4"></script>
+  <script src="tv.js?v=1.0.5"></script>
 </body>
 </html>
