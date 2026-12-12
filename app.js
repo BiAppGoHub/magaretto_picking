@@ -51,7 +51,7 @@ const APP_CONFIG = {
 };
 
 // Estado en memoria para respuesta ultra rápida y control de acceso
-const AppState = {
+const AppState = window.AppState = {
   supabaseClient: null,
   isOnline: navigator.onLine,
   supabaseConnected: false,

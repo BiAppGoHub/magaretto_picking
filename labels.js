@@ -145,14 +145,14 @@
   const STORAGE_KEY_LAST_CORR = 'magaretto_label_last_correlativo_v1';
 
   const LABEL_SIZE_PRESETS = {
-    '50x30_2col': { widthMm: 50, heightMm: 30, columns: 2, colGapMm: 2, paddingMm: 1.5, barcodeHeightMm: 11, fontScale: 'sm', name: '50 × 30 mm (2 Columnas · 5×3 cm)' },
-    '50x30':  { widthMm: 50,  heightMm: 30, columns: 1, colGapMm: 2, paddingMm: 1.5, barcodeHeightMm: 11, fontScale: 'sm', name: '50 × 30 mm (1 Columna)' },
+    '50x30_2col': { widthMm: 50, heightMm: 30, columns: 2, colGapMm: 2, paddingMm: 1.5, barcodeHeightMm: 10, fontScale: 'sm', subtitleText: '', showEnvase: false, showFecha: false, name: '50 × 30 mm (2 Columnas · 5×3 cm)' },
+    '50x30':  { widthMm: 50,  heightMm: 30, columns: 1, colGapMm: 2, paddingMm: 1.5, barcodeHeightMm: 10, fontScale: 'sm', subtitleText: '', showEnvase: false, showFecha: false, name: '50 × 30 mm (1 Columna)' },
     '100x50': { widthMm: 100, heightMm: 50, columns: 1, colGapMm: 2, name: '100 × 50 mm (Caja Estándar)' },
     '100x70': { widthMm: 100, heightMm: 70, columns: 1, colGapMm: 2, name: '100 × 70 mm (Horizontal)' },
     '70x100': { widthMm: 70,  heightMm: 100, columns: 1, colGapMm: 2, name: '70 × 100 mm (Vertical)' },
     '80x50':  { widthMm: 80,  heightMm: 50, columns: 1, colGapMm: 2, name: '80 × 50 mm (Media)' },
     '60x40':  { widthMm: 60,  heightMm: 40, columns: 1, colGapMm: 2, name: '60 × 40 mm (Compacta)' },
-    '50x25':  { widthMm: 50,  heightMm: 25, columns: 1, colGapMm: 2, name: '50 × 25 mm (Chica)' }
+    '50x25':  { widthMm: 50,  heightMm: 25, columns: 1, colGapMm: 2, paddingMm: 1, barcodeHeightMm: 9, fontScale: 'sm', subtitleText: '', showEnvase: false, showFecha: false, name: '50 × 25 mm (Chica)' }
   };
 
   const DEFAULT_DESIGN = {
@@ -173,7 +173,7 @@
     // Encabezado
     showHeader: true,
     headerText: 'MAGARETTO',
-    subtitleText: 'PACKING · CONTROL DE EMPAQUE',
+    subtitleText: '',
 
     // Variantes del código de barras
     showCalidad: true,
@@ -186,16 +186,16 @@
     showEmpacador: true,
     empacadorFormat: 'both',    // 'both' | 'code' | 'name'
 
-    showEnvase: true,
+    showEnvase: false,
     showCorrelativo: true,
 
     // Extras
-    showFecha: true,
+    showFecha: false,
     showTurno: false,
     customText: '',
 
     // Código de barras
-    barcodeHeightMm: 15,
+    barcodeHeightMm: 10,
     showBarcodeText: true
   };
 
@@ -507,8 +507,9 @@
     // Construir HTML de una etiqueta individual según this.design
     renderLabelHTML(item, forPrint = false) {
       const d = this.design;
-      const scaleMap = { sm: 0.86, md: 1, lg: 1.16 };
-      const fs = scaleMap[d.fontScale] || 1;
+      const isCompactSmall = d.heightMm <= 35 || d.widthMm <= 55;
+      const scaleMap = isCompactSmall ? { sm: 0.68, md: 0.78, lg: 0.9 } : { sm: 0.86, md: 1, lg: 1.16 };
+      const fs = scaleMap[d.fontScale] || (isCompactSmall ? 0.68 : 1);
 
       // Textos formateados según configuración de variantes
       let calidadText = item.calidadName;
@@ -1074,6 +1075,12 @@
             if (pEl && p.paddingMm !== undefined) pEl.value = p.paddingMm;
             if (bEl && p.barcodeHeightMm) bEl.value = p.barcodeHeightMm;
             if (fEl && p.fontScale) fEl.value = p.fontScale;
+            const subEl = document.getElementById('lblDesignSubtitleText');
+            const envEl = document.getElementById('lblDesignShowEnvase');
+            const fecEl = document.getElementById('lblDesignShowFecha');
+            if (subEl && p.subtitleText !== undefined) subEl.value = p.subtitleText;
+            if (envEl && p.showEnvase !== undefined) envEl.checked = p.showEnvase;
+            if (fecEl && p.showFecha !== undefined) fecEl.checked = p.showFecha;
           }
           this.readControlsToDesign();
         });
