@@ -27,7 +27,7 @@
     (function() {
       try {
         const isSecureOrLocal = window.location.protocol === 'https:' || window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
-        const TARGET_VERSION = 'v3.32.0';
+        const TARGET_VERSION = 'v3.33.0';
         if (localStorage.getItem('magaretto_ui_version') !== TARGET_VERSION) {
           localStorage.setItem('magaretto_ui_version', TARGET_VERSION);
           localStorage.setItem('magaretto_theme', 'dark');
@@ -291,6 +291,15 @@
               <kbd class="ui-kbd">⌘2</kbd>
             </span>
           </button>
+          <button class="nav-tab" data-tab="tab-box-history" data-roles="Administrador,Admin Escáneres" role="tab" title="Historial de Cajas">
+            <span class="nav-tab-main">
+              <i class="fa-solid fa-boxes-stacked"></i>
+              <span class="nav-tab-label">Historial de Cajas</span>
+            </span>
+            <span class="nav-tab-side">
+              <span class="nav-tab-badge" id="navBoxHistoryBadge" style="display:none;">0</span>
+            </span>
+          </button>
         </div>
 
         <div class="sidebar-group" data-sidebar-group="analisis">
@@ -455,7 +464,7 @@
 
         <!-- Versión Opcional -->
         <div class="sidebar-version">
-          <span>v3.32.0</span>
+          <span>v3.33.0</span>
         </div>
 
         <!-- Botón de Cerrar Sesión -->
@@ -1062,6 +1071,157 @@
                     <!-- Renglones inyectados dinámicamente -->
                   </tbody>
                 </table>
+              </div>
+            </div>
+          </div>
+
+        </div>
+
+        <!-- ====================================================================
+             TAB: HISTORIAL DE CAJAS (SOLO ADMINISTRADORES, PAGINADO DE 12 EN 12)
+             ==================================================================== -->
+        <div class="tab-content" id="tab-box-history" style="display:none;">
+
+          <div class="section-actions-bar">
+            <div class="section-title-group">
+              <h2 class="section-heading">Historial de Cajas</h2>
+              <p class="section-subheading">Listado paginado de cajas registradas con filtros avanzados y eliminación segura (solo administradores).</p>
+            </div>
+            <div class="section-action-buttons">
+              <button type="button" class="btn-secondary" id="btnBoxHistoryResetFilters">
+                <i class="fa-solid fa-filter-circle-xmark"></i> Limpiar Filtros
+              </button>
+              <button type="button" class="btn-primary" id="btnBoxHistoryRefresh">
+                <i class="fa-solid fa-rotate"></i> Actualizar
+              </button>
+            </div>
+          </div>
+
+          <!-- Buscador por empacador y filtros de registro -->
+          <div class="box-history-filters-card">
+            <div class="box-history-search-row">
+              <div class="box-history-search-input-wrap">
+                <i class="fa-solid fa-magnifying-glass"></i>
+                <input
+                  type="text"
+                  id="boxHistorySearchEmp"
+                  class="box-history-search-input"
+                  placeholder="Buscar por empacador (nombre o código), código de barra o correlativo..."
+                  autocomplete="off"
+                >
+                <button type="button" class="box-history-clear-search" id="btnBoxHistoryClearSearch" title="Limpiar búsqueda" style="display:none;">
+                  <i class="fa-solid fa-xmark"></i>
+                </button>
+              </div>
+              <div class="box-history-meta-pill" id="boxHistoryTotalPill">
+                <i class="fa-solid fa-database"></i>
+                <span id="boxHistoryTotalCountText">0 cajas</span>
+              </div>
+            </div>
+
+            <div class="box-history-filters-grid">
+              <div class="filter-group">
+                <label class="filter-label" for="boxHistoryDateFrom">Desde</label>
+                <input type="date" id="boxHistoryDateFrom" class="filter-date">
+              </div>
+
+              <div class="filter-group">
+                <label class="filter-label" for="boxHistoryDateTo">Hasta</label>
+                <input type="date" id="boxHistoryDateTo" class="filter-date">
+              </div>
+
+              <div class="filter-group">
+                <label class="filter-label" for="boxHistoryFilterQuality">Calidad</label>
+                <select id="boxHistoryFilterQuality" class="filter-select">
+                  <option value="">Todas las calidades</option>
+                </select>
+              </div>
+
+              <div class="filter-group">
+                <label class="filter-label" for="boxHistoryFilterCalibre">Calibre</label>
+                <select id="boxHistoryFilterCalibre" class="filter-select">
+                  <option value="">Todos los calibres</option>
+                </select>
+              </div>
+
+              <div class="filter-group">
+                <label class="filter-label" for="boxHistoryFilterEnvase">Envase</label>
+                <select id="boxHistoryFilterEnvase" class="filter-select">
+                  <option value="">Todos los envases</option>
+                </select>
+              </div>
+
+              <div class="filter-group">
+                <label class="filter-label" for="boxHistoryFilterTurno">Turno</label>
+                <select id="boxHistoryFilterTurno" class="filter-select">
+                  <option value="">Todos los turnos</option>
+                  <option value="Mañana">Mañana</option>
+                  <option value="Tarde">Tarde</option>
+                  <option value="Noche">Noche</option>
+                </select>
+              </div>
+
+              <div class="filter-group">
+                <label class="filter-label" for="boxHistoryFilterLinea">Línea / Origen</label>
+                <select id="boxHistoryFilterLinea" class="filter-select">
+                  <option value="">Todas las líneas</option>
+                </select>
+              </div>
+            </div>
+          </div>
+
+          <!-- Barra contextual de selección múltiple -->
+          <div class="box-history-bulk-bar" id="boxHistoryBulkBar" style="display:none;">
+            <div class="box-history-bulk-info">
+              <i class="fa-solid fa-circle-check"></i>
+              <span id="boxHistorySelectedCountText">0 cajas seleccionadas</span>
+            </div>
+            <div class="box-history-bulk-actions">
+              <button type="button" class="btn-secondary btn-sm" id="btnBoxHistoryClearSelection">
+                Deseleccionar
+              </button>
+              <button type="button" class="btn-danger btn-sm" id="btnBoxHistoryDeleteSelected">
+                <i class="fa-solid fa-trash-can"></i> Eliminar seleccionadas
+              </button>
+            </div>
+          </div>
+
+          <!-- Tabla Paginada (12 cajas por página) -->
+          <div class="side-card side-card-auto box-history-table-card">
+            <div class="table-responsive">
+              <table class="data-table box-history-table" id="boxHistoryTable">
+                <thead>
+                  <tr>
+                    <th style="width: 40px;" class="text-center">
+                      <input type="checkbox" id="boxHistorySelectAll" title="Seleccionar página actual" aria-label="Seleccionar todas las cajas de esta página">
+                    </th>
+                    <th>Fecha y Hora</th>
+                    <th>Código / Correlativo</th>
+                    <th>Empacador</th>
+                    <th>Calidad</th>
+                    <th>Calibre</th>
+                    <th>Envase</th>
+                    <th>Turno / Línea</th>
+                    <th class="text-right" style="width: 96px;">Acción</th>
+                  </tr>
+                </thead>
+                <tbody id="boxHistoryTableBody">
+                  <tr>
+                    <td colspan="9" class="box-history-empty-cell">
+                      Cargando historial de cajas...
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+
+            <!-- Pie de Paginación -->
+            <div class="box-history-pagination-bar" id="boxHistoryPaginationBar">
+              <div class="box-history-page-info" id="boxHistoryPageInfo">
+                Mostrando 0 de 0 cajas
+              </div>
+              <div class="box-history-page-controls" id="boxHistoryPageControls">
+                <!-- Botones generados por JS -->
               </div>
             </div>
           </div>
@@ -4742,6 +4902,6 @@
 
   <!-- Script de la Aplicación -->
   <script src="labels.js?v=1.0.10"></script>
-  <script src="app.js?v=3.34.0"></script>
+  <script src="app.js?v=3.35.0"></script>
 </body>
 </html>

@@ -4447,16 +4447,14 @@ const MultiZoneScannerManager = {
 
 function dispatchBarcodeBurst(rawInput, baseOptions = {}) {
   const tokens = MultiZoneScannerManager.parseBurst(rawInput);
-  if (tokens.length === 0) return;
-  tokens.forEach(tok => {
-    handleBarcodeScanned(tok.cleanCode, {
-      ...baseOptions,
-      _fromBurst: true,
-      _parsedToken: tok,
-      zoneId: baseOptions.zoneId || tok.zoneId || undefined,
-      scannerId: baseOptions.scannerId || tok.scannerId || undefined
-    });
-  });
+  if (tokens.length === 0) return Promise.resolve([]);
+  return Promise.all(tokens.map(tok => handleBarcodeScanned(tok.cleanCode, {
+    ...baseOptions,
+    _fromBurst: true,
+    _parsedToken: tok,
+    zoneId: baseOptions.zoneId || tok.zoneId || undefined,
+    scannerId: baseOptions.scannerId || tok.scannerId || undefined
+  })));
 }
 
 // ==============================================================================
@@ -5107,29 +5105,44 @@ class DatabaseEngine {
     renderUsersTable();
   }
 
-  // Guardar un nuevo escaneo de caja
-  async recordScan(scanRecord) {
-    // 1. Guardar en memoria y proteger contra sobreescrituras del polling mientras sube a Supabase
-    if (scanRecord && scanRecord.id) {
+  _commitLocalScanRecord(scanRecord) {
+    if (!scanRecord) return;
+    if (scanRecord.id) {
       this._pendingCloudScans.set(scanRecord.id, { record: scanRecord, createdAt: Date.now() });
     }
-    AppState.todayScans.unshift(scanRecord);
-    AppState.recentScans.unshift(scanRecord);
-    if (AppState.recentScans.length > 30) AppState.recentScans.pop();
-
-    // 2. Si hay conexión a Supabase, enviar directamente
-    if (AppState.supabaseConnected && AppState.supabaseClient) {
-      const tempId = scanRecord?.id;
-      const ok = await this.pushScanToSupabase(scanRecord);
-      if (tempId) this._pendingCloudScans.delete(tempId);
-      if (!ok) {
-        // Solo si falla la red, encolar en IndexedDB
-        this.enqueueScanForSync(scanRecord);
-      }
-    } else {
-      // Sin conexión: encolar para sincronizar al volver la red
-      this.enqueueScanForSync(scanRecord);
+    const existsToday = scanRecord.id && AppState.todayScans.some(r => r && r.id === scanRecord.id);
+    if (!existsToday) {
+      AppState.todayScans.unshift(scanRecord);
     }
+    const existsRecent = scanRecord.id && AppState.recentScans.some(r => r && r.id === scanRecord.id);
+    if (!existsRecent) {
+      AppState.recentScans.unshift(scanRecord);
+      if (AppState.recentScans.length > 30) AppState.recentScans.pop();
+    }
+  }
+
+  // Guardar un nuevo escaneo de caja solo tras confirmación atómica (o cola offline si no hay red)
+  async recordScan(scanRecord) {
+    if (AppState.supabaseConnected && AppState.supabaseClient) {
+      const pushRes = await this.pushScanToSupabase(scanRecord);
+      if (pushRes.status === 'duplicate') {
+        return { status: 'duplicate', inserted: false, record: null, reason: pushRes.reason };
+      }
+      if (pushRes.status === 'inserted') {
+        const persistedRecord = pushRes.record || scanRecord;
+        this._commitLocalScanRecord(persistedRecord);
+        return { status: 'inserted', inserted: true, record: persistedRecord };
+      }
+      // Falla de red/transitoria: guardar en memoria y encolar en IndexedDB para sincronizar luego
+      this._commitLocalScanRecord(scanRecord);
+      this.enqueueScanForSync(scanRecord);
+      return { status: 'queued_offline', inserted: true, record: scanRecord };
+    }
+
+    // Sin conexión a Supabase: encolar localmente
+    this._commitLocalScanRecord(scanRecord);
+    this.enqueueScanForSync(scanRecord);
+    return { status: 'queued_offline', inserted: true, record: scanRecord };
   }
 
   enqueueScanForSync(scanRecord) {
@@ -5221,32 +5234,100 @@ class DatabaseEngine {
     return res;
   }
 
+  buildAtomicRpcParams(payload) {
+    return {
+      p_empleado_id: payload.empleado_id || null,
+      p_codigo_barra_leido: payload.codigo_barra_leido || '',
+      p_codigo_empleado_extraido: payload.codigo_empleado_extraido || null,
+      p_codigo_calidad: payload.codigo_calidad || '1',
+      p_nombre_calidad: payload.nombre_calidad || 'Categoría 1',
+      p_codigo_tipo_caja: payload.codigo_tipo_caja || '10KG',
+      p_nombre_tipo_caja: payload.nombre_tipo_caja || 'Caja 10 kgs.',
+      p_numero_correlativo: payload.numero_correlativo || null,
+      p_empleado_nombre_snapshot: payload.empleado_nombre_snapshot || 'Empacador',
+      p_tarifa_aplicada: payload.tarifa_aplicada !== undefined ? payload.tarifa_aplicada : 0,
+      p_fecha_hora: payload.fecha_hora || new Date().toISOString(),
+      p_fecha_dia: payload.fecha_dia || getLocalDateString(),
+      p_turno: payload.turno || 'Mañana',
+      p_linea_empaque: payload.linea_empaque || 'Línea 1',
+      p_origen_dispositivo: payload.origen_dispositivo || 'Pistola USB'
+    };
+  }
+
   async pushScanToSupabase(scanRecord) {
     if (!AppState.supabaseConnected || !AppState.supabaseClient) {
       this.updateSyncBadge(false);
-      return false;
+      return { status: 'error', inserted: false, record: scanRecord };
     }
 
     try {
       const payload = this.buildSupabasePayload(scanRecord);
-      const { data, error } = await this.insertRecordsWithFallback([payload], true);
+      let rpcFallbackNeeded = typeof AppState.supabaseClient.rpc !== 'function';
 
-      if (error) {
-        console.error('Error insertando escaneo en Supabase:', error);
-        throw error;
+      if (!rpcFallbackNeeded) {
+        const { data, error } = await AppState.supabaseClient.rpc(
+          'registrar_caja_atomica',
+          this.buildAtomicRpcParams(payload)
+        );
+
+        if (error) {
+          const msg = String(error.message || '').toLowerCase();
+          if (error.code === 'PGRST202' || error.code === '42883' || msg.includes('registrar_caja_atomica')) {
+            rpcFallbackNeeded = true;
+          } else if (error.code === '23505') {
+            this.updateSyncBadge(true);
+            return { status: 'duplicate', inserted: false, record: null, reason: 'unique_violation' };
+          } else {
+            throw error;
+          }
+        } else {
+          const rpcRes = Array.isArray(data) ? data[0] : data;
+          if (rpcRes && typeof rpcRes.inserted === 'boolean') {
+            if (!rpcRes.inserted) {
+              console.log('ℹ️ Lectura duplicada ignorada atómicamente por PostgreSQL:', scanRecord.codigo_barra_leido);
+              this.updateSyncBadge(true);
+              return { status: 'duplicate', inserted: false, record: null, reason: rpcRes.reason || 'duplicate_conflict' };
+            }
+            if (rpcRes.record && typeof rpcRes.record === 'object') {
+              Object.assign(scanRecord, rpcRes.record, {
+                calibre: scanRecord.calibre || '',
+                nombre_calibre: scanRecord.nombre_calibre || '',
+                es_prueba: !!scanRecord.es_prueba
+              });
+            }
+            console.log('✅ Escaneo persistido atómicamente en Supabase:', scanRecord.codigo_barra_leido);
+            this.updateSyncBadge(true);
+            return { status: 'inserted', inserted: true, record: scanRecord };
+          }
+          rpcFallbackNeeded = true;
+        }
       }
 
-      if (data && data[0] && data[0].id) {
-        scanRecord.id = data[0].id;
+      if (rpcFallbackNeeded) {
+        const { data, error } = await this.insertRecordsWithFallback([payload], true);
+        if (error) {
+          if (error.code === '23505') {
+            this.updateSyncBadge(true);
+            return { status: 'duplicate', inserted: false, record: null, reason: 'unique_violation' };
+          }
+          console.error('Error insertando escaneo en Supabase:', error);
+          throw error;
+        }
+        if (data && data[0]) {
+          Object.assign(scanRecord, data[0], {
+            calibre: scanRecord.calibre || '',
+            nombre_calibre: scanRecord.nombre_calibre || '',
+            es_prueba: !!scanRecord.es_prueba
+          });
+        }
+        console.log('✅ Escaneo persistido en Supabase en tiempo real:', scanRecord.codigo_barra_leido);
+        this.updateSyncBadge(true);
+        return { status: 'inserted', inserted: true, record: scanRecord };
       }
-
-      console.log('✅ Escaneo persistido en Supabase en tiempo real:', scanRecord.codigo_barra_leido);
-      this.updateSyncBadge(true);
-      return true;
     } catch (e) {
       console.warn('Error subiendo escaneo a Supabase (reintentará en segundo plano):', e);
       this.updateSyncBadge(false);
-      return false;
+      return { status: 'error', inserted: false, record: scanRecord, error: e };
     }
   }
 
@@ -5330,17 +5411,37 @@ class DatabaseEngine {
             const chunk = pendingItems.slice(i, i + BATCH_SIZE);
             const payloads = chunk.map(item => this.buildSupabasePayload(item));
             const { error } = await this.insertRecordsWithFallback(payloads, false);
-            if (error) {
-              console.warn('Error en batch sync (lote ' + (Math.floor(i / BATCH_SIZE) + 1) + '):', error);
-              allOk = false;
-              break;
+            if (!error) {
+              // Eliminar solo el lote ya confirmado en Supabase
+              const delTx = this.db.transaction(['scans_queue'], 'readwrite');
+              const delStore = delTx.objectStore('scans_queue');
+              chunk.forEach(item => {
+                if (item.local_id !== undefined) delStore.delete(item.local_id);
+              });
+              continue;
             }
-            // Eliminar solo el lote ya confirmado en Supabase
-            const delTx = this.db.transaction(['scans_queue'], 'readwrite');
-            const delStore = delTx.objectStore('scans_queue');
-            chunk.forEach(item => {
-              if (item.local_id !== undefined) delStore.delete(item.local_id);
-            });
+
+            if (error.code === '23505') {
+              // Al menos una caja del lote ya existe en Supabase: reintentar ítem por ítem de forma atómica
+              for (const item of chunk) {
+                const res = await this.pushScanToSupabase(item);
+                if (res.status === 'inserted' || res.status === 'duplicate') {
+                  if (item.local_id !== undefined) {
+                    const delTx = this.db.transaction(['scans_queue'], 'readwrite');
+                    delTx.objectStore('scans_queue').delete(item.local_id);
+                  }
+                } else {
+                  allOk = false;
+                  break;
+                }
+              }
+              if (!allOk) break;
+              continue;
+            }
+
+            console.warn('Error en batch sync (lote ' + (Math.floor(i / BATCH_SIZE) + 1) + '):', error);
+            allOk = false;
+            break;
           }
 
           this.updateSyncBadge(allOk);
@@ -5378,6 +5479,9 @@ class DatabaseEngine {
             this._realtimeTodayTimer = setTimeout(() => {
               console.log('⚡ Realtime: sincronizando escaneos de hoy tras cambios:', payload?.eventType);
               this.loadTodayScans(false);
+              if (AppState.activeTab === 'tab-box-history' && typeof BoxHistoryManager !== 'undefined' && BoxHistoryManager.currentPage === 1) {
+                BoxHistoryManager.loadPage(1, { silent: true });
+              }
             }, 1000);
           }
         )
@@ -5643,20 +5747,20 @@ function dismissDuplicateAlertModal() {
 //    Estructura: [4d Personal][2d Calidad: 01 Primera, 02 Segunda, 03 Araña]
 //    Sin duplicados bloqueados en la jornada: respeta la Tolerancia Anti-Duplicado (Segundos)
 // ==============================================================================
-function handleBarcodeScanned(barcode, options = {}) {
+const IN_FLIGHT_PICKING_BOX_IDS = new Set();
+if (typeof window !== 'undefined') window.IN_FLIGHT_PICKING_BOX_IDS = IN_FLIGHT_PICKING_BOX_IDS;
+
+async function handleBarcodeScanned(barcode, options = {}) {
   if (!options._fromBurst && typeof MultiZoneScannerManager !== 'undefined') {
     const burstTokens = MultiZoneScannerManager.parseBurst(barcode);
     if (burstTokens.length > 1 || (burstTokens.length === 1 && (burstTokens[0].zoneId || burstTokens[0].unknownPrefix) && !options.zoneId)) {
-      burstTokens.forEach(tok => {
-        handleBarcodeScanned(tok.cleanCode, {
-          ...options,
-          _fromBurst: true,
-          _parsedToken: tok,
-          zoneId: options.zoneId || tok.zoneId,
-          scannerId: options.scannerId || tok.scannerId
-        });
-      });
-      return;
+      return Promise.all(burstTokens.map(tok => handleBarcodeScanned(tok.cleanCode, {
+        ...options,
+        _fromBurst: true,
+        _parsedToken: tok,
+        zoneId: options.zoneId || tok.zoneId,
+        scannerId: options.scannerId || tok.scannerId
+      })));
     }
   }
 
@@ -5667,235 +5771,249 @@ function handleBarcodeScanned(barcode, options = {}) {
     AudioPlayer.playErrorBeep();
     triggerHeroFlash('error', barcode, `Prefijo desconocido: ${rawToken.unknownPrefix}`, null, 0, 0, currentDate);
     showToast(`⚠️ Prefijo desconocido "${rawToken.unknownPrefix}". Configurá un prefijo válido (1L1–3R2 o S1–S12).`, 'warning');
-    return;
+    return { status: 'unknown_prefix' };
   }
-  const cleanCode = String(rawToken ? rawToken.cleanCode : (barcode || '')).trim().replace(/[^0-9a-zA-Z]/g, '');
-  if (!cleanCode) return;
+  const cleanCode = String(rawToken ? rawToken.cleanCode : (barcode || '')).trim().replace(/[^0-9a-zA-Z]/g, '').toUpperCase();
+  if (!cleanCode) return { status: 'ignored_empty' };
 
   // Si el administrativo tiene abierto el modal de Control de Peso / Devolución, derivar ahí el escaneo
   if (!options.isManual && typeof BoxReturnManager !== 'undefined' && BoxReturnManager.isOpen()) {
     BoxReturnManager.lookupBarcode(cleanCode);
-    return;
+    return { status: 'routed_box_return' };
   }
 
-  // Resolver Zona de Marcado (Zona 1/2/3), Escáner (1..6) y Clave Anti-Duplicado por Zona
-  const resolved = (typeof MultiZoneScannerManager !== 'undefined')
-    ? MultiZoneScannerManager.resolveZoneForScan(rawToken, cleanCode, now, options)
-    : {
-        zoneId: 'zona_1',
-        zoneName: APP_CONFIG.LINEA_EMPAQUE,
-        scannerId: 1,
-        deviceLabel: options.origenDispositivo || 'Pistola USB Inalámbrica',
-        hadExplicitZone: false,
-        autoRouted: false,
-        dedupScopeKey: `zona_1__${cleanCode}`
-      };
-
-  // Si el modal de alerta previa estaba en pantalla, descartarlo
-  dismissDuplicateAlertModal();
-
-  // 1. PARSEAR ESTRUCTURA CONFIGURABLE (Por defecto: [1d Calidad][2d Calibre][4d Empacador][4d Correlativo])
-  const parsed = parseVeteBarcode(cleanCode);
-
-  // 2. FILTRO ANTI-DUPLICADO POR REBOTE EN MILISEGUNDOS (INDEPENDIENTE POR ZONA / ESCÁNER)
-  const configuredTolMs = (typeof APP_CONFIG.TOLERANCIA_DUPLICADO_MS === 'number' && !isNaN(APP_CONFIG.TOLERANCIA_DUPLICADO_MS) && APP_CONFIG.TOLERANCIA_DUPLICADO_MS >= 0)
-    ? APP_CONFIG.TOLERANCIA_DUPLICADO_MS
-    : 2000;
-  const effectiveTolMs = APP_CONFIG.MODO_PRUEBA ? 350 : configuredTolMs;
-  const dupInfo = (typeof MultiZoneScannerManager !== 'undefined')
-    ? MultiZoneScannerManager.isDuplicate(resolved.dedupScopeKey, now, effectiveTolMs)
-    : { blocked: false, elapsedMs: 99999, remainingMs: 0, elapsedSec: '99', remainingSec: '0', toleranceMs: effectiveTolMs };
-
-  if (!options.ignoreDuplicate && dupInfo.blocked) {
-    if (APP_CONFIG.MODO_PRUEBA) {
-      return;
-    }
-    const quietGalpon = isGalponQuietDuplicateMode();
-    AudioPlayer.playDuplicateAlertSound();
-    if (typeof MultiZoneScannerManager !== 'undefined') {
-      MultiZoneScannerManager.notifyZoneResult(resolved.zoneId, resolved.scannerId, 'duplicate');
-    }
-    const tolLabel = dupInfo.toleranceMs < 1000 ? `${dupInfo.toleranceMs}ms` : `${(dupInfo.toleranceMs / 1000).toFixed(1)}s`;
-    const remainLabel = dupInfo.remainingMs < 1000 ? `${dupInfo.remainingMs}ms` : `${dupInfo.remainingSec}s`;
-    triggerHeroFlash('duplicate', cleanCode, `Rebote bloqueado en ${resolved.zoneName} (hace ${dupInfo.elapsedSec}s)`, null, 0, 0, currentDate, parsed, resolved);
-    if (!quietGalpon) {
-      showToast(`⚠️ ${resolved.zoneName} (${tolLabel}): Espera ${remainLabel} para repetir ${cleanCode} en esa zona.`, 'warning');
-    }
-    return;
+  // NIVEL 1: Bloqueo inmediato y sincrónico en memoria compartido entre todos los escáneres
+  // Se agrega el ID antes de cualquier operación asincrónica y se libera siempre en finally.
+  const todayDia = getLocalDateString(currentDate);
+  const boxLockKey = `${todayDia}::${cleanCode}`;
+  if (!options.ignoreDuplicate && IN_FLIGHT_PICKING_BOX_IDS.has(boxLockKey)) {
+    return { status: 'ignored_in_flight', boxId: cleanCode };
   }
+  IN_FLIGHT_PICKING_BOX_IDS.add(boxLockKey);
 
-  // 2B. VALIDAR CALIDAD Y CALIBRE CONFIGURADOS (salvo en Modo Prueba)
-  if (!APP_CONFIG.MODO_PRUEBA && !parsed.isValid) {
-    AudioPlayer.playErrorBeep();
-    if (parsed.invalidQuality) {
-      triggerHeroFlash('error', cleanCode, `Calidad "${parsed.barcodeQualityCode}" no configurada (${resolved.zoneName})`, null, 0, 0, currentDate, parsed, resolved);
-      showToast(`❌ Calidad "${parsed.barcodeQualityCode}" no configurada en el catálogo.`, 'error');
-      return;
+  try {
+    // Resolver Zona de Marcado (Zona 1/2/3), Escáner y Clave Anti-Duplicado
+    const resolved = (typeof MultiZoneScannerManager !== 'undefined')
+      ? MultiZoneScannerManager.resolveZoneForScan(rawToken, cleanCode, now, options)
+      : {
+          zoneId: 'zona_1',
+          zoneName: APP_CONFIG.LINEA_EMPAQUE,
+          scannerId: 1,
+          deviceLabel: options.origenDispositivo || 'Pistola USB Inalámbrica',
+          hadExplicitZone: false,
+          autoRouted: false,
+          dedupScopeKey: `zona_1__${cleanCode}`
+        };
+
+    // Si el modal de alerta previa estaba en pantalla, descartarlo
+    dismissDuplicateAlertModal();
+
+    // 1. PARSEAR ESTRUCTURA CONFIGURABLE (Por defecto: [1d Calidad][2d Calibre][4d Empacador][4d Correlativo])
+    const parsed = parseVeteBarcode(cleanCode);
+
+    // 2. FILTRO ANTI-DUPLICADO POR REBOTE DE SENSORES EN MILISEGUNDOS (IGNORAR SILENCIOSAMENTE)
+    const configuredTolMs = (typeof APP_CONFIG.TOLERANCIA_DUPLICADO_MS === 'number' && !isNaN(APP_CONFIG.TOLERANCIA_DUPLICADO_MS) && APP_CONFIG.TOLERANCIA_DUPLICADO_MS >= 0)
+      ? APP_CONFIG.TOLERANCIA_DUPLICADO_MS
+      : 2000;
+    const effectiveTolMs = APP_CONFIG.MODO_PRUEBA ? 350 : configuredTolMs;
+    const dupInfo = (typeof MultiZoneScannerManager !== 'undefined')
+      ? MultiZoneScannerManager.isDuplicate(resolved.dedupScopeKey, now, effectiveTolMs)
+      : { blocked: false, elapsedMs: 99999, remainingMs: 0, elapsedSec: '99', remainingSec: '0', toleranceMs: effectiveTolMs };
+
+    if (!options.ignoreDuplicate && dupInfo.blocked) {
+      // Nivel 3: Las doble lecturas de sensores se ignoran silenciosamente sin sonidos ni alertas
+      return { status: 'duplicate', reason: 'sensor_debounce', boxId: cleanCode };
     }
-    if (parsed.invalidCalibre) {
-      const validCals = PickingCatalogConfig.getActiveCalibres().map(c => c.numeric).join(', ');
-      triggerHeroFlash('error', cleanCode, `Calibre "${parsed.calibreCode}" fuera de catálogo (${resolved.zoneName})`, null, 0, 0, currentDate, parsed, resolved);
-      showToast(`❌ Calibre "${parsed.calibreCode}" no permitido. Habilitados: ${validCals}.`, 'error');
-      return;
+
+    // 2B. VALIDAR CALIDAD Y CALIBRE CONFIGURADOS (salvo en Modo Prueba)
+    if (!APP_CONFIG.MODO_PRUEBA && !parsed.isValid) {
+      AudioPlayer.playErrorBeep();
+      if (parsed.invalidQuality) {
+        triggerHeroFlash('error', cleanCode, `Calidad "${parsed.barcodeQualityCode}" no configurada (${resolved.zoneName})`, null, 0, 0, currentDate, parsed, resolved);
+        showToast(`❌ Calidad "${parsed.barcodeQualityCode}" no configurada en el catálogo.`, 'error');
+        return { status: 'invalid_quality', boxId: cleanCode };
+      }
+      if (parsed.invalidCalibre) {
+        const validCals = PickingCatalogConfig.getActiveCalibres().map(c => c.numeric).join(', ');
+        triggerHeroFlash('error', cleanCode, `Calibre "${parsed.calibreCode}" fuera de catálogo (${resolved.zoneName})`, null, 0, 0, currentDate, parsed, resolved);
+        showToast(`❌ Calibre "${parsed.calibreCode}" no permitido. Habilitados: ${validCals}.`, 'error');
+        return { status: 'invalid_calibre', boxId: cleanCode };
+      }
+      const expLen = PickingCatalogConfig.getExpectedLength();
+      triggerHeroFlash('error', cleanCode, `Formato de código inválido (${cleanCode.length}d, esperado ${expLen}d)`, null, 0, 0, currentDate, parsed, resolved);
+      showToast(`❌ Formato inválido (${cleanCode.length} dígitos). Esperado: ${expLen} dígitos o Modo Prueba.`, 'error');
+      return { status: 'invalid_format', boxId: cleanCode };
     }
-    const expLen = PickingCatalogConfig.getExpectedLength();
-    triggerHeroFlash('error', cleanCode, `Formato de código inválido (${cleanCode.length}d, esperado ${expLen}d)`, null, 0, 0, currentDate, parsed, resolved);
-    showToast(`❌ Formato inválido (${cleanCode.length} dígitos). Esperado: ${expLen} dígitos o Modo Prueba.`, 'error');
-    return;
-  }
 
-  // 3. IDENTIFICAR AL EMPLEADO ASOCIADO (4 dígitos configurables)
-  let matchedEmployee = AppState.employees.find(emp => {
-    const empCodeNorm = String(emp.codigo_empleado || '').trim().toUpperCase();
-    const targetNorm = String(parsed.empCode || '').trim().toUpperCase();
-    const targetDigits = targetNorm.replace(/\D/g, '');
-    const empDigits = empCodeNorm.replace(/\D/g, '');
-    return empCodeNorm === targetNorm || 
-           empCodeNorm === `BAC-${targetNorm}` ||
-           (empDigits && targetDigits && empDigits.padStart(4, '0') === targetDigits.padStart(4, '0')) ||
-           (emp.nombre_completo && emp.nombre_completo.toUpperCase().includes(targetNorm));
-  });
+    // 3. IDENTIFICAR AL EMPLEADO ASOCIADO (4 dígitos configurables)
+    let matchedEmployee = AppState.employees.find(emp => {
+      const empCodeNorm = String(emp.codigo_empleado || '').trim().toUpperCase();
+      const targetNorm = String(parsed.empCode || '').trim().toUpperCase();
+      const targetDigits = targetNorm.replace(/\D/g, '');
+      const empDigits = empCodeNorm.replace(/\D/g, '');
+      return empCodeNorm === targetNorm || 
+             empCodeNorm === `BAC-${targetNorm}` ||
+             (empDigits && targetDigits && empDigits.padStart(4, '0') === targetDigits.padStart(4, '0')) ||
+             (emp.nombre_completo && emp.nombre_completo.toUpperCase().includes(targetNorm));
+    });
 
-  // Fallback de búsqueda amplia solo si no tiene formato estructurado exacto
-  if (!matchedEmployee && !parsed.isConfigurableFormat) {
-    matchedEmployee = AppState.employees.find(emp => 
-      cleanCode.toUpperCase().startsWith(String(emp.codigo_empleado).toUpperCase()) ||
-      String(emp.codigo_empleado).toUpperCase().startsWith(parsed.empCode.toUpperCase())
-    );
-  }
-
-  // 4. MODO DE PRUEBA: Si no coincide ningún empleado, auto-asignar para aceptar CUALQUIER código
-  if (!matchedEmployee && APP_CONFIG.MODO_PRUEBA) {
-    if (options.preferredEmpCode) {
-      matchedEmployee = (AppState.employees && AppState.employees.find(emp =>
-        String(emp.codigo_empleado || '').trim().toUpperCase() === String(options.preferredEmpCode).trim().toUpperCase()
-      )) || null;
+    // Fallback de búsqueda amplia solo si no tiene formato estructurado exacto
+    if (!matchedEmployee && !parsed.isConfigurableFormat) {
+      matchedEmployee = AppState.employees.find(emp => 
+        cleanCode.toUpperCase().startsWith(String(emp.codigo_empleado).toUpperCase()) ||
+        String(emp.codigo_empleado).toUpperCase().startsWith(parsed.empCode.toUpperCase())
+      );
     }
+
+    // 4. MODO DE PRUEBA: Si no coincide ningún empleado, auto-asignar para aceptar CUALQUIER código
+    if (!matchedEmployee && APP_CONFIG.MODO_PRUEBA) {
+      if (options.preferredEmpCode) {
+        matchedEmployee = (AppState.employees && AppState.employees.find(emp =>
+          String(emp.codigo_empleado || '').trim().toUpperCase() === String(options.preferredEmpCode).trim().toUpperCase()
+        )) || null;
+      }
+      if (!matchedEmployee) {
+        matchedEmployee = (AppState.employees && AppState.employees.find(emp => emp.activo !== false)) ||
+                          (INITIAL_FALLBACK_EMPLOYEES && INITIAL_FALLBACK_EMPLOYEES[0]) || {
+                            id: '49280d93-4242-465b-91c3-bca5c911dfa8',
+                            codigo_empleado: '0101',
+                            nombre_completo: 'Juan Carlos Mendoza (Modo Prueba)',
+                            tarifa_personalizada: 150.00,
+                            activo: true
+                          };
+      }
+      parsed.empCode = matchedEmployee.codigo_empleado || options.preferredEmpCode || '0101';
+    }
+
+    // 5. CASO: EMPLEADO DESCONOCIDO
     if (!matchedEmployee) {
-      matchedEmployee = (AppState.employees && AppState.employees.find(emp => emp.activo !== false)) ||
-                        (INITIAL_FALLBACK_EMPLOYEES && INITIAL_FALLBACK_EMPLOYEES[0]) || {
-                          id: '49280d93-4242-465b-91c3-bca5c911dfa8',
-                          codigo_empleado: '0101',
-                          nombre_completo: 'Juan Carlos Mendoza (Modo Prueba)',
-                          tarifa_personalizada: 150.00,
-                          activo: true
-                        };
+      AudioPlayer.playErrorBeep();
+      triggerHeroFlash('error', cleanCode, `Empleado "${parsed.empCode}" no registrado (${resolved.zoneName})`, null, 0, 0, currentDate, parsed, resolved);
+      showToast(`❌ Empleado "${parsed.empCode}" no registrado en ${resolved.zoneName} (Código: ${cleanCode}). Activá el 'Modo Prueba' para aceptar cualquier código.`, 'error');
+      return { status: 'unknown_employee', boxId: cleanCode };
     }
-    parsed.empCode = matchedEmployee.codigo_empleado || options.preferredEmpCode || '0101';
-  }
 
-  // 5. CASO: EMPLEADO DESCONOCIDO
-  if (!matchedEmployee) {
-    AudioPlayer.playErrorBeep();
-    triggerHeroFlash('error', cleanCode, `Empleado "${parsed.empCode}" no registrado (${resolved.zoneName})`, null, 0, 0, currentDate, parsed, resolved);
-    showToast(`❌ Empleado "${parsed.empCode}" no registrado en ${resolved.zoneName} (Código: ${cleanCode}). Activá el 'Modo Prueba' para aceptar cualquier código.`, 'error');
-    return;
-  }
-
-  // 6. CASO: EMPLEADO INACTIVO
-  if (matchedEmployee.activo === false) {
-    AudioPlayer.playErrorBeep();
-    triggerHeroFlash('error', cleanCode, `Empleado inactivo: ${matchedEmployee.nombre_completo}`, matchedEmployee, 0, 0, currentDate, parsed, resolved);
-    showToast(`⚠️ El empleado ${matchedEmployee.nombre_completo} está marcado como INACTIVO.`, 'warning');
-    return;
-  }
-
-  // 6B. CONTROL DE DUPLICIDAD POR EMPACADOR + CORRELATIVO
-  if (!APP_CONFIG.MODO_PRUEBA && !options.ignoreDuplicate && parsed.correlativo) {
-    const dupCorrRecord = PickingCatalogConfig.findDuplicateCorrelativo(parsed.empCode, parsed.correlativo);
-    if (dupCorrRecord) {
-      const quietGalpon = isGalponQuietDuplicateMode();
-      AudioPlayer.playDuplicateAlertSound();
-      if (typeof MultiZoneScannerManager !== 'undefined') {
-        MultiZoneScannerManager.notifyZoneResult(resolved.zoneId, resolved.scannerId, 'duplicate');
-      }
-      if (!quietGalpon) {
-        showDuplicateAlertModal(cleanCode, dupCorrRecord, parsed);
-        showToast(`🚫 Duplicado bloqueado: ${matchedEmployee.nombre_completo} (${parsed.empCode}) ya registró el correlativo #${parsed.correlativo}.`, 'error');
-      }
-      triggerHeroFlash('duplicate', cleanCode, `Correlativo #${parsed.correlativo} duplicado para ${matchedEmployee.nombre_completo}`, matchedEmployee, 0, 0, currentDate, parsed, resolved);
-      return;
+    // 6. CASO: EMPLEADO INACTIVO
+    if (matchedEmployee.activo === false) {
+      AudioPlayer.playErrorBeep();
+      triggerHeroFlash('error', cleanCode, `Empleado inactivo: ${matchedEmployee.nombre_completo}`, matchedEmployee, 0, 0, currentDate, parsed, resolved);
+      showToast(`⚠️ El empleado ${matchedEmployee.nombre_completo} está marcado como INACTIVO.`, 'warning');
+      return { status: 'inactive_employee', boxId: cleanCode };
     }
+
+    // 6B. CONTROL LOCAL EN MEMORIA DE DUPLICIDAD POR EMPACADOR + CORRELATIVO (SOLO SILENCIOSO EN SENSORES)
+    if (!APP_CONFIG.MODO_PRUEBA && !options.ignoreDuplicate && parsed.correlativo) {
+      const dupCorrRecord = PickingCatalogConfig.findDuplicateCorrelativo(parsed.empCode, parsed.correlativo);
+      if (dupCorrRecord) {
+        if (options.isManual && !isGalponQuietDuplicateMode()) {
+          AudioPlayer.playDuplicateAlertSound();
+          showDuplicateAlertModal(cleanCode, dupCorrRecord, parsed);
+          showToast(`🚫 Duplicado bloqueado: ${matchedEmployee.nombre_completo} (${parsed.empCode}) ya registró el correlativo #${parsed.correlativo}.`, 'error');
+          triggerHeroFlash('duplicate', cleanCode, `Correlativo #${parsed.correlativo} duplicado para ${matchedEmployee.nombre_completo}`, matchedEmployee, 0, 0, currentDate, parsed, resolved);
+        }
+        return { status: 'duplicate', reason: 'correlativo_guard', boxId: cleanCode };
+      }
+    }
+
+    // Calcular tarifa para este empleado
+    const appliedRate = (matchedEmployee.tarifa_personalizada && matchedEmployee.tarifa_personalizada > 0)
+      ? parseFloat(matchedEmployee.tarifa_personalizada)
+      : APP_CONFIG.TARIFA_BASE;
+
+    // Determinar turno actual según la hora
+    const currentHour = currentDate.getHours();
+    let turno = 'Mañana';
+    if (currentHour >= 14 && currentHour < 22) turno = 'Tarde';
+    else if (currentHour >= 22 || currentHour < 6) turno = 'Noche';
+
+    const newRecord = {
+      id: 'scan_' + now + '_' + Math.random().toString(36).substr(2, 5),
+      empleado_id: matchedEmployee.id,
+      codigo_barra_leido: cleanCode || barcode,
+      codigo_empleado_extraido: parsed.empCode,
+      codigo_calidad: parsed.qualityCode,
+      nombre_calidad: parsed.calidadNombre,
+      calibre: parsed.calibreCode || '',
+      nombre_calibre: parsed.calibreLabel || '',
+      codigo_tipo_caja: parsed.boxTypeCode,
+      nombre_tipo_caja: parsed.tipoCajaNombre,
+      empleado_nombre_snapshot: matchedEmployee.nombre_completo,
+      tarifa_aplicada: appliedRate,
+      fecha_hora: currentDate.toISOString(),
+      fecha_dia: todayDia,
+      turno: turno,
+      linea_empaque: resolved.zoneName,
+      origen_dispositivo: resolved.deviceLabel,
+      numero_correlativo: parsed.correlativo || '',
+      es_prueba: !!APP_CONFIG.MODO_PRUEBA
+    };
+
+    // NIVEL 2: Inserción atómica en PostgreSQL (ON CONFLICT DO NOTHING, sin SELECT previo).
+    // Contadores, estadísticas, sonido y UI se ejecutan ÚNICAMENTE si la inserción es exitosa.
+    const saveResult = await DB.recordScan(newRecord);
+    if (!saveResult || !saveResult.inserted) {
+      // Nivel 3: Si otra línea o sesión registró la caja primero, ignorar silenciosamente sin sonidos ni alertas
+      return {
+        status: 'duplicate',
+        reason: (saveResult && saveResult.reason) || 'atomic_conflict',
+        boxId: cleanCode
+      };
+    }
+
+    const persistedRecord = saveResult.record || newRecord;
+
+    // 7. REGISTRO CONFIRMADO: ACTUALIZAR ESTADÍSTICAS, CONTADORES, SONIDO E INTERFAZ
+    AudioPlayer.playSuccessBeep();
+    if (typeof MultiZoneScannerManager !== 'undefined') {
+      MultiZoneScannerManager.markScanned(resolved, cleanCode, now, { empName: matchedEmployee.nombre_completo });
+    } else {
+      AppState.lastScannedTimeByCode[resolved.dedupScopeKey] = now;
+    }
+
+    if (Array.isArray(AppState.historicalScansMeta)) {
+      AppState.historicalScansMeta.unshift(persistedRecord);
+    }
+    if (typeof PickingCatalogConfig !== 'undefined') {
+      PickingCatalogConfig.indexCorrelativoRecord(persistedRecord);
+    }
+    AppState.totalHistoricalScans = (AppState.totalHistoricalScans || 0) + 1;
+    if (matchedEmployee) {
+      if (!AppState.employeeBoxTotals) AppState.employeeBoxTotals = {};
+      if (matchedEmployee.id) AppState.employeeBoxTotals[matchedEmployee.id] = (AppState.employeeBoxTotals[matchedEmployee.id] || 0) + 1;
+      if (parsed.empCode) AppState.employeeBoxTotals[parsed.empCode] = (AppState.employeeBoxTotals[parsed.empCode] || 0) + 1;
+      const empNameKey = (matchedEmployee.nombre_completo || '').toLowerCase().trim();
+      if (empNameKey) AppState.employeeBoxTotals[empNameKey] = (AppState.employeeBoxTotals[empNameKey] || 0) + 1;
+    }
+
+    // Si la caja había sido devuelta por bajo peso, marcar automáticamente su reingreso al volver a pasar
+    if (!APP_CONFIG.MODO_PRUEBA && typeof BoxReturnManager !== 'undefined') {
+      BoxReturnManager.markReenteredIfPending(parsed.empCode, parsed.correlativo, cleanCode, persistedRecord.fecha_hora);
+    }
+
+    // Calcular conteo y acumulado exacto del día de este empleado
+    const empTodayScans = getEmployeeScansToday(matchedEmployee);
+    const empTotalBoxes = empTodayScans.length;
+    const empTotalEarnings = empTodayScans.reduce((sum, s) => sum + (parseFloat(s.tarifa_aplicada) || 0), 0);
+
+    // Actualizar Tarjeta Gigante del Operador con Animación y Zona/Escáner
+    const heroActionText = APP_CONFIG.MODO_PRUEBA
+      ? `🧪 MODO PRUEBA · ${resolved.zoneName.toUpperCase()}`
+      : `CAJA REGISTRADA · ${resolved.zoneName.toUpperCase()}`;
+    triggerHeroFlash('success', cleanCode, heroActionText, matchedEmployee, empTotalBoxes, empTotalEarnings, currentDate, parsed, resolved);
+
+    // Actualizar todos los tableros y KPIs
+    updateAllDashboardStats();
+    renderLiveScansList();
+
+    return {
+      status: saveResult.status || 'inserted',
+      inserted: true,
+      boxId: cleanCode,
+      record: persistedRecord
+    };
+  } finally {
+    IN_FLIGHT_PICKING_BOX_IDS.delete(boxLockKey);
   }
-
-  // 7. REGISTRO EXITOSO: EMITIR BEEP POTENTE INMEDIATAMENTE (< 5ms)
-  AudioPlayer.playSuccessBeep();
-  if (typeof MultiZoneScannerManager !== 'undefined') {
-    MultiZoneScannerManager.markScanned(resolved, cleanCode, now, { empName: matchedEmployee.nombre_completo });
-  } else {
-    AppState.lastScannedTimeByCode[resolved.dedupScopeKey] = now;
-  }
-
-  // Calcular tarifa para este empleado
-  const appliedRate = (matchedEmployee.tarifa_personalizada && matchedEmployee.tarifa_personalizada > 0)
-    ? parseFloat(matchedEmployee.tarifa_personalizada)
-    : APP_CONFIG.TARIFA_BASE;
-
-  // Determinar turno actual según la hora
-  const currentHour = currentDate.getHours();
-  let turno = 'Mañana';
-  if (currentHour >= 14 && currentHour < 22) turno = 'Tarde';
-  else if (currentHour >= 22 || currentHour < 6) turno = 'Noche';
-
-  const newRecord = {
-    id: 'scan_' + now + '_' + Math.random().toString(36).substr(2, 5),
-    empleado_id: matchedEmployee.id,
-    codigo_barra_leido: cleanCode || barcode,
-    codigo_empleado_extraido: parsed.empCode,
-    codigo_calidad: parsed.qualityCode,
-    nombre_calidad: parsed.calidadNombre,
-    calibre: parsed.calibreCode || '',
-    nombre_calibre: parsed.calibreLabel || '',
-    codigo_tipo_caja: parsed.boxTypeCode,
-    nombre_tipo_caja: parsed.tipoCajaNombre,
-    empleado_nombre_snapshot: matchedEmployee.nombre_completo,
-    tarifa_aplicada: appliedRate,
-    fecha_hora: currentDate.toISOString(),
-    fecha_dia: getLocalDateString(currentDate),
-    turno: turno,
-    linea_empaque: resolved.zoneName,
-    origen_dispositivo: resolved.deviceLabel,
-    numero_correlativo: parsed.correlativo || '',
-    es_prueba: !!APP_CONFIG.MODO_PRUEBA
-  };
-
-  if (Array.isArray(AppState.historicalScansMeta)) {
-    AppState.historicalScansMeta.unshift(newRecord);
-  }
-  if (typeof PickingCatalogConfig !== 'undefined') {
-    PickingCatalogConfig.indexCorrelativoRecord(newRecord);
-  }
-  AppState.totalHistoricalScans = (AppState.totalHistoricalScans || 0) + 1;
-  if (matchedEmployee) {
-    if (!AppState.employeeBoxTotals) AppState.employeeBoxTotals = {};
-    if (matchedEmployee.id) AppState.employeeBoxTotals[matchedEmployee.id] = (AppState.employeeBoxTotals[matchedEmployee.id] || 0) + 1;
-    if (parsed.empCode) AppState.employeeBoxTotals[parsed.empCode] = (AppState.employeeBoxTotals[parsed.empCode] || 0) + 1;
-    const empNameKey = (matchedEmployee.nombre_completo || '').toLowerCase().trim();
-    if (empNameKey) AppState.employeeBoxTotals[empNameKey] = (AppState.employeeBoxTotals[empNameKey] || 0) + 1;
-  }
-
-  // Guardar en la base de datos (Supabase + IndexedDB) y actualizar estado
-  DB.recordScan(newRecord);
-
-  // Si la caja había sido devuelta por bajo peso, marcar automáticamente su reingreso al volver a pasar
-  if (!APP_CONFIG.MODO_PRUEBA && typeof BoxReturnManager !== 'undefined') {
-    BoxReturnManager.markReenteredIfPending(parsed.empCode, parsed.correlativo, cleanCode, newRecord.fecha_hora);
-  }
-
-  // Calcular conteo y acumulado exacto del día de este empleado
-  const empTodayScans = getEmployeeScansToday(matchedEmployee);
-  const empTotalBoxes = empTodayScans.length;
-  const empTotalEarnings = empTodayScans.reduce((sum, s) => sum + (parseFloat(s.tarifa_aplicada) || 0), 0);
-
-  // Actualizar Tarjeta Gigante del Operador con Animación y Zona/Escáner
-  const heroActionText = APP_CONFIG.MODO_PRUEBA
-    ? `🧪 MODO PRUEBA · ${resolved.zoneName.toUpperCase()}`
-    : `CAJA REGISTRADA · ${resolved.zoneName.toUpperCase()}`;
-  triggerHeroFlash('success', cleanCode, heroActionText, matchedEmployee, empTotalBoxes, empTotalEarnings, currentDate, parsed, resolved);
-
-  // Actualizar todos los tableros y KPIs
-  updateAllDashboardStats();
-  renderLiveScansList();
 }
 
 // Inicializar el Driver del Lector de Código de Barras
@@ -7678,6 +7796,7 @@ function switchTab(targetTabId) {
   const TAB_META = {
     'tab-scanner': { title: 'Estación Escáner', subtitle: 'Sistema de Registro de Cajas y Liquidación de Destajo' },
     'tab-waste': { title: 'Control de Descarte', subtitle: 'Registro y auditoría de cajas de descarte manual' },
+    'tab-box-history': { title: 'Historial de Cajas', subtitle: 'Listado paginado de cajas registradas con filtros y eliminación (solo administradores)' },
     'tab-dashboard': { title: 'Tablero / Dashboard', subtitle: 'Métricas generales, avances y gráficos de empaque' },
     'tab-employees': { title: 'Padrón de Personal', subtitle: 'Gestión de empacadores y tarifas personalizadas' },
     'tab-labels': { title: 'Etiquetas y Códigos de Barra', subtitle: 'Diseño de etiquetas térmicas por variantes e impresión SCH-TEC' },
@@ -7716,6 +7835,8 @@ function switchTab(targetTabId) {
     }
   } else if (targetTabId === 'tab-waste') {
     if (typeof DescarteManager !== 'undefined') DescarteManager.renderView();
+  } else if (targetTabId === 'tab-box-history') {
+    if (typeof BoxHistoryManager !== 'undefined') BoxHistoryManager.onTabActivated();
   } else if (targetTabId === 'tab-dashboard') {
     DashboardManager.renderView();
   } else if (targetTabId === 'tab-payroll') {
@@ -15558,6 +15679,690 @@ window.PwaInstallManager = PwaInstallManager;
 
 
 // ==============================================================================
+// 9G. MÓDULO: HISTORIAL DE CAJAS (SOLO ADMINISTRADORES, PAGINADO DE 12 EN 12)
+// ==============================================================================
+const BoxHistoryManager = {
+  PAGE_SIZE: 12,
+  initialized: false,
+  currentPage: 1,
+  totalCount: 0,
+  rows: [],
+  selectedIds: new Set(),
+  _searchTimer: null,
+  _requestSeq: 0,
+  _isLoading: false,
+
+  filters: {
+    search: '',
+    dateFrom: '',
+    dateTo: '',
+    quality: '',
+    calibre: '',
+    envase: '',
+    turno: '',
+    linea: ''
+  },
+
+  canAccess() {
+    return Boolean(AppState.currentUser && isAdminLikeRole(AppState.currentUser.rol));
+  },
+
+  init() {
+    if (this.initialized) return;
+    this.initialized = true;
+
+    const searchInput = document.getElementById('boxHistorySearchEmp');
+    const clearSearchBtn = document.getElementById('btnBoxHistoryClearSearch');
+    const dateFromEl = document.getElementById('boxHistoryDateFrom');
+    const dateToEl = document.getElementById('boxHistoryDateTo');
+    const qualityEl = document.getElementById('boxHistoryFilterQuality');
+    const calibreEl = document.getElementById('boxHistoryFilterCalibre');
+    const envaseEl = document.getElementById('boxHistoryFilterEnvase');
+    const turnoEl = document.getElementById('boxHistoryFilterTurno');
+    const lineaEl = document.getElementById('boxHistoryFilterLinea');
+    const btnRefresh = document.getElementById('btnBoxHistoryRefresh');
+    const btnReset = document.getElementById('btnBoxHistoryResetFilters');
+    const selectAllEl = document.getElementById('boxHistorySelectAll');
+    const btnClearSel = document.getElementById('btnBoxHistoryClearSelection');
+    const btnDeleteSel = document.getElementById('btnBoxHistoryDeleteSelected');
+
+    if (searchInput) {
+      searchInput.addEventListener('input', () => {
+        const val = searchInput.value.trim();
+        this.filters.search = val;
+        if (clearSearchBtn) clearSearchBtn.style.display = val ? 'inline-flex' : 'none';
+        clearTimeout(this._searchTimer);
+        this._searchTimer = setTimeout(() => {
+          this.loadPage(1);
+        }, 300);
+      });
+    }
+
+    if (clearSearchBtn && searchInput) {
+      clearSearchBtn.addEventListener('click', () => {
+        searchInput.value = '';
+        this.filters.search = '';
+        clearSearchBtn.style.display = 'none';
+        this.loadPage(1);
+        searchInput.focus();
+      });
+    }
+
+    const bindFilter = (el, key) => {
+      if (!el) return;
+      el.addEventListener('change', () => {
+        this.filters[key] = el.value;
+        this.loadPage(1);
+      });
+    };
+
+    bindFilter(dateFromEl, 'dateFrom');
+    bindFilter(dateToEl, 'dateTo');
+    bindFilter(qualityEl, 'quality');
+    bindFilter(calibreEl, 'calibre');
+    bindFilter(envaseEl, 'envase');
+    bindFilter(turnoEl, 'turno');
+    bindFilter(lineaEl, 'linea');
+
+    if (btnRefresh) {
+      btnRefresh.addEventListener('click', () => this.loadPage(this.currentPage));
+    }
+
+    if (btnReset) {
+      btnReset.addEventListener('click', () => this.resetFilters());
+    }
+
+    if (selectAllEl) {
+      selectAllEl.addEventListener('change', () => {
+        const checked = selectAllEl.checked;
+        this.rows.forEach(r => {
+          if (!r || !r.id) return;
+          if (checked) this.selectedIds.add(String(r.id));
+          else this.selectedIds.delete(String(r.id));
+        });
+        this.syncCheckboxesUI();
+      });
+    }
+
+    if (btnClearSel) {
+      btnClearSel.addEventListener('click', () => {
+        this.selectedIds.clear();
+        this.syncCheckboxesUI();
+      });
+    }
+
+    if (btnDeleteSel) {
+      btnDeleteSel.addEventListener('click', () => this.deleteSelected());
+    }
+
+    this.syncFilterOptions();
+  },
+
+  onTabActivated() {
+    if (!this.canAccess()) {
+      showToast('Acceso restringido: solo los administradores pueden ver el Historial de Cajas.', 'warning');
+      switchTab('tab-scanner');
+      return;
+    }
+    this.syncFilterOptions();
+    this.loadPage(this.currentPage || 1);
+  },
+
+  syncFilterOptions() {
+    // 1. Calidades
+    const qualityEl = document.getElementById('boxHistoryFilterQuality');
+    if (qualityEl) {
+      const prev = qualityEl.value;
+      const activeQuals = (typeof PickingCatalogConfig !== 'undefined') ? PickingCatalogConfig.getActiveQualities() : [];
+      const opts = [
+        '<option value="">Todas las calidades</option>',
+        ...activeQuals.map(q => `<option value="${escapeHtml(q.id)}">${escapeHtml(q.name)} (${escapeHtml(q.code)})</option>`),
+        '<option value="descarte">Descarte (DESC)</option>'
+      ];
+      qualityEl.innerHTML = opts.join('');
+      qualityEl.value = prev;
+    }
+
+    // 2. Calibres
+    const calibreEl = document.getElementById('boxHistoryFilterCalibre');
+    if (calibreEl) {
+      const prev = calibreEl.value;
+      const activeCalibres = (typeof PickingCatalogConfig !== 'undefined') ? PickingCatalogConfig.getActiveCalibres() : [];
+      const opts = [
+        '<option value="">Todos los calibres</option>',
+        ...activeCalibres.map(c => `<option value="${escapeHtml(c.code)}">${escapeHtml(c.label)}</option>`),
+        '<option value="SIN_CALIBRE">Sin Calibre / Legacy</option>'
+      ];
+      calibreEl.innerHTML = opts.join('');
+      calibreEl.value = prev;
+    }
+
+    // 3. Envases
+    const envaseEl = document.getElementById('boxHistoryFilterEnvase');
+    if (envaseEl) {
+      const prev = envaseEl.value;
+      const boxSet = new Set(['Caja 10 kgs.', 'Caja 14 kgs.', 'Caja Araña', 'Industria / Granel', 'Descarte']);
+      if (typeof PickingCatalogConfig !== 'undefined') {
+        PickingCatalogConfig.getActiveQualities().forEach(q => {
+          if (q.defaultBox) boxSet.add(q.defaultBox);
+        });
+      }
+      if (typeof PackingOptions !== 'undefined' && Array.isArray(PackingOptions.availableTypes)) {
+        PackingOptions.availableTypes.forEach(t => {
+          if (t && t.nombre) boxSet.add(t.nombre);
+        });
+      }
+      const opts = [
+        '<option value="">Todos los envases</option>',
+        ...Array.from(boxSet).map(b => `<option value="${escapeHtml(b)}">${escapeHtml(b)}</option>`)
+      ];
+      envaseEl.innerHTML = opts.join('');
+      envaseEl.value = prev;
+    }
+
+    // 4. Líneas / Origen
+    const lineaEl = document.getElementById('boxHistoryFilterLinea');
+    if (lineaEl) {
+      const prev = lineaEl.value;
+      const lineSet = new Set(['Línea 1', 'Línea 2', 'Línea Descarte']);
+      if (APP_CONFIG && APP_CONFIG.LINEA_EMPAQUE) lineSet.add(APP_CONFIG.LINEA_EMPAQUE);
+      if (typeof MultiZoneScannerManager !== 'undefined' && MultiZoneScannerManager.config && Array.isArray(MultiZoneScannerManager.config.zones)) {
+        MultiZoneScannerManager.config.zones.forEach(z => {
+          if (z && z.name) lineSet.add(z.name);
+        });
+      }
+      (AppState.todayScans || []).slice(0, 100).forEach(s => {
+        if (s && s.linea_empaque) lineSet.add(s.linea_empaque);
+      });
+      const opts = [
+        '<option value="">Todas las líneas</option>',
+        ...Array.from(lineSet).map(l => `<option value="${escapeHtml(l)}">${escapeHtml(l)}</option>`)
+      ];
+      lineaEl.innerHTML = opts.join('');
+      lineaEl.value = prev;
+    }
+  },
+
+  resetFilters() {
+    this.filters = {
+      search: '',
+      dateFrom: '',
+      dateTo: '',
+      quality: '',
+      calibre: '',
+      envase: '',
+      turno: '',
+      linea: ''
+    };
+    const setVal = (id, v) => {
+      const el = document.getElementById(id);
+      if (el) el.value = v;
+    };
+    setVal('boxHistorySearchEmp', '');
+    setVal('boxHistoryDateFrom', '');
+    setVal('boxHistoryDateTo', '');
+    setVal('boxHistoryFilterQuality', '');
+    setVal('boxHistoryFilterCalibre', '');
+    setVal('boxHistoryFilterEnvase', '');
+    setVal('boxHistoryFilterTurno', '');
+    setVal('boxHistoryFilterLinea', '');
+    const clearSearchBtn = document.getElementById('btnBoxHistoryClearSearch');
+    if (clearSearchBtn) clearSearchBtn.style.display = 'none';
+    this.selectedIds.clear();
+    this.loadPage(1);
+  },
+
+  getQualityCodesForFilter(qualityId) {
+    if (!qualityId) return [];
+    if (qualityId === 'descarte') return ['DESCARTE', 'DS', 'descarte', 'DESC'];
+    if (typeof PickingCatalogConfig === 'undefined') return [qualityId];
+    const q = PickingCatalogConfig.qualities.find(item => item.id === qualityId);
+    if (!q) return [qualityId];
+    const codes = new Set([q.code, ...(Array.isArray(q.legacyCodes) ? q.legacyCodes : [])]);
+    return Array.from(codes).filter(Boolean);
+  },
+
+  getCalibreVariantsForFilter(calCode) {
+    if (!calCode || calCode === 'SIN_CALIBRE') return [];
+    const trimmed = String(calCode).trim();
+    const numeric = trimmed.replace(/^0+/, '') || trimmed;
+    const padded = numeric.length === 1 ? `0${numeric}` : numeric;
+    return Array.from(new Set([trimmed, numeric, padded]));
+  },
+
+  async loadPage(page = 1, options = {}) {
+    if (!this.canAccess()) return;
+    const seq = ++this._requestSeq;
+    const targetPage = Math.max(1, parseInt(page, 10) || 1);
+    this.currentPage = targetPage;
+
+    if (!options.silent) {
+      this.renderLoadingState();
+    }
+
+    const from = (targetPage - 1) * this.PAGE_SIZE;
+    const to = from + this.PAGE_SIZE - 1;
+
+    try {
+      if (AppState.supabaseConnected && AppState.supabaseClient) {
+        let query = AppState.supabaseClient
+          .from('registros_cajas')
+          .select('*', { count: 'exact' });
+
+        if (this.filters.search) {
+          const safeTerm = this.filters.search.replace(/[(),]/g, ' ').trim();
+          if (safeTerm) {
+            query = query.or(
+              `empleado_nombre_snapshot.ilike.%${safeTerm}%,codigo_empleado_extraido.ilike.%${safeTerm}%,codigo_barra_leido.ilike.%${safeTerm}%,numero_correlativo.ilike.%${safeTerm}%`
+            );
+          }
+        }
+
+        if (this.filters.dateFrom) {
+          query = query.gte('fecha_dia', this.filters.dateFrom);
+        }
+        if (this.filters.dateTo) {
+          query = query.lte('fecha_dia', this.filters.dateTo);
+        }
+
+        if (this.filters.quality) {
+          const codes = this.getQualityCodesForFilter(this.filters.quality);
+          if (codes.length > 0) query = query.in('codigo_calidad', codes);
+        }
+
+        if (this.filters.calibre) {
+          if (this.filters.calibre === 'SIN_CALIBRE') {
+            query = query.or('calibre.is.null,calibre.eq.,calibre.eq.00');
+          } else {
+            const variants = this.getCalibreVariantsForFilter(this.filters.calibre);
+            if (variants.length > 0) query = query.in('calibre', variants);
+          }
+        }
+
+        if (this.filters.envase) {
+          const safeEnv = this.filters.envase.replace(/[(),]/g, ' ').trim();
+          query = query.or(`nombre_tipo_caja.ilike.%${safeEnv}%,codigo_tipo_caja.ilike.%${safeEnv}%`);
+        }
+
+        if (this.filters.turno) {
+          query = query.eq('turno', this.filters.turno);
+        }
+
+        if (this.filters.linea) {
+          query = query.eq('linea_empaque', this.filters.linea);
+        }
+
+        const { data, count, error } = await query
+          .order('fecha_hora', { ascending: false })
+          .range(from, to);
+
+        if (seq !== this._requestSeq) return;
+
+        if (error) {
+          console.error('Error cargando historial de cajas:', error);
+          showToast(`Error consultando historial: ${error.message}`, 'error');
+          this.loadLocalFallback(targetPage);
+          return;
+        }
+
+        this.rows = Array.isArray(data) ? data : [];
+        this.totalCount = typeof count === 'number' ? count : this.rows.length;
+
+        if (this.rows.length === 0 && this.totalCount > 0 && targetPage > 1) {
+          const lastPage = Math.max(1, Math.ceil(this.totalCount / this.PAGE_SIZE));
+          return this.loadPage(lastPage, options);
+        }
+
+        this.renderTable();
+        this.renderPagination();
+      } else {
+        this.loadLocalFallback(targetPage);
+      }
+    } catch (err) {
+      if (seq !== this._requestSeq) return;
+      console.error('Error inesperado en BoxHistoryManager.loadPage:', err);
+      this.loadLocalFallback(targetPage);
+    }
+  },
+
+  loadLocalFallback(targetPage) {
+    const mergedMap = new Map();
+    [...(AppState.todayScans || []), ...(AppState.recentScans || []), ...(AppState.historicalScansMeta || [])].forEach(r => {
+      if (!r) return;
+      const key = r.id || `${r.codigo_barra_leido}_${r.fecha_hora}`;
+      if (!mergedMap.has(key)) mergedMap.set(key, r);
+    });
+
+    const term = this.filters.search.toLowerCase();
+    const qualCodes = this.filters.quality ? new Set(this.getQualityCodesForFilter(this.filters.quality).map(c => c.toUpperCase())) : null;
+    const calVariants = (this.filters.calibre && this.filters.calibre !== 'SIN_CALIBRE')
+      ? new Set(this.getCalibreVariantsForFilter(this.filters.calibre).map(c => c.toUpperCase()))
+      : null;
+
+    const filtered = Array.from(mergedMap.values()).filter(r => {
+      if (term) {
+        const hay = `${r.empleado_nombre_snapshot || ''} ${r.codigo_empleado_extraido || ''} ${r.codigo_barra_leido || ''} ${r.numero_correlativo || ''}`.toLowerCase();
+        if (!hay.includes(term)) return false;
+      }
+      const dia = r.fecha_dia || (r.fecha_hora ? String(r.fecha_hora).split('T')[0] : '');
+      if (this.filters.dateFrom && dia < this.filters.dateFrom) return false;
+      if (this.filters.dateTo && dia > this.filters.dateTo) return false;
+      if (qualCodes && !qualCodes.has(String(r.codigo_calidad || '').toUpperCase())) return false;
+      if (this.filters.calibre === 'SIN_CALIBRE') {
+        if (r.calibre && r.calibre !== '00') return false;
+      } else if (calVariants) {
+        if (!calVariants.has(String(r.calibre || '').trim().toUpperCase())) return false;
+      }
+      if (this.filters.envase) {
+        const envTxt = `${r.nombre_tipo_caja || ''} ${r.codigo_tipo_caja || ''}`.toLowerCase();
+        if (!envTxt.includes(this.filters.envase.toLowerCase())) return false;
+      }
+      if (this.filters.turno && r.turno !== this.filters.turno) return false;
+      if (this.filters.linea && r.linea_empaque !== this.filters.linea) return false;
+      return true;
+    }).sort((a, b) => new Date(b.fecha_hora || 0) - new Date(a.fecha_hora || 0));
+
+    this.totalCount = filtered.length;
+    const maxPage = Math.max(1, Math.ceil(this.totalCount / this.PAGE_SIZE));
+    this.currentPage = Math.min(targetPage, maxPage);
+    const from = (this.currentPage - 1) * this.PAGE_SIZE;
+    this.rows = filtered.slice(from, from + this.PAGE_SIZE);
+
+    this.renderTable();
+    this.renderPagination();
+  },
+
+  renderLoadingState() {
+    const tbody = document.getElementById('boxHistoryTableBody');
+    if (!tbody) return;
+    tbody.innerHTML = `
+      <tr>
+        <td colspan="9" class="box-history-empty-cell">
+          <i class="fa-solid fa-spinner fa-spin" style="margin-right:8px;"></i> Cargando cajas...
+        </td>
+      </tr>
+    `;
+  },
+
+  renderTable() {
+    const tbody = document.getElementById('boxHistoryTableBody');
+    const totalEl = document.getElementById('boxHistoryTotalCountText');
+    if (totalEl) {
+      totalEl.textContent = `${this.totalCount.toLocaleString('es-AR')} ${this.totalCount === 1 ? 'caja' : 'cajas'}`;
+    }
+    if (!tbody) return;
+
+    if (this.rows.length === 0) {
+      tbody.innerHTML = `
+        <tr>
+          <td colspan="9" class="box-history-empty-cell">
+            <i class="fa-solid fa-box-open" style="font-size:1.4rem; display:block; margin-bottom:8px;"></i>
+            No se encontraron cajas con los filtros seleccionados.
+          </td>
+        </tr>
+      `;
+      this.syncCheckboxesUI();
+      return;
+    }
+
+    tbody.innerHTML = this.rows.map(r => {
+      const idStr = String(r.id || '');
+      const det = (typeof PickingCatalogConfig !== 'undefined')
+        ? PickingCatalogConfig.extractRecordDetails(r)
+        : { qualityName: r.nombre_calidad || 'Primera', qualityCode: r.codigo_calidad || '-', qualityId: 'cat1', calibreLabel: r.calibre || '-', boxName: r.nombre_tipo_caja || 'Caja', correlativo: r.numero_correlativo || '' };
+
+      const dt = new Date(r.fecha_hora || Date.now());
+      const timeStr = dt.toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+      const dateStr = dt.toLocaleDateString('es-AR', { day: '2-digit', month: '2-digit', year: 'numeric' });
+      const tagClass = det.qualityId === 'descarte' ? 'descarte' : (det.qualityId === 'cat2' ? 'segunda' : (det.qualityId === 'arana' ? 'arana' : 'primera'));
+      const calibreStr = det.calibreLabel || (det.calibreCode ? `Calibre ${det.calibreCode}` : 'Sin calibre');
+      const checkedAttr = this.selectedIds.has(idStr) ? 'checked' : '';
+      const safeIdAttr = escapeHtml(idStr);
+
+      return `
+        <tr data-row-id="${safeIdAttr}">
+          <td class="text-center">
+            <input type="checkbox" class="box-history-row-check" value="${safeIdAttr}" ${checkedAttr} aria-label="Seleccionar caja ${escapeHtml(r.codigo_barra_leido || '')}">
+          </td>
+          <td>
+            <div class="box-history-mono">${escapeHtml(timeStr)}</div>
+            <div class="box-history-subtext">${escapeHtml(dateStr)}</div>
+          </td>
+          <td>
+            <div class="box-history-mono">${escapeHtml(r.codigo_barra_leido || '-')}</div>
+            <div class="box-history-subtext">${det.correlativo ? `Correlativo #${escapeHtml(det.correlativo)}` : 'Sin correlativo'}</div>
+          </td>
+          <td>
+            <div class="box-history-emp-cell">
+              <span class="box-history-emp-name">${escapeHtml(r.empleado_nombre_snapshot || 'Sin nombre')}</span>
+              <span class="box-history-subtext">Cód. ${escapeHtml(r.codigo_empleado_extraido || det.empCode || '-')}</span>
+            </div>
+          </td>
+          <td>
+            <span class="dash-matrix-tag ${tagClass}">${escapeHtml(det.qualityName)} (${escapeHtml(det.qualityCode)})</span>
+          </td>
+          <td>${escapeHtml(calibreStr)}</td>
+          <td>${escapeHtml(det.boxName || r.nombre_tipo_caja || 'Caja')}</td>
+          <td>
+            <div>${escapeHtml(r.turno || 'Mañana')}</div>
+            <div class="box-history-subtext">${escapeHtml(r.linea_empaque || 'Línea 1')} · ${escapeHtml(r.origen_dispositivo || 'Pistola')}</div>
+          </td>
+          <td class="text-right">
+            <button type="button" class="box-history-btn-del" data-delete-id="${safeIdAttr}" title="Eliminar caja de la base de datos">
+              <i class="fa-solid fa-trash-can"></i> Borrar
+            </button>
+          </td>
+        </tr>
+      `;
+    }).join('');
+
+    tbody.querySelectorAll('.box-history-row-check').forEach(cb => {
+      cb.addEventListener('change', () => {
+        if (cb.checked) this.selectedIds.add(cb.value);
+        else this.selectedIds.delete(cb.value);
+        this.syncCheckboxesUI();
+      });
+    });
+
+    tbody.querySelectorAll('.box-history-btn-del').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const id = btn.getAttribute('data-delete-id');
+        if (id) this.deleteBoxById(id);
+      });
+    });
+
+    this.syncCheckboxesUI();
+  },
+
+  syncCheckboxesUI() {
+    const selectAllEl = document.getElementById('boxHistorySelectAll');
+    const bulkBar = document.getElementById('boxHistoryBulkBar');
+    const selectedText = document.getElementById('boxHistorySelectedCountText');
+
+    const visibleIds = this.rows.map(r => String(r && r.id || '')).filter(Boolean);
+    const allVisibleSelected = visibleIds.length > 0 && visibleIds.every(id => this.selectedIds.has(id));
+    if (selectAllEl) {
+      selectAllEl.checked = allVisibleSelected;
+      selectAllEl.indeterminate = !allVisibleSelected && visibleIds.some(id => this.selectedIds.has(id));
+    }
+
+    const selCount = this.selectedIds.size;
+    if (bulkBar) {
+      bulkBar.style.display = selCount > 0 ? 'flex' : 'none';
+    }
+    if (selectedText) {
+      selectedText.textContent = `${selCount} ${selCount === 1 ? 'caja seleccionada' : 'cajas seleccionadas'}`;
+    }
+  },
+
+  renderPagination() {
+    const infoEl = document.getElementById('boxHistoryPageInfo');
+    const controlsEl = document.getElementById('boxHistoryPageControls');
+    const totalPages = Math.max(1, Math.ceil(this.totalCount / this.PAGE_SIZE));
+
+    if (infoEl) {
+      if (this.totalCount === 0) {
+        infoEl.textContent = 'Mostrando 0 de 0 cajas';
+      } else {
+        const start = (this.currentPage - 1) * this.PAGE_SIZE + 1;
+        const end = Math.min(this.totalCount, start + this.rows.length - 1);
+        infoEl.textContent = `Mostrando ${start}–${end} de ${this.totalCount.toLocaleString('es-AR')} cajas (pág. ${this.currentPage} de ${totalPages})`;
+      }
+    }
+
+    if (!controlsEl) return;
+    if (totalPages <= 1) {
+      controlsEl.innerHTML = '';
+      return;
+    }
+
+    const pages = [];
+    const addPage = (p) => {
+      if (!pages.includes(p)) pages.push(p);
+    };
+
+    addPage(1);
+    for (let p = Math.max(2, this.currentPage - 1); p <= Math.min(totalPages - 1, this.currentPage + 1); p++) {
+      addPage(p);
+    }
+    addPage(totalPages);
+
+    const buttonsHtml = [];
+    buttonsHtml.push(
+      `<button type="button" class="box-history-page-btn" data-page="${this.currentPage - 1}" ${this.currentPage <= 1 ? 'disabled' : ''} aria-label="Página anterior"><i class="fa-solid fa-chevron-left"></i></button>`
+    );
+
+    let prevP = 0;
+    pages.forEach(p => {
+      if (prevP && p - prevP > 1) {
+        buttonsHtml.push('<span class="box-history-page-ellipsis">…</span>');
+      }
+      buttonsHtml.push(
+        `<button type="button" class="box-history-page-btn${p === this.currentPage ? ' active' : ''}" data-page="${p}">${p}</button>`
+      );
+      prevP = p;
+    });
+
+    buttonsHtml.push(
+      `<button type="button" class="box-history-page-btn" data-page="${this.currentPage + 1}" ${this.currentPage >= totalPages ? 'disabled' : ''} aria-label="Página siguiente"><i class="fa-solid fa-chevron-right"></i></button>`
+    );
+
+    controlsEl.innerHTML = buttonsHtml.join('');
+    controlsEl.querySelectorAll('.box-history-page-btn[data-page]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        if (btn.disabled) return;
+        const p = parseInt(btn.getAttribute('data-page'), 10);
+        if (p && p !== this.currentPage) {
+          this.loadPage(p);
+        }
+      });
+    });
+  },
+
+  cleanupLocalRecords(idsToDelete, deletedRows = []) {
+    const idSet = new Set(idsToDelete.map(String));
+    AppState.todayScans = (AppState.todayScans || []).filter(s => !idSet.has(String(s.id)));
+    AppState.recentScans = (AppState.recentScans || []).filter(s => !idSet.has(String(s.id)));
+    AppState.historicalScansMeta = (AppState.historicalScansMeta || []).filter(s => !idSet.has(String(s.id)));
+
+    if (typeof PickingCatalogConfig !== 'undefined') {
+      deletedRows.forEach(row => {
+        if (!row) return;
+        const det = PickingCatalogConfig.extractRecordDetails(row);
+        PickingCatalogConfig.clearCorrelativoGuard(det.empCode, det.correlativo);
+      });
+      PickingCatalogConfig.rebuildCorrelativoIndex('both');
+    }
+
+    if (DB && DB.db) {
+      try {
+        const tx = DB.db.transaction(['scans_queue'], 'readwrite');
+        const store = tx.objectStore('scans_queue');
+        const req = store.getAll();
+        req.onsuccess = () => {
+          (req.result || []).forEach(item => {
+            if (item && idSet.has(String(item.id)) && item.local_id) {
+              store.delete(item.local_id);
+            }
+          });
+        };
+      } catch (_) {}
+    }
+
+    idsToDelete.forEach(id => this.selectedIds.delete(String(id)));
+    updateAllDashboardStats();
+    renderLiveScansList();
+  },
+
+  async deleteBoxById(scanId) {
+    if (!this.canAccess()) {
+      showToast('Solo los administradores pueden eliminar cajas.', 'error');
+      return;
+    }
+
+    const row = this.rows.find(r => String(r.id) === String(scanId));
+    const desc = row
+      ? `${row.empleado_nombre_snapshot || 'Empacador'} · ${row.codigo_barra_leido || ''}`
+      : 'esta caja';
+
+    if (!confirm(`¿Eliminar definitivamente ${desc} de la base de datos?`)) return;
+
+    await this.executeDelete([scanId], row ? [row] : []);
+  },
+
+  async deleteSelected() {
+    if (!this.canAccess()) {
+      showToast('Solo los administradores pueden eliminar cajas.', 'error');
+      return;
+    }
+
+    const ids = Array.from(this.selectedIds);
+    if (ids.length === 0) return;
+
+    if (!confirm(`¿Eliminar definitivamente las ${ids.length} cajas seleccionadas de la base de datos? Esta acción no se puede deshacer.`)) {
+      return;
+    }
+
+    const matchedRows = this.rows.filter(r => this.selectedIds.has(String(r.id)));
+    await this.executeDelete(ids, matchedRows);
+  },
+
+  async executeDelete(ids, matchedRows = []) {
+    const remoteIds = ids.filter(id => !String(id).startsWith('scan_') && !String(id).startsWith('waste_'));
+
+    try {
+      if (AppState.supabaseConnected && AppState.supabaseClient && remoteIds.length > 0) {
+        const { error } = await AppState.supabaseClient
+          .from('registros_cajas')
+          .delete()
+          .in('id', remoteIds);
+
+        if (error) {
+          console.error('Error eliminando cajas en Supabase:', error);
+          showToast(`Error al eliminar en Supabase: ${error.message}`, 'error');
+          return;
+        }
+      }
+
+      this.cleanupLocalRecords(ids, matchedRows);
+      showToast(
+        ids.length === 1
+          ? '🗑️ Caja eliminada definitivamente.'
+          : `🗑️ ${ids.length} cajas eliminadas definitivamente.`,
+        'success'
+      );
+
+      await this.loadPage(this.currentPage);
+    } catch (err) {
+      console.error('Error en BoxHistoryManager.executeDelete:', err);
+      showToast(`Error eliminando cajas: ${err.message || err}`, 'error');
+    }
+  }
+};
+
+window.BoxHistoryManager = BoxHistoryManager;
+
+// ==============================================================================
 // 10. INICIALIZACIÓN DE EVENTOS Y FORMULARIOS
 // ==============================================================================
 function initializeApp() {
@@ -16041,6 +16846,11 @@ function initializeApp() {
   // 12C. Inicializar Tablero / Dashboard
   if (typeof DashboardManager !== 'undefined') {
     DashboardManager.init();
+  }
+
+  // 12C-1. Inicializar Historial de Cajas (Solo Administradores, paginado de 12 en 12)
+  if (typeof BoxHistoryManager !== 'undefined') {
+    BoxHistoryManager.init();
   }
 
   // 12C-2. Inicializar Diseñador de Etiquetas e Impresión Térmica

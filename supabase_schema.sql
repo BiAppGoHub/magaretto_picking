@@ -127,10 +127,11 @@ CREATE TABLE IF NOT EXISTS public.registros_cajas (
     turno TEXT DEFAULT 'Mañana',
     linea_empaque TEXT DEFAULT 'Línea 1',
     origen_dispositivo TEXT DEFAULT 'Pistola USB',
+    duplicado_historico_previo BOOLEAN NOT NULL DEFAULT FALSE,
     created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
 );
 
--- 8. ÍNDICES DE ALTO RENDIMIENTO
+-- 8. ÍNDICES DE ALTO RENDIMIENTO Y RESTRICCIÓN ATÓMICA ANTI-DUPLICADOS
 CREATE INDEX IF NOT EXISTS idx_empleados_codigo ON public.empleados (codigo_empleado);
 CREATE INDEX IF NOT EXISTS idx_usuarios_username ON public.usuarios_sistema (LOWER(username));
 CREATE INDEX IF NOT EXISTS idx_registros_fecha_dia ON public.registros_cajas (fecha_dia);
@@ -141,6 +142,107 @@ CREATE INDEX IF NOT EXISTS idx_registros_tipo_caja ON public.registros_cajas (co
 CREATE INDEX IF NOT EXISTS idx_registros_correlativo ON public.registros_cajas (numero_correlativo);
 CREATE INDEX IF NOT EXISTS idx_registros_dia_correlativo ON public.registros_cajas (fecha_dia, numero_correlativo);
 CREATE INDEX IF NOT EXISTS idx_registros_codigo_leido ON public.registros_cajas (codigo_barra_leido);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_registros_cajas_picking_box_dia
+ON public.registros_cajas (fecha_dia, codigo_barra_leido)
+WHERE duplicado_historico_previo = FALSE
+  AND COALESCE(codigo_calidad, '') NOT IN ('DS', 'DESCARTE');
+
+CREATE OR REPLACE FUNCTION public.registrar_caja_atomica(
+  p_empleado_id UUID DEFAULT NULL,
+  p_codigo_barra_leido TEXT DEFAULT '',
+  p_codigo_empleado_extraido TEXT DEFAULT NULL,
+  p_codigo_calidad TEXT DEFAULT '1',
+  p_nombre_calidad TEXT DEFAULT 'Categoría 1',
+  p_codigo_tipo_caja TEXT DEFAULT '10KG',
+  p_nombre_tipo_caja TEXT DEFAULT 'Caja 10 kgs.',
+  p_numero_correlativo TEXT DEFAULT NULL,
+  p_empleado_nombre_snapshot TEXT DEFAULT 'Empacador',
+  p_tarifa_aplicada NUMERIC DEFAULT 150.00,
+  p_fecha_hora TIMESTAMPTZ DEFAULT NOW(),
+  p_fecha_dia DATE DEFAULT CURRENT_DATE,
+  p_turno TEXT DEFAULT 'Mañana',
+  p_linea_empaque TEXT DEFAULT 'Línea 1',
+  p_origen_dispositivo TEXT DEFAULT 'Pistola USB'
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_clean_code VARCHAR(32);
+  v_calidad VARCHAR(20);
+  v_tipo_caja VARCHAR(20);
+  v_fecha_dia DATE;
+  v_fecha_hora TIMESTAMPTZ;
+  v_row public.registros_cajas%ROWTYPE;
+BEGIN
+  v_clean_code := LEFT(UPPER(TRIM(COALESCE(p_codigo_barra_leido, ''))), 32);
+  IF v_clean_code = '' THEN
+    RETURN jsonb_build_object('inserted', FALSE, 'reason', 'empty_code', 'record', NULL);
+  END IF;
+
+  v_calidad := LEFT(UPPER(TRIM(COALESCE(p_codigo_calidad, '1'))), 20);
+  IF v_calidad = 'DESCARTE' THEN v_calidad := 'DS'; END IF;
+  v_tipo_caja := LEFT(COALESCE(p_codigo_tipo_caja, '10KG'), 20);
+  v_fecha_hora := COALESCE(p_fecha_hora, NOW());
+  v_fecha_dia := COALESCE(p_fecha_dia, (v_fecha_hora AT TIME ZONE 'America/Argentina/Tucuman')::DATE);
+
+  BEGIN
+    INSERT INTO public.registros_cajas (
+      empleado_id, codigo_barra_leido, codigo_empleado_extraido,
+      codigo_calidad, nombre_calidad, codigo_tipo_caja, nombre_tipo_caja,
+      numero_correlativo, empleado_nombre_snapshot, tarifa_aplicada,
+      fecha_hora, fecha_dia, turno, linea_empaque, origen_dispositivo, duplicado_historico_previo
+    )
+    VALUES (
+      p_empleado_id, v_clean_code, LEFT(NULLIF(TRIM(COALESCE(p_codigo_empleado_extraido, '')), ''), 4),
+      v_calidad, COALESCE(p_nombre_calidad, 'Categoría 1'), v_tipo_caja, COALESCE(p_nombre_tipo_caja, 'Caja 10 kgs.'),
+      LEFT(NULLIF(TRIM(COALESCE(p_numero_correlativo, '')), ''), 10),
+      COALESCE(NULLIF(TRIM(COALESCE(p_empleado_nombre_snapshot, '')), ''), 'Empacador'),
+      COALESCE(p_tarifa_aplicada, 0.00), v_fecha_hora, v_fecha_dia,
+      COALESCE(p_turno, 'Mañana'), COALESCE(p_linea_empaque, 'Línea 1'),
+      COALESCE(p_origen_dispositivo, 'Pistola USB'), FALSE
+    )
+    ON CONFLICT (fecha_dia, codigo_barra_leido)
+    WHERE duplicado_historico_previo = FALSE
+      AND COALESCE(codigo_calidad, '') NOT IN ('DS', 'DESCARTE')
+    DO NOTHING
+    RETURNING * INTO v_row;
+  EXCEPTION
+    WHEN foreign_key_violation THEN
+      INSERT INTO public.registros_cajas (
+        empleado_id, codigo_barra_leido, codigo_empleado_extraido,
+        codigo_calidad, nombre_calidad, codigo_tipo_caja, nombre_tipo_caja,
+        numero_correlativo, empleado_nombre_snapshot, tarifa_aplicada,
+        fecha_hora, fecha_dia, turno, linea_empaque, origen_dispositivo, duplicado_historico_previo
+      )
+      VALUES (
+        NULL, v_clean_code, LEFT(NULLIF(TRIM(COALESCE(p_codigo_empleado_extraido, '')), ''), 4),
+        v_calidad, COALESCE(p_nombre_calidad, 'Categoría 1'), v_tipo_caja, COALESCE(p_nombre_tipo_caja, 'Caja 10 kgs.'),
+        LEFT(NULLIF(TRIM(COALESCE(p_numero_correlativo, '')), ''), 10),
+        COALESCE(NULLIF(TRIM(COALESCE(p_empleado_nombre_snapshot, '')), ''), 'Empacador'),
+        COALESCE(p_tarifa_aplicada, 0.00), v_fecha_hora, v_fecha_dia,
+        COALESCE(p_turno, 'Mañana'), COALESCE(p_linea_empaque, 'Línea 1'),
+        COALESCE(p_origen_dispositivo, 'Pistola USB'), FALSE
+      )
+      ON CONFLICT (fecha_dia, codigo_barra_leido)
+      WHERE duplicado_historico_previo = FALSE
+        AND COALESCE(codigo_calidad, '') NOT IN ('DS', 'DESCARTE')
+      DO NOTHING
+      RETURNING * INTO v_row;
+  END;
+
+  IF v_row.id IS NOT NULL THEN
+    RETURN jsonb_build_object('inserted', TRUE, 'reason', 'inserted', 'record', to_jsonb(v_row));
+  END IF;
+  RETURN jsonb_build_object('inserted', FALSE, 'reason', 'duplicate_conflict', 'record', NULL);
+END;
+$$;
+
+GRANT EXECUTE ON FUNCTION public.registrar_caja_atomica(
+  UUID, TEXT, TEXT, TEXT, TEXT, TEXT, TEXT, TEXT, TEXT, NUMERIC, TIMESTAMPTZ, DATE, TEXT, TEXT, TEXT
+) TO anon, authenticated;
 
 -- 9. VISTAS ANALÍTICAS PARA RECURSOS HUMANOS Y PRODUCCIÓN
 CREATE OR REPLACE VIEW public.v_resumen_hoy AS

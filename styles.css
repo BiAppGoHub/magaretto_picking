@@ -8308,3 +8308,300 @@ body.dark-theme .live-scanner-chip.zone-3 {
 #fincaMovimientosTable th:last-child {
   background: var(--bg-secondary);
 }
+
+/* ==============================================================================
+   MÓDULO: HISTORIAL DE CAJAS (SOLO ADMIN, PAGINADO DE 12 EN 12)
+   ============================================================================== */
+.box-history-filters-card {
+  background: var(--bg-card);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-lg);
+  padding: 16px 20px;
+  margin-bottom: 16px;
+  box-shadow: var(--shadow-xs);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.box-history-search-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.box-history-search-input-wrap {
+  position: relative;
+  flex: 1 1 320px;
+  display: flex;
+  align-items: center;
+}
+
+.box-history-search-input-wrap > i {
+  position: absolute;
+  left: 12px;
+  color: var(--text-muted);
+  font-size: 0.9rem;
+  pointer-events: none;
+}
+
+.box-history-search-input {
+  width: 100%;
+  height: 40px;
+  padding: 0 36px 0 36px;
+  background: var(--bg-input);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  color: var(--text-primary);
+  font-size: 0.9rem;
+  outline: none;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.box-history-search-input:focus {
+  border-color: var(--accent-primary);
+  box-shadow: 0 0 0 3px var(--accent-light);
+}
+
+.box-history-clear-search {
+  position: absolute;
+  right: 8px;
+  width: 26px;
+  height: 26px;
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  border-radius: 6px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.box-history-clear-search:hover {
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+}
+
+.box-history-meta-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 40px;
+  padding: 0 14px;
+  border-radius: var(--radius-sm);
+  background: var(--accent-light);
+  color: var(--accent-primary);
+  font-size: 0.85rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.box-history-filters-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 12px;
+  align-items: end;
+}
+
+.box-history-filters-grid .filter-select,
+.box-history-filters-grid .filter-date {
+  width: 100%;
+  height: 38px;
+  padding: 0 10px;
+  font-size: 0.86rem;
+}
+
+.box-history-bulk-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 10px 16px;
+  margin-bottom: 14px;
+  border-radius: var(--radius-md);
+  background: var(--status-danger-bg);
+  border: 1px solid rgba(220, 38, 38, 0.25);
+  color: var(--text-primary);
+}
+
+.box-history-bulk-info {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.88rem;
+  font-weight: 600;
+  color: var(--status-danger);
+}
+
+.box-history-bulk-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.btn-danger {
+  background: var(--status-danger);
+  color: #FFFFFF;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  padding: 8px 14px;
+  font-size: 0.85rem;
+  font-weight: 600;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  transition: opacity 0.15s ease, transform 0.1s ease;
+}
+
+.btn-danger:hover {
+  opacity: 0.92;
+}
+
+.btn-danger.btn-sm,
+.btn-secondary.btn-sm {
+  padding: 6px 12px;
+  font-size: 0.82rem;
+}
+
+.box-history-table-card {
+  overflow: hidden;
+  padding: 0;
+}
+
+.box-history-table th,
+.box-history-table td {
+  vertical-align: middle;
+}
+
+.box-history-mono {
+  font-family: var(--font-mono);
+  font-weight: 700;
+  color: var(--accent-primary);
+  font-size: 0.85rem;
+}
+
+.box-history-subtext {
+  font-size: 0.78rem;
+  color: var(--text-muted);
+  margin-top: 2px;
+}
+
+.box-history-emp-cell {
+  display: flex;
+  flex-direction: column;
+}
+
+.box-history-emp-name {
+  font-weight: 600;
+  color: var(--text-primary);
+  font-size: 0.88rem;
+}
+
+.box-history-empty-cell {
+  text-align: center;
+  padding: 2.6rem 1rem !important;
+  color: var(--text-muted);
+}
+
+.box-history-btn-del {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid rgba(220, 38, 38, 0.25);
+  background: var(--status-danger-bg);
+  color: var(--status-danger);
+  font-size: 0.8rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.box-history-btn-del:hover {
+  background: var(--status-danger);
+  color: #FFFFFF;
+}
+
+.box-history-pagination-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 12px 18px;
+  border-top: 1px solid var(--border-subtle);
+  background: var(--bg-card);
+}
+
+.box-history-page-info {
+  font-size: 0.84rem;
+  color: var(--text-secondary);
+  font-weight: 500;
+}
+
+.box-history-page-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.box-history-page-btn {
+  min-width: 34px;
+  height: 34px;
+  padding: 0 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-color);
+  background: var(--bg-input);
+  color: var(--text-primary);
+  font-size: 0.84rem;
+  font-weight: 600;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.box-history-page-btn:hover:not(:disabled) {
+  background: var(--bg-secondary);
+  border-color: var(--accent-primary);
+}
+
+.box-history-page-btn.active {
+  background: var(--accent-primary);
+  border-color: var(--accent-primary);
+  color: #FFFFFF;
+}
+
+.box-history-page-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.box-history-page-ellipsis {
+  padding: 0 4px;
+  color: var(--text-muted);
+  font-size: 0.85rem;
+}
+
+@media (max-width: 768px) {
+  .box-history-filters-card {
+    padding: 14px;
+  }
+
+  .box-history-pagination-bar {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .box-history-page-controls {
+    justify-content: center;
+  }
+}
