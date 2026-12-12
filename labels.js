@@ -145,24 +145,28 @@
   const STORAGE_KEY_LAST_CORR = 'magaretto_label_last_correlativo_v1';
 
   const LABEL_SIZE_PRESETS = {
-    '100x50': { widthMm: 100, heightMm: 50, name: '100 × 50 mm (Caja Estándar)' },
-    '100x70': { widthMm: 100, heightMm: 70, name: '100 × 70 mm (Horizontal)' },
-    '70x100': { widthMm: 70,  heightMm: 100, name: '70 × 100 mm (Vertical)' },
-    '80x50':  { widthMm: 80,  heightMm: 50, name: '80 × 50 mm (Media)' },
-    '60x40':  { widthMm: 60,  heightMm: 40, name: '60 × 40 mm (Compacta)' },
-    '50x25':  { widthMm: 50,  heightMm: 25, name: '50 × 25 mm (Chica)' }
+    '50x30_2col': { widthMm: 50, heightMm: 30, columns: 2, colGapMm: 2, paddingMm: 1.5, barcodeHeightMm: 11, fontScale: 'sm', name: '50 × 30 mm (2 Columnas · 5×3 cm)' },
+    '50x30':  { widthMm: 50,  heightMm: 30, columns: 1, colGapMm: 2, paddingMm: 1.5, barcodeHeightMm: 11, fontScale: 'sm', name: '50 × 30 mm (1 Columna)' },
+    '100x50': { widthMm: 100, heightMm: 50, columns: 1, colGapMm: 2, name: '100 × 50 mm (Caja Estándar)' },
+    '100x70': { widthMm: 100, heightMm: 70, columns: 1, colGapMm: 2, name: '100 × 70 mm (Horizontal)' },
+    '70x100': { widthMm: 70,  heightMm: 100, columns: 1, colGapMm: 2, name: '70 × 100 mm (Vertical)' },
+    '80x50':  { widthMm: 80,  heightMm: 50, columns: 1, colGapMm: 2, name: '80 × 50 mm (Media)' },
+    '60x40':  { widthMm: 60,  heightMm: 40, columns: 1, colGapMm: 2, name: '60 × 40 mm (Compacta)' },
+    '50x25':  { widthMm: 50,  heightMm: 25, columns: 1, colGapMm: 2, name: '50 × 25 mm (Chica)' }
   };
 
   const DEFAULT_DESIGN = {
-    sizePreset: '100x50',
-    widthMm: 100,
-    heightMm: 50,
-    paddingMm: 3,
+    sizePreset: '50x30_2col',
+    widthMm: 50,
+    heightMm: 30,
+    columns: 2,
+    colGapMm: 2,
+    paddingMm: 1.5,
     gapMm: 2,
     rotate90: false,
     useDriverPaper: false,
     layout: 'classic', // 'classic' | 'compact2col' | 'industrial'
-    fontScale: 'md',   // 'sm' | 'md' | 'lg'
+    fontScale: 'sm',   // 'sm' | 'md' | 'lg'
     showBorder: false,
     showDividers: true,
 
@@ -605,8 +609,9 @@
         </div>
       ` : '';
 
-      const useFluidPrint = forPrint && d.useDriverPaper && !d.rotate90;
-      const safePrintH = Math.max(10, d.heightMm - 2);
+      const cols = Math.max(1, Math.min(2, parseInt(d.columns, 10) || 1));
+      const useFluidPrint = forPrint && d.useDriverPaper && !d.rotate90 && cols === 1;
+      const safePrintH = Math.max(10, d.heightMm - 1.5);
       const sheetW = useFluidPrint ? '100%' : `${d.widthMm}mm`;
       const sheetH = useFluidPrint ? 'auto' : `${safePrintH}mm`;
       const flexJustify = useFluidPrint ? 'flex-start' : 'space-between';
@@ -624,7 +629,7 @@
           display: flex;
           flex-direction: column;
           justify-content: ${flexJustify};
-          gap: 1.5mm;
+          gap: 1mm;
           overflow: hidden;
           ${borderStyle}
         ">
@@ -640,14 +645,39 @@
       `;
     },
 
-    renderRotatedPrintHTML(item) {
+    renderRowHTML(leftItem, rightItem, forPrint = false) {
       const d = this.design;
-      const inner = this.renderLabelHTML(item, true);
-      if (!d.rotate90) return inner;
-      // Rotar 90°: el papel físico tiene ancho = d.heightMm y alto = d.widthMm
+      const cols = Math.max(1, Math.min(2, parseInt(d.columns, 10) || 1));
+      if (cols === 1) {
+        return this.renderLabelHTML(leftItem, forPrint);
+      }
+      const colGap = isNaN(parseFloat(d.colGapMm)) ? 2 : Math.max(0, parseFloat(d.colGapMm));
+      const leftHTML = this.renderLabelHTML(leftItem, forPrint);
+      const rightHTML = rightItem
+        ? this.renderLabelHTML(rightItem, forPrint)
+        : (forPrint
+          ? `<div style="width:${d.widthMm}mm; height:${d.heightMm}mm;"></div>`
+          : `<div style="width:${d.widthMm}mm; height:${d.heightMm}mm; border:1px dashed #cbd5e1; background:rgba(255,255,255,0.45); display:flex; align-items:center; justify-content:center; color:#64748b; font-size:7pt;">Sin etiqueta</div>`);
+
       return `
-        <div style="width:${d.heightMm}mm; height:${d.widthMm}mm; position:relative; overflow:hidden; background:#fff;">
-          <div style="position:absolute; top:0; left:${d.heightMm}mm; width:${d.widthMm}mm; height:${d.heightMm}mm; transform:rotate(90deg); transform-origin:top left;">
+        <div style="display:grid; grid-template-columns:${d.widthMm}mm ${d.widthMm}mm; column-gap:${colGap}mm; align-items:start; background:${forPrint ? '#fff' : 'transparent'};">
+          ${leftHTML}
+          ${rightHTML}
+        </div>
+      `;
+    },
+
+    renderRotatedPrintHTML(leftItem, rightItem = null) {
+      const d = this.design;
+      const cols = Math.max(1, Math.min(2, parseInt(d.columns, 10) || 1));
+      const colGap = isNaN(parseFloat(d.colGapMm)) ? 2 : Math.max(0, parseFloat(d.colGapMm));
+      const totalW = cols === 2 ? (d.widthMm * 2 + colGap) : d.widthMm;
+      const inner = this.renderRowHTML(leftItem, rightItem, true);
+      if (!d.rotate90) return inner;
+      // Rotar 90°: el papel físico tiene ancho = d.heightMm y alto = totalW
+      return `
+        <div style="width:${d.heightMm}mm; height:${totalW}mm; position:relative; overflow:hidden; background:#fff;">
+          <div style="position:absolute; top:0; left:${d.heightMm}mm; width:${totalW}mm; height:${d.heightMm}mm; transform:rotate(90deg); transform-origin:top left;">
             ${inner}
           </div>
         </div>
@@ -659,8 +689,15 @@
       const dimBadge = document.getElementById('lblPreviewDimBadge');
       if (!stage) return;
 
+      const d = this.design;
+      const cols = Math.max(1, Math.min(2, parseInt(d.columns, 10) || 1));
+      const colGap = isNaN(parseFloat(d.colGapMm)) ? 2 : Math.max(0, parseFloat(d.colGapMm));
+      const totalW = cols === 2 ? (d.widthMm * 2 + colGap) : d.widthMm;
+
       if (dimBadge) {
-        dimBadge.textContent = `${this.design.widthMm} × ${this.design.heightMm} mm`;
+        dimBadge.textContent = cols === 2
+          ? `${d.widthMm}×${d.heightMm} mm · 2 col (${totalW}×${d.heightMm} mm)`
+          : `${d.widthMm} × ${d.heightMm} mm`;
       }
 
       const item = this.batch[this.previewIndex];
@@ -669,7 +706,14 @@
         return;
       }
 
-      stage.innerHTML = this.renderLabelHTML(item, false);
+      if (cols === 2) {
+        const pairStart = Math.floor(this.previewIndex / 2) * 2;
+        const leftItem = this.batch[pairStart];
+        const rightItem = this.batch[pairStart + 1] || null;
+        stage.innerHTML = this.renderRowHTML(leftItem, rightItem, false);
+      } else {
+        stage.innerHTML = this.renderLabelHTML(item, false);
+      }
     },
 
     // --------------------------------------------------------------------------
@@ -683,12 +727,21 @@
       }
 
       const d = this.design;
-      const pageW = d.rotate90 ? d.heightMm : d.widthMm;
-      const pageH = d.rotate90 ? d.widthMm : d.heightMm;
+      const cols = Math.max(1, Math.min(2, parseInt(d.columns, 10) || 1));
+      const colGap = isNaN(parseFloat(d.colGapMm)) ? 2 : Math.max(0, parseFloat(d.colGapMm));
+      const rowW = cols === 2 ? (d.widthMm * 2 + colGap) : d.widthMm;
+      const pageW = d.rotate90 ? d.heightMm : rowW;
+      const pageH = d.rotate90 ? rowW : d.heightMm;
       const useDriverPaper = d.useDriverPaper && !d.rotate90;
-      const pagesHTML = this.batch.map((item, idx) => {
-        const isLast = idx === this.batch.length - 1;
-        return `<div class="print-page" style="${isLast ? '' : 'page-break-after: always; break-after: page;'}">${this.renderRotatedPrintHTML(item)}</div>`;
+
+      const rows = [];
+      for (let i = 0; i < this.batch.length; i += cols) {
+        rows.push([this.batch[i], cols === 2 ? (this.batch[i + 1] || null) : null]);
+      }
+
+      const pagesHTML = rows.map((pair, idx) => {
+        const isLast = idx === rows.length - 1;
+        return `<div class="print-page" style="${isLast ? '' : 'page-break-after: always; break-after: page;'}">${this.renderRotatedPrintHTML(pair[0], pair[1])}</div>`;
       }).join('');
 
       let iframe = document.getElementById('thermalPrintIframe');
@@ -704,12 +757,12 @@
       iframe.style.border = '0';
       document.body.appendChild(iframe);
 
-      const safePrintH = Math.max(10, d.heightMm - 2);
+      const safePrintH = Math.max(10, d.heightMm - 1.5);
       const pageRule = useDriverPaper
         ? `@page { margin: 0mm; }`
         : `@page { size: ${pageW}mm ${pageH}mm; margin: 0mm; }`;
       const pageSizeCss = useDriverPaper
-        ? `width: 100%; max-width: ${d.widthMm}mm; height: ${safePrintH}mm;`
+        ? `width: 100%; max-width: ${rowW}mm; height: ${safePrintH}mm;`
         : `width: ${pageW}mm; height: ${pageH}mm;`;
 
       const doc = iframe.contentWindow.document;
@@ -756,13 +809,16 @@
     buildTSPLPayload() {
       const d = this.design;
       const dpi = 8; // 203 DPI estándar (8 dots/mm)
+      const cols = Math.max(1, Math.min(2, parseInt(d.columns, 10) || 1));
+      const colGap = isNaN(parseFloat(d.colGapMm)) ? 2 : Math.max(0, parseFloat(d.colGapMm));
+      const totalWidthMm = cols === 2 ? (d.widthMm * 2 + colGap) : d.widthMm;
       const padDots = Math.round(d.paddingMm * dpi);
       const widthDots = Math.round(d.widthMm * dpi);
       const barcodeH = Math.round(d.barcodeHeightMm * dpi);
 
       const escTSPL = (txt) => String(txt || '').replace(/"/g, '\\"');
       const lines = [
-        `SIZE ${d.widthMm} mm, ${d.heightMm} mm`,
+        `SIZE ${totalWidthMm} mm, ${d.heightMm} mm`,
         `GAP ${d.gapMm} mm, 0 mm`,
         `DIRECTION 1`,
         `REFERENCE 0,0`,
@@ -770,13 +826,14 @@
         `DENSITY 10`
       ];
 
-      this.batch.forEach(item => {
-        lines.push('CLS');
+      const drawTSPLItem = (item, xOffsetDots) => {
+        if (!item) return;
+        const x = xOffsetDots + padDots;
         let y = padDots;
 
         if (d.showHeader) {
-          lines.push(`TEXT ${padDots},${y},"3",0,1,1,"${escTSPL(d.headerText || 'MAGARETTO')}"`);
-          y += 28;
+          lines.push(`TEXT ${x},${y},"2",0,1,1,"${escTSPL(d.headerText || 'MAGARETTO')}"`);
+          y += 22;
         }
 
         const varLine = [];
@@ -784,31 +841,37 @@
         if (d.showCalibre) varLine.push(item.calibreLabel);
         if (d.showEnvase) varLine.push(item.envase);
         if (varLine.length) {
-          lines.push(`TEXT ${padDots},${y},"3",0,1,1,"${escTSPL(varLine.join(' | '))}"`);
-          y += 28;
+          lines.push(`TEXT ${x},${y},"2",0,1,1,"${escTSPL(varLine.join(' | '))}"`);
+          y += 22;
         }
 
         if (d.showEmpacador) {
-          lines.push(`TEXT ${padDots},${y},"2",0,1,1,"${escTSPL(item.empCode + ' ' + item.empName)}"`);
-          y += 24;
+          lines.push(`TEXT ${x},${y},"1",0,1,1,"${escTSPL(item.empCode + ' ' + item.empName)}"`);
+          y += 18;
         }
 
-        // BARCODE X,Y,"128",height,human_readable,rotation,narrow,wide,"content"
         const human = d.showBarcodeText ? 1 : 0;
         const narrow = widthDots >= 700 ? 3 : 2;
-        lines.push(`BARCODE ${padDots},${y},"128",${barcodeH},${human},0,${narrow},${narrow},"${escTSPL(item.barcode)}"`);
-        y += barcodeH + (human ? 24 : 8);
+        lines.push(`BARCODE ${x},${y},"128",${barcodeH},${human},0,${narrow},${narrow},"${escTSPL(item.barcode)}"`);
+        y += barcodeH + (human ? 22 : 6);
 
         const footerParts = [];
         if (d.showFecha) footerParts.push(item.fecha);
         if (d.showCorrelativo) footerParts.push('#' + item.correlativo);
         if (d.customText) footerParts.push(d.customText);
         if (footerParts.length) {
-          lines.push(`TEXT ${padDots},${y},"1",0,1,1,"${escTSPL(footerParts.join(' - '))}"`);
+          lines.push(`TEXT ${x},${y},"1",0,1,1,"${escTSPL(footerParts.join(' - '))}"`);
         }
+      };
 
+      for (let i = 0; i < this.batch.length; i += cols) {
+        lines.push('CLS');
+        drawTSPLItem(this.batch[i], 0);
+        if (cols === 2 && this.batch[i + 1]) {
+          drawTSPLItem(this.batch[i + 1], Math.round((d.widthMm + colGap) * dpi));
+        }
         lines.push('PRINT 1,1');
-      });
+      }
 
       return lines.join('\r\n') + '\r\n';
     },
@@ -884,6 +947,8 @@
       setVal('lblDesignSizePreset', d.sizePreset);
       setVal('lblDesignWidthMm', d.widthMm);
       setVal('lblDesignHeightMm', d.heightMm);
+      setVal('lblDesignColumns', d.columns || 1);
+      setVal('lblDesignColGapMm', d.colGapMm !== undefined ? d.colGapMm : 2);
       setVal('lblDesignPaddingMm', d.paddingMm);
       setVal('lblDesignGapMm', d.gapMm);
       setVal('lblDesignLayout', d.layout);
@@ -930,10 +995,12 @@
 
       this.design = {
         ...this.design,
-        sizePreset: getVal('lblDesignSizePreset', '100x50'),
-        widthMm: getNum('lblDesignWidthMm', 100, 20, 200),
-        heightMm: getNum('lblDesignHeightMm', 50, 15, 200),
-        paddingMm: getNum('lblDesignPaddingMm', 3, 0, 15),
+        sizePreset: getVal('lblDesignSizePreset', '50x30_2col'),
+        widthMm: getNum('lblDesignWidthMm', 50, 20, 200),
+        heightMm: getNum('lblDesignHeightMm', 30, 15, 200),
+        columns: getNum('lblDesignColumns', 2, 1, 2),
+        colGapMm: getNum('lblDesignColGapMm', 2, 0, 20),
+        paddingMm: getNum('lblDesignPaddingMm', 1.5, 0, 15),
         gapMm: getNum('lblDesignGapMm', 2, 0, 10),
         layout: getVal('lblDesignLayout', 'classic'),
         fontScale: getVal('lblDesignFontScale', 'md'),
@@ -995,8 +1062,18 @@
           if (p) {
             const wEl = document.getElementById('lblDesignWidthMm');
             const hEl = document.getElementById('lblDesignHeightMm');
+            const cEl = document.getElementById('lblDesignColumns');
+            const gEl = document.getElementById('lblDesignColGapMm');
+            const pEl = document.getElementById('lblDesignPaddingMm');
+            const bEl = document.getElementById('lblDesignBarcodeHeightMm');
+            const fEl = document.getElementById('lblDesignFontScale');
             if (wEl) wEl.value = p.widthMm;
             if (hEl) hEl.value = p.heightMm;
+            if (cEl && p.columns) cEl.value = p.columns;
+            if (gEl && p.colGapMm !== undefined) gEl.value = p.colGapMm;
+            if (pEl && p.paddingMm !== undefined) pEl.value = p.paddingMm;
+            if (bEl && p.barcodeHeightMm) bEl.value = p.barcodeHeightMm;
+            if (fEl && p.fontScale) fEl.value = p.fontScale;
           }
           this.readControlsToDesign();
         });
@@ -1021,7 +1098,7 @@
 
       // Controles de diseño
       const designIds = [
-        'lblDesignWidthMm', 'lblDesignHeightMm', 'lblDesignPaddingMm', 'lblDesignGapMm',
+        'lblDesignWidthMm', 'lblDesignHeightMm', 'lblDesignColumns', 'lblDesignColGapMm', 'lblDesignPaddingMm', 'lblDesignGapMm',
         'lblDesignLayout', 'lblDesignFontScale', 'lblDesignShowBorder', 'lblDesignShowDividers', 'lblDesignRotate90', 'lblDesignUseDriverPaper',
         'lblDesignShowHeader', 'lblDesignHeaderText', 'lblDesignSubtitleText',
         'lblDesignShowCalidad', 'lblDesignCalidadFormat', 'lblDesignCalidadStyle',
