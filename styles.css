@@ -1926,9 +1926,61 @@ button, input, select, textarea {
 }
 
 .log-emp-code {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
   font-size: 0.78rem;
   color: var(--text-muted);
   font-family: var(--font-mono);
+}
+
+.live-scanner-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 0.69rem;
+  font-weight: 700;
+  line-height: 1.35;
+  border: 1px solid rgba(37, 99, 235, 0.28);
+  background: rgba(37, 99, 235, 0.1);
+  color: #1D4ED8;
+  white-space: nowrap;
+}
+
+.live-scanner-chip.zone-2 {
+  border-color: rgba(16, 185, 129, 0.3);
+  background: rgba(16, 185, 129, 0.12);
+  color: #047857;
+}
+
+.live-scanner-chip.zone-3 {
+  border-color: rgba(124, 58, 237, 0.3);
+  background: rgba(124, 58, 237, 0.12);
+  color: #6D28D9;
+}
+
+[data-theme="dark"] .live-scanner-chip,
+body.dark-theme .live-scanner-chip {
+  border-color: rgba(96, 165, 250, 0.35);
+  background: rgba(59, 130, 246, 0.16);
+  color: #93C5FD;
+}
+
+[data-theme="dark"] .live-scanner-chip.zone-2,
+body.dark-theme .live-scanner-chip.zone-2 {
+  border-color: rgba(34, 197, 94, 0.35);
+  background: rgba(34, 197, 94, 0.16);
+  color: #4ADE80;
+}
+
+[data-theme="dark"] .live-scanner-chip.zone-3,
+body.dark-theme .live-scanner-chip.zone-3 {
+  border-color: rgba(167, 139, 250, 0.35);
+  background: rgba(167, 139, 250, 0.16);
+  color: #C4B5FD;
 }
 
 .log-meta-info {

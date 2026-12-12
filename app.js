@@ -5400,7 +5400,7 @@ const TestBarcodePresets = {
       scannerId: p.scannerId,
       hadExplicitZone: true,
       preferredEmpCode: p.preferredEmpCode,
-      origenDispositivo: `Prueba Simulada · ${p.zoneLabel}`
+      origenDispositivo: `Escáner ${p.scannerId} · Prueba (${p.zoneLabel})`
     });
   },
 
@@ -5418,7 +5418,7 @@ const TestBarcodePresets = {
           scannerId: p.scannerId,
           hadExplicitZone: true,
           preferredEmpCode: p.preferredEmpCode,
-          origenDispositivo: `Prueba Simulada · ${p.zoneLabel}`
+          origenDispositivo: `Escáner ${p.scannerId} · Prueba (${p.zoneLabel})`
         });
       }, idx * 80);
     });
@@ -5948,6 +5948,56 @@ function renderEmployeeAccumulatedList() {
   }).join('');
 }
 
+// Formatear badge del escáner/dispositivo origen para el Historial en Vivo
+function formatLiveScannerOrigin(scan) {
+  const rawOrigin = String(scan?.origen_dispositivo || '').trim();
+  const rawZone = String(scan?.linea_empaque || '').trim();
+  const escMatch = rawOrigin.match(/esc[áa]ner\s+(\d+)/i);
+  const scannerNum = escMatch ? parseInt(escMatch[1], 10) : 0;
+
+  let zoneClass = 'zone-1';
+  const zoneText = `${rawOrigin} ${rawZone}`.toLowerCase();
+  if ((scannerNum >= 5 && scannerNum <= 8) || zoneText.includes('zona 2') || zoneText.includes('línea 2')) {
+    zoneClass = 'zone-2';
+  } else if ((scannerNum >= 9 && scannerNum <= 12) || zoneText.includes('zona 3') || zoneText.includes('línea 3')) {
+    zoneClass = 'zone-3';
+  }
+
+  let icon = 'fa-barcode';
+  let label = rawOrigin || rawZone || 'Pistola USB';
+
+  if (scannerNum > 0) {
+    const isCom = /\bcom\b/i.test(rawOrigin);
+    const isTest = /prueba/i.test(rawOrigin);
+    icon = isCom ? 'fa-plug' : (isTest ? 'fa-flask' : 'fa-barcode');
+    if (isCom) {
+      label = `Escáner ${scannerNum} (COM)`;
+    } else if (isTest) {
+      label = `Escáner ${scannerNum} (Prueba)`;
+    } else {
+      label = `Escáner ${scannerNum}`;
+    }
+  } else if (/prueba/i.test(rawOrigin)) {
+    icon = 'fa-flask';
+    label = rawOrigin;
+  } else if (/c[áa]mara/i.test(rawOrigin)) {
+    icon = 'fa-camera';
+    label = 'Cámara';
+  } else if (/manual/i.test(rawOrigin)) {
+    icon = 'fa-hand';
+    label = 'Manual';
+  } else if (!rawOrigin) {
+    label = 'Pistola USB';
+  }
+
+  return {
+    label,
+    icon,
+    zoneClass,
+    title: rawOrigin ? `Origen: ${rawOrigin}` : 'Origen: Pistola USB'
+  };
+}
+
 // Renderizar la lista de últimas cajas escaneadas (Stream en vivo)
 function renderLiveScansList() {
   const container = document.getElementById('liveScansList');
@@ -6001,6 +6051,7 @@ function renderLiveScansList() {
     const calibreTxt = details.calibreLabel ? ` · ${escapeHtml(details.calibreLabel)}` : '';
     const corrTxt = details.correlativo ? ` · #${escapeHtml(details.correlativo)}` : '';
     const boxLabel = escapeHtml(details.boxName || 'Caja');
+    const scannerInfo = formatLiveScannerOrigin(scan);
 
     return `
       <div class="scan-log-item">
@@ -6009,7 +6060,10 @@ function renderLiveScansList() {
           <div>
             <div class="log-emp-name">${escapeHtml(scan.empleado_nombre_snapshot)}</div>
             <div class="log-emp-code">
-              <i class="fa-solid fa-barcode"></i> ${escapeHtml(scan.codigo_barra_leido)} 
+              <i class="fa-solid fa-barcode"></i> ${escapeHtml(scan.codigo_barra_leido)}
+              <span class="live-scanner-chip ${scannerInfo.zoneClass}" title="${escapeHtml(scannerInfo.title)}">
+                <i class="fa-solid ${scannerInfo.icon}"></i> ${escapeHtml(scannerInfo.label)}
+              </span>
               <span style="color:var(--text-muted); font-size:0.7rem;">(${escapeHtml(scan.linea_empaque || 'Zona 1')} • ${scan.turno}${corrTxt})</span>
             </div>
           </div>
