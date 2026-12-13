@@ -27,7 +27,7 @@
     (function() {
       try {
         const isSecureOrLocal = window.location.protocol === 'https:' || window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
-        const TARGET_VERSION = 'v3.34.0';
+        const TARGET_VERSION = 'v3.35.0';
         if (localStorage.getItem('magaretto_ui_version') !== TARGET_VERSION) {
           localStorage.setItem('magaretto_ui_version', TARGET_VERSION);
           localStorage.setItem('magaretto_theme', 'dark');
@@ -464,7 +464,7 @@
 
         <!-- Versión Opcional -->
         <div class="sidebar-version">
-          <span>v3.34.0</span>
+          <span>v3.35.0</span>
         </div>
 
         <!-- Botón de Cerrar Sesión -->
@@ -1817,20 +1817,15 @@
                     </div>
                   </div>
 
-                  <div class="lbl-form-grid-3">
+                  <div class="lbl-form-grid-2">
                     <div class="form-group">
-                      <label class="form-label" for="lblVarCorrelativoStart">Correlativo Inicial</label>
-                      <input type="number" id="lblVarCorrelativoStart" class="form-control" value="1" min="1" max="999999">
+                      <label class="form-label" for="lblVarCorrelativoStart">Correlativo Inicial <span style="font-size:0.74rem; color:var(--text-muted); font-weight:500;">(Automático por empleado)</span></label>
+                      <input type="number" id="lblVarCorrelativoStart" class="form-control" value="1" min="1" max="999999" readonly tabindex="-1" aria-readonly="true" title="El correlativo es automático por empleado y se actualiza al imprimir o descargar" style="opacity:0.85; cursor:not-allowed; font-weight:700;">
+                      <small id="lblVarCorrelativoHint" style="display:block; margin-top:4px; font-size:0.75rem; color:var(--text-muted);">Último emitido: 0 · Lote: #0001 → #0010</small>
                     </div>
                     <div class="form-group">
                       <label class="form-label" for="lblVarCantidad">Cantidad</label>
                       <input type="number" id="lblVarCantidad" class="form-control" value="10" min="1" max="500">
-                    </div>
-                    <div class="form-group" style="display:flex; align-items:flex-end; padding-bottom:6px;">
-                      <label class="checkbox-label-wrap" for="lblVarAutoIncrement" style="display:flex; align-items:center; gap:8px; cursor:pointer; font-size:0.84rem; font-weight:600;">
-                        <input type="checkbox" id="lblVarAutoIncrement" class="ui-checkbox" checked>
-                        <span>Autoincrementar</span>
-                      </label>
                     </div>
                   </div>
                 </div>
@@ -4901,7 +4896,7 @@
   <div class="toast-container" id="toastContainer"></div>
 
   <!-- Script de la Aplicación -->
-  <script src="labels.js?v=1.0.10"></script>
-  <script src="app.js?v=3.36.0"></script>
+  <script src="labels.js?v=1.0.11"></script>
+  <script src="app.js?v=3.37.0"></script>
 </body>
 </html>

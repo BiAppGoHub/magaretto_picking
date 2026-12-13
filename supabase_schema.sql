@@ -244,6 +244,79 @@ GRANT EXECUTE ON FUNCTION public.registrar_caja_atomica(
   UUID, TEXT, TEXT, TEXT, TEXT, TEXT, TEXT, TEXT, TEXT, NUMERIC, TIMESTAMPTZ, DATE, TEXT, TEXT, TEXT
 ) TO anon, authenticated;
 
+-- 8B. CORRELATIVOS DE ETIQUETAS POR EMPACADOR (INICIAN EN 0 Y RESERVAN ATÓMICAMENTE AL IMPRIMIR)
+CREATE TABLE IF NOT EXISTS public.etiquetas_correlativos_empleado (
+  codigo_empleado TEXT PRIMARY KEY,
+  ultimo_correlativo INTEGER NOT NULL DEFAULT 0 CHECK (ultimo_correlativo >= 0),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+ALTER TABLE public.etiquetas_correlativos_empleado ENABLE ROW LEVEL SECURITY;
+
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_policies
+    WHERE schemaname = 'public'
+      AND tablename = 'etiquetas_correlativos_empleado'
+      AND policyname = 'etiquetas_corr_select_all'
+  ) THEN
+    CREATE POLICY etiquetas_corr_select_all
+      ON public.etiquetas_correlativos_empleado
+      FOR SELECT
+      TO anon, authenticated
+      USING (TRUE);
+  END IF;
+END $$;
+
+GRANT SELECT ON public.etiquetas_correlativos_empleado TO anon, authenticated;
+
+CREATE OR REPLACE FUNCTION public.reservar_correlativos_etiqueta(
+  p_codigo_empleado TEXT,
+  p_cantidad INTEGER DEFAULT 1
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_emp_code TEXT;
+  v_qty INTEGER;
+  v_ultimo INTEGER;
+  v_start INTEGER;
+BEGIN
+  v_emp_code := UPPER(TRIM(COALESCE(p_codigo_empleado, '')));
+  IF v_emp_code = '' THEN
+    RAISE EXCEPTION 'codigo_empleado requerido';
+  END IF;
+  IF v_emp_code ~ '^[0-9]+$' AND LENGTH(v_emp_code) < 4 THEN
+    v_emp_code := LPAD(v_emp_code, 4, '0');
+  END IF;
+
+  v_qty := GREATEST(1, LEAST(5000, COALESCE(p_cantidad, 1)));
+
+  INSERT INTO public.etiquetas_correlativos_empleado (codigo_empleado, ultimo_correlativo, updated_at)
+  VALUES (v_emp_code, v_qty, NOW())
+  ON CONFLICT (codigo_empleado)
+  DO UPDATE SET
+    ultimo_correlativo = public.etiquetas_correlativos_empleado.ultimo_correlativo + EXCLUDED.ultimo_correlativo,
+    updated_at = NOW()
+  RETURNING ultimo_correlativo INTO v_ultimo;
+
+  v_start := v_ultimo - v_qty + 1;
+
+  RETURN jsonb_build_object(
+    'codigo_empleado', v_emp_code,
+    'corr_start', v_start,
+    'corr_end', v_ultimo,
+    'ultimo_correlativo', v_ultimo
+  );
+END;
+$$;
+
+GRANT EXECUTE ON FUNCTION public.reservar_correlativos_etiqueta(TEXT, INTEGER) TO anon, authenticated;
+
 -- 9. VISTAS ANALÍTICAS PARA RECURSOS HUMANOS Y PRODUCCIÓN
 CREATE OR REPLACE VIEW public.v_resumen_hoy AS
 SELECT 

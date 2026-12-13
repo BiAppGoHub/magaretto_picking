@@ -142,7 +142,8 @@
   // ----------------------------------------------------------------------------
   const STORAGE_KEY_DESIGN = 'magaretto_label_design_v1';
   const STORAGE_KEY_TEMPLATES = 'magaretto_label_templates_v1';
-  const STORAGE_KEY_LAST_CORR = 'magaretto_label_last_correlativo_v1';
+  const STORAGE_KEY_LEGACY_LAST_CORR = 'magaretto_label_last_correlativo_v1';
+  const STORAGE_KEY_CORR_BY_EMP = 'magaretto_label_corr_by_emp_v2';
 
   const LABEL_SIZE_PRESETS = {
     '50x30_2col': { widthMm: 50, heightMm: 30, columns: 2, colGapMm: 2, paddingMm: 1.5, barcodeHeightMm: 14, fontScale: 'sm', subtitleText: '', showEnvase: false, showFecha: false, name: '50 × 30 mm (2 Columnas · 5×3 cm)' },
@@ -207,13 +208,19 @@
   const LabelStudio = {
     design: { ...DEFAULT_DESIGN },
     templates: [],
+    correlativosByEmp: {},
+    _isReservingCorrelativos: false,
     batch: [],
     previewIndex: 0,
     initialized: false,
 
     init() {
+      try {
+        localStorage.removeItem(STORAGE_KEY_LEGACY_LAST_CORR);
+      } catch (_) {}
       this.loadDesign();
       this.loadTemplates();
+      this.loadLocalCorrelativos();
       this.bindEvents();
       this.refreshVariantSelectors();
       this.syncDesignToControls();
@@ -221,6 +228,7 @@
       this.initialized = true;
       if (global.AppState && global.AppState.supabaseClient && global.AppState.supabaseConnected) {
         this.loadTemplatesFromSupabase();
+        this.loadCorrelativosFromSupabase();
       }
     },
 
@@ -378,15 +386,129 @@
       }
     },
 
-    getLastCorrelativo() {
-      const val = parseInt(localStorage.getItem(STORAGE_KEY_LAST_CORR) || '1', 10);
-      return isNaN(val) || val < 1 ? 1 : val;
+    normalizeEmpCode(raw) {
+      const clean = String(raw || '').trim().toUpperCase();
+      if (!clean) return '0101';
+      if (/^[0-9]+$/.test(clean) && clean.length < 4) return clean.padStart(4, '0');
+      return clean;
     },
 
-    saveLastCorrelativo(nextVal) {
+    getSelectedEmpCode() {
+      const empSelVal = document.getElementById('lblVarEmpacador')?.value || '0101';
+      const manualEmpVal = document.getElementById('lblVarEmpacadorManual')?.value || '0101';
+      const raw = empSelVal === '__MANUAL__' ? manualEmpVal : empSelVal;
+      return this.normalizeEmpCode(raw);
+    },
+
+    loadLocalCorrelativos() {
       try {
-        localStorage.setItem(STORAGE_KEY_LAST_CORR, String(nextVal));
+        const raw = localStorage.getItem(STORAGE_KEY_CORR_BY_EMP);
+        const parsed = raw ? JSON.parse(raw) : null;
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          const clean = {};
+          Object.keys(parsed).forEach(k => {
+            const val = parseInt(parsed[k], 10);
+            if (!isNaN(val) && val >= 0) clean[this.normalizeEmpCode(k)] = val;
+          });
+          this.correlativosByEmp = clean;
+          return;
+        }
       } catch (_) {}
+      this.correlativosByEmp = {};
+    },
+
+    saveLocalCorrelativos() {
+      try {
+        localStorage.setItem(STORAGE_KEY_CORR_BY_EMP, JSON.stringify(this.correlativosByEmp || {}));
+      } catch (_) {}
+    },
+
+    getEmployeeLastCorrelativo(empCode) {
+      const key = this.normalizeEmpCode(empCode || this.getSelectedEmpCode());
+      const val = parseInt(this.correlativosByEmp[key], 10);
+      return (!isNaN(val) && val >= 0) ? val : 0;
+    },
+
+    getNextCorrelativoForEmployee(empCode) {
+      return this.getEmployeeLastCorrelativo(empCode) + 1;
+    },
+
+    async loadCorrelativosFromSupabase() {
+      const client = global.AppState && global.AppState.supabaseClient;
+      const connected = global.AppState && global.AppState.supabaseConnected;
+      if (!client || !connected) return;
+      try {
+        const { data, error } = await client
+          .from('etiquetas_correlativos_empleado')
+          .select('codigo_empleado, ultimo_correlativo');
+        if (error) {
+          console.warn('Error cargando correlativos de etiquetas desde Supabase:', error);
+          return;
+        }
+        const remoteMap = {};
+        (data || []).forEach(row => {
+          if (!row || !row.codigo_empleado) return;
+          const val = parseInt(row.ultimo_correlativo, 10);
+          remoteMap[this.normalizeEmpCode(row.codigo_empleado)] = (!isNaN(val) && val >= 0) ? val : 0;
+        });
+        this.correlativosByEmp = remoteMap;
+        this.saveLocalCorrelativos();
+        if (this.initialized && !this._isReservingCorrelativos) {
+          this.generateBatch();
+        } else {
+          this.syncCorrelativoInputUI();
+        }
+      } catch (e) {
+        console.warn('Error cargando correlativos de etiquetas desde Supabase:', e);
+      }
+    },
+
+    handleRemoteCorrelativoUpdate(payload) {
+      if (!payload) return;
+      if (payload.eventType === 'DELETE') {
+        const oldCode = payload.old && payload.old.codigo_empleado ? this.normalizeEmpCode(payload.old.codigo_empleado) : '';
+        if (oldCode) {
+          delete this.correlativosByEmp[oldCode];
+        } else {
+          this.loadCorrelativosFromSupabase();
+          return;
+        }
+      } else if (payload.new && payload.new.codigo_empleado) {
+        const code = this.normalizeEmpCode(payload.new.codigo_empleado);
+        const val = parseInt(payload.new.ultimo_correlativo, 10);
+        this.correlativosByEmp[code] = (!isNaN(val) && val >= 0) ? val : 0;
+      } else {
+        this.loadCorrelativosFromSupabase();
+        return;
+      }
+      this.saveLocalCorrelativos();
+      if (this.initialized && !this._isReservingCorrelativos) {
+        this.generateBatch();
+      } else {
+        this.syncCorrelativoInputUI();
+      }
+    },
+
+    syncCorrelativoInputUI(batchItems = null) {
+      const empCode = this.getSelectedEmpCode();
+      const lastUsed = this.getEmployeeLastCorrelativo(empCode);
+      const nextStart = lastUsed + 1;
+      const inpCorr = document.getElementById('lblVarCorrelativoStart');
+      if (inpCorr) {
+        inpCorr.value = nextStart;
+        inpCorr.readOnly = true;
+      }
+      const hintEl = document.getElementById('lblVarCorrelativoHint');
+      if (hintEl) {
+        const items = Array.isArray(batchItems) ? batchItems : this.batch;
+        if (items && items.length > 0) {
+          const firstCorr = items[0].correlativo;
+          const lastCorr = items[items.length - 1].correlativo;
+          hintEl.textContent = `Último emitido: ${lastUsed} · Lote actual: #${firstCorr} → #${lastCorr}`;
+        } else {
+          hintEl.textContent = `Último emitido: ${lastUsed} · Próximo: #${String(nextStart).padStart(4, '0')}`;
+        }
+      }
     },
 
     // Poblar selectores de variantes desde PickingCatalogConfig y AppState.employees
@@ -432,11 +554,8 @@
         this.toggleManualEmpacadorInput();
       }
 
-      // 4. Correlativo inicial sugerido
-      const inpCorr = document.getElementById('lblVarCorrelativoStart');
-      if (inpCorr && !inpCorr.dataset.userEdited) {
-        inpCorr.value = this.getLastCorrelativo();
-      }
+      // 4. Correlativo inicial automático del empleado seleccionado (solo lectura)
+      this.syncCorrelativoInputUI();
 
       // 5. Plantillas guardadas
       this.renderTemplateSelect();
@@ -486,17 +605,18 @@
     },
 
     // Generar el lote de etiquetas en base a las variantes seleccionadas
-    generateBatch() {
+    // El correlativo inicial es automático por empacador y siempre autoincrementa.
+    generateBatch(overrideStartCorr = null) {
       const catalog = global.PickingCatalogConfig;
       const employees = (global.AppState && Array.isArray(global.AppState.employees)) ? global.AppState.employees : [];
 
       const qualVal = document.getElementById('lblVarCalidad')?.value || '1';
       const calVal = document.getElementById('lblVarCalibre')?.value || '05';
-      const empSelVal = document.getElementById('lblVarEmpacador')?.value || '0101';
-      const manualEmpVal = document.getElementById('lblVarEmpacadorManual')?.value || '0101';
-      const corrStart = Math.max(1, parseInt(document.getElementById('lblVarCorrelativoStart')?.value || '1', 10) || 1);
+      const empCode = this.getSelectedEmpCode();
+      const corrStart = (typeof overrideStartCorr === 'number' && !isNaN(overrideStartCorr) && overrideStartCorr >= 1)
+        ? Math.floor(overrideStartCorr)
+        : this.getNextCorrelativoForEmployee(empCode);
       const qty = Math.max(1, Math.min(500, parseInt(document.getElementById('lblVarCantidad')?.value || '1', 10) || 1));
-      const autoInc = document.getElementById('lblVarAutoIncrement')?.checked !== false;
 
       // Resolver listas de variantes
       const qualities = (qualVal === '__ALL__' && catalog)
@@ -513,8 +633,6 @@
         calibres = [cObj || { code: calVal, label: `Calibre ${parseInt(calVal, 10) || calVal}`, numeric: calVal }];
       }
 
-      let empCode = empSelVal === '__MANUAL__' ? manualEmpVal : empSelVal;
-      empCode = String(empCode || '0101').trim() || '0101';
       const empObj = employees.find(e => String(e.codigo_empleado).padStart(4, '0') === empCode.padStart(4, '0') || e.codigo_empleado === empCode);
       const empName = empObj ? empObj.nombre_completo : `Empacador ${empCode}`;
 
@@ -533,7 +651,7 @@
 
         calibres.forEach(cal => {
           for (let n = 0; n < qty; n++) {
-            const corrNum = autoInc ? currentCorr++ : corrStart;
+            const corrNum = currentCorr++;
             const L = (catalog && catalog.schema && catalog.schema.lengths) ? catalog.schema.lengths : { correlativo: 4 };
             const corrStr = String(corrNum).padStart(L.correlativo || 4, '0');
             const barcode = this.buildBarcodeString(q.code, cal.code, empCode, corrNum);
@@ -558,6 +676,7 @@
 
       this.batch = items;
       if (this.previewIndex >= items.length) this.previewIndex = 0;
+      this.syncCorrelativoInputUI(items);
       this.renderBatchSummary();
       this.renderPreview();
     },
@@ -806,11 +925,14 @@
     // 4. IMPRESIÓN EN IMPRESORA TÉRMICA SCH-TEC
     // --------------------------------------------------------------------------
     // Método A: Impresión directa vía Driver Windows / Chrome (iframe oculto con @page exacto)
-    printViaDriver() {
+    async printViaDriver() {
       if (!this.batch.length) {
         if (typeof global.showToast === 'function') global.showToast('Genera al menos una etiqueta antes de imprimir.', 'warning');
         return;
       }
+
+      const reservedBatch = await this.reserveBatchCorrelativos();
+      if (!reservedBatch || !reservedBatch.length) return;
 
       const d = this.design;
       const cols = Math.max(1, Math.min(2, parseInt(d.columns, 10) || 1));
@@ -821,8 +943,8 @@
       const useDriverPaper = d.useDriverPaper && !d.rotate90;
 
       const rows = [];
-      for (let i = 0; i < this.batch.length; i += cols) {
-        rows.push([this.batch[i], cols === 2 ? (this.batch[i + 1] || null) : null]);
+      for (let i = 0; i < reservedBatch.length; i += cols) {
+        rows.push([reservedBatch[i], cols === 2 ? (reservedBatch[i + 1] || null) : null]);
       }
 
       const pagesHTML = rows.map((pair, idx) => {
@@ -882,8 +1004,8 @@
       `);
       doc.close();
 
-      // Actualizar último correlativo usado si autoincrementa
-      this.advanceStoredCorrelativo();
+      // Regenerar vista previa con el nuevo correlativo disponible para ese empacador
+      this.generateBatch();
 
       setTimeout(() => {
         iframe.contentWindow.focus();
@@ -892,7 +1014,8 @@
     },
 
     // Método B: Generador de comandos nativos TSPL2 (compatible con SCH-TEC / TSC)
-    buildTSPLPayload() {
+    buildTSPLPayload(batchItems = null) {
+      const items = Array.isArray(batchItems) ? batchItems : this.batch;
       const d = this.design;
       const dpi = 8; // 203 DPI estándar (8 dots/mm)
       const cols = Math.max(1, Math.min(2, parseInt(d.columns, 10) || 1));
@@ -950,11 +1073,11 @@
         }
       };
 
-      for (let i = 0; i < this.batch.length; i += cols) {
+      for (let i = 0; i < items.length; i += cols) {
         lines.push('CLS');
-        drawTSPLItem(this.batch[i], 0);
-        if (cols === 2 && this.batch[i + 1]) {
-          drawTSPLItem(this.batch[i + 1], Math.round((d.widthMm + colGap) * dpi));
+        drawTSPLItem(items[i], 0);
+        if (cols === 2 && items[i + 1]) {
+          drawTSPLItem(items[i + 1], Math.round((d.widthMm + colGap) * dpi));
         }
         lines.push('PRINT 1,1');
       }
@@ -962,19 +1085,25 @@
       return lines.join('\r\n') + '\r\n';
     },
 
-    downloadTSPL() {
-      if (!this.batch.length) return;
-      const tspl = this.buildTSPLPayload();
+    async downloadTSPL() {
+      if (!this.batch.length) {
+        if (typeof global.showToast === 'function') global.showToast('Genera al menos una etiqueta antes de descargar.', 'warning');
+        return;
+      }
+      const reservedBatch = await this.reserveBatchCorrelativos();
+      if (!reservedBatch || !reservedBatch.length) return;
+
+      const tspl = this.buildTSPLPayload(reservedBatch);
       const blob = new Blob([tspl], { type: 'text/plain;charset=utf-8' });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `etiquetas_magaretto_${this.batch[0].barcode}.prn`;
+      a.download = `etiquetas_magaretto_${reservedBatch[0].barcode}.prn`;
       document.body.appendChild(a);
       a.click();
       document.body.removeChild(a);
       URL.revokeObjectURL(url);
-      this.advanceStoredCorrelativo();
+      this.generateBatch();
       if (typeof global.showToast === 'function') global.showToast('Archivo TSPL (.prn) descargado para impresora SCH-TEC.', 'success');
     },
 
@@ -988,17 +1117,21 @@
       }
 
       try {
+        // Solicitar puerto dentro del gesto directo del usuario antes de reservar en red
         const port = await navigator.serial.requestPort();
+        const reservedBatch = await this.reserveBatchCorrelativos();
+        if (!reservedBatch || !reservedBatch.length) return;
+
         await port.open({ baudRate: 9600 });
         const writer = port.writable.getWriter();
         const encoder = new TextEncoder();
-        const payload = this.buildTSPLPayload();
+        const payload = this.buildTSPLPayload(reservedBatch);
         await writer.write(encoder.encode(payload));
         writer.releaseLock();
         await port.close();
-        this.advanceStoredCorrelativo();
+        this.generateBatch();
         if (typeof global.showToast === 'function') {
-          global.showToast(`✅ ${this.batch.length} etiqueta(s) enviadas directo a la impresora SCH-TEC por puerto serie/USB.`, 'success');
+          global.showToast(`✅ ${reservedBatch.length} etiqueta(s) enviadas directo a la impresora SCH-TEC por puerto serie/USB.`, 'success');
         }
       } catch (err) {
         if (err && err.name === 'NotFoundError') return; // Usuario canceló selector
@@ -1009,16 +1142,46 @@
       }
     },
 
-    advanceStoredCorrelativo() {
-      const autoInc = document.getElementById('lblVarAutoIncrement')?.checked !== false;
-      if (!autoInc || !this.batch.length) return;
-      const lastItem = this.batch[this.batch.length - 1];
-      const nextCorr = (parseInt(lastItem.correlativo, 10) || 0) + 1;
-      this.saveLastCorrelativo(nextCorr);
-      const inpCorr = document.getElementById('lblVarCorrelativoStart');
-      if (inpCorr) {
-        inpCorr.value = nextCorr;
-        delete inpCorr.dataset.userEdited;
+    async reserveBatchCorrelativos() {
+      if (!this.batch.length || this._isReservingCorrelativos) return null;
+      this._isReservingCorrelativos = true;
+
+      const empCode = this.getSelectedEmpCode();
+      const count = this.batch.length;
+
+      try {
+        const client = global.AppState && global.AppState.supabaseClient;
+        const connected = global.AppState && global.AppState.supabaseConnected;
+
+        if (client && connected && typeof client.rpc === 'function') {
+          const { data, error } = await client.rpc('reservar_correlativos_etiqueta', {
+            p_codigo_empleado: empCode,
+            p_cantidad: count
+          });
+
+          if (error || !data || typeof data.corr_start !== 'number') {
+            console.error('Error reservando correlativos en Supabase:', error);
+            if (typeof global.showToast === 'function') {
+              global.showToast('No se pudo reservar el rango correlativo en Supabase. Reintentá.', 'error');
+            }
+            return null;
+          }
+
+          this.correlativosByEmp[empCode] = parseInt(data.ultimo_correlativo, 10) || data.corr_end;
+          this.saveLocalCorrelativos();
+          this.generateBatch(data.corr_start);
+          return [...this.batch];
+        }
+
+        // Modo offline: avanzar contador local por empleado
+        const start = this.getNextCorrelativoForEmployee(empCode);
+        const end = start + count - 1;
+        this.correlativosByEmp[empCode] = end;
+        this.saveLocalCorrelativos();
+        this.generateBatch(start);
+        return [...this.batch];
+      } finally {
+        this._isReservingCorrelativos = false;
       }
     },
 
@@ -1127,14 +1290,13 @@
     },
 
     bindEvents() {
-      // Eventos de Variantes (regeneran el lote)
-      const varIds = ['lblVarCalidad', 'lblVarCalibre', 'lblVarEmpacador', 'lblVarEmpacadorManual', 'lblVarCorrelativoStart', 'lblVarCantidad', 'lblVarAutoIncrement'];
+      // Eventos de Variantes (regeneran el lote; el correlativo es automático e irrepetible por empacador)
+      const varIds = ['lblVarCalidad', 'lblVarCalibre', 'lblVarEmpacador', 'lblVarEmpacadorManual', 'lblVarCantidad'];
       varIds.forEach(id => {
         const el = document.getElementById(id);
         if (!el) return;
         const evt = (el.tagName === 'INPUT' && el.type !== 'checkbox') ? 'input' : 'change';
         el.addEventListener(evt, () => {
-          if (id === 'lblVarCorrelativoStart') el.dataset.userEdited = '1';
           if (id === 'lblVarEmpacador') this.toggleManualEmpacadorInput();
           this.generateBatch();
         });

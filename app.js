@@ -4821,7 +4821,12 @@ class DatabaseEngine {
       this.updateConnectionStatus(true, 'Base de Datos En Línea');
       await this.loadLocalEmployees();
       await PickingCatalogConfig.loadFromSupabase();
-      if (typeof LabelStudio !== 'undefined') await LabelStudio.loadTemplatesFromSupabase();
+      if (typeof LabelStudio !== 'undefined') {
+        await LabelStudio.loadTemplatesFromSupabase();
+        if (typeof LabelStudio.loadCorrelativosFromSupabase === 'function') {
+          await LabelStudio.loadCorrelativosFromSupabase();
+        }
+      }
       await PackingOptions.loadFromSupabase();
       if (typeof OperativeParamsConfig !== 'undefined') await OperativeParamsConfig.loadFromSupabase();
       if (typeof BoxReturnManager !== 'undefined') await BoxReturnManager.loadFromSupabase();
@@ -5507,6 +5512,15 @@ class DatabaseEngine {
               MultiZoneScannerManager.handleRemoteUpdate(payload.new.nombre_empresa);
             } else if (typeof OperativeParamsConfig !== 'undefined' && payload.new && payload.new.id === OperativeParamsConfig.CLOUD_DOC_ID) {
               OperativeParamsConfig.handleRemoteUpdate(payload.new.nombre_empresa);
+            }
+          }
+        )
+        .on(
+          'postgres_changes',
+          { event: '*', schema: 'public', table: 'etiquetas_correlativos_empleado' },
+          (payload) => {
+            if (typeof LabelStudio !== 'undefined' && typeof LabelStudio.handleRemoteCorrelativoUpdate === 'function') {
+              LabelStudio.handleRemoteCorrelativoUpdate(payload);
             }
           }
         )
@@ -7863,6 +7877,9 @@ function switchTab(targetTabId) {
       }
       if (AppState.supabaseClient && AppState.supabaseConnected) {
         LabelStudio.loadTemplatesFromSupabase();
+        if (typeof LabelStudio.loadCorrelativosFromSupabase === 'function') {
+          LabelStudio.loadCorrelativosFromSupabase();
+        }
       }
     }
   } else if (targetTabId === 'tab-production') {
@@ -8294,6 +8311,9 @@ const AuthManager = {
 
     if (typeof LabelStudio !== 'undefined' && AppState.supabaseClient && AppState.supabaseConnected) {
       LabelStudio.loadTemplatesFromSupabase();
+      if (typeof LabelStudio.loadCorrelativosFromSupabase === 'function') {
+        LabelStudio.loadCorrelativosFromSupabase();
+      }
     }
   },
 
