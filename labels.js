@@ -224,6 +224,7 @@
     _empCurrentMatches: [],
     batch: [],
     previewIndex: 0,
+    mainTab: 'designer',
     auditSubTab: 'comparativa',
     auditLotes: [],
     auditReconciliation: [],
@@ -1586,6 +1587,48 @@
       this.loadAuditData();
     },
 
+    switchMainTab(tab) {
+      const next = (tab === 'comparativa' || tab === 'historial') ? tab : 'designer';
+      this.mainTab = next;
+
+      const btnDes = document.getElementById('lblMainTabDesigner');
+      const btnComp = document.getElementById('lblMainTabComparativa');
+      const btnHist = document.getElementById('lblMainTabHistorial');
+      const secDes = document.getElementById('lblDesignerSection');
+      const tplCtrl = document.getElementById('lblDesignerTemplateControls');
+      const secAudit = document.getElementById('lblAuditSection');
+      const titleEl = document.getElementById('lblAuditSectionTitle');
+
+      const mapBtns = [
+        [btnDes, next === 'designer'],
+        [btnComp, next === 'comparativa'],
+        [btnHist, next === 'historial']
+      ];
+      mapBtns.forEach(([el, active]) => {
+        if (!el) return;
+        if (el.classList && typeof el.classList.toggle === 'function') {
+          el.classList.toggle('active', active);
+        }
+        if (typeof el.setAttribute === 'function') {
+          el.setAttribute('aria-selected', active ? 'true' : 'false');
+        }
+      });
+
+      if (secDes) secDes.style.display = next === 'designer' ? '' : 'none';
+      if (tplCtrl) tplCtrl.style.display = next === 'designer' ? '' : 'none';
+      if (secAudit) secAudit.style.display = next === 'designer' ? 'none' : '';
+
+      if (next !== 'designer') {
+        if (titleEl) {
+          titleEl.textContent = next === 'historial'
+            ? 'Historial de Impresiones por Día, Hora y Empacador'
+            : 'Comparativa y Saldo vs. Cajas Escaneadas';
+        }
+        this.switchAuditSubTab(next);
+        this.loadAuditData({ silent: true });
+      }
+    },
+
     switchAuditSubTab(subTab) {
       this.auditSubTab = subTab === 'historial' ? 'historial' : 'comparativa';
       const btnComp = document.getElementById('lblAuditTabComparativa');
@@ -1593,8 +1636,8 @@
       const pnlComp = document.getElementById('lblAuditPanelComparativa');
       const pnlHist = document.getElementById('lblAuditPanelHistorial');
 
-      if (btnComp) btnComp.classList.toggle('active', this.auditSubTab === 'comparativa');
-      if (btnHist) btnHist.classList.toggle('active', this.auditSubTab === 'historial');
+      if (btnComp && btnComp.classList) btnComp.classList.toggle('active', this.auditSubTab === 'comparativa');
+      if (btnHist && btnHist.classList) btnHist.classList.toggle('active', this.auditSubTab === 'historial');
       if (pnlComp) pnlComp.style.display = this.auditSubTab === 'comparativa' ? '' : 'none';
       if (pnlHist) pnlHist.style.display = this.auditSubTab === 'historial' ? '' : 'none';
       this.renderAuditTables();
@@ -2028,8 +2071,11 @@
     },
 
     bindAuditEvents() {
-      document.getElementById('lblAuditTabComparativa')?.addEventListener('click', () => this.switchAuditSubTab('comparativa'));
-      document.getElementById('lblAuditTabHistorial')?.addEventListener('click', () => this.switchAuditSubTab('historial'));
+      document.getElementById('lblMainTabDesigner')?.addEventListener('click', () => this.switchMainTab('designer'));
+      document.getElementById('lblMainTabComparativa')?.addEventListener('click', () => this.switchMainTab('comparativa'));
+      document.getElementById('lblMainTabHistorial')?.addEventListener('click', () => this.switchMainTab('historial'));
+      document.getElementById('lblAuditTabComparativa')?.addEventListener('click', () => this.switchMainTab('comparativa'));
+      document.getElementById('lblAuditTabHistorial')?.addEventListener('click', () => this.switchMainTab('historial'));
       document.getElementById('lblBtnRefreshAudit')?.addEventListener('click', () => this.loadAuditData());
 
       if (typeof document.querySelectorAll === 'function') {

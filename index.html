@@ -1851,7 +1851,7 @@
               </div>
             </div>
 
-            <div class="section-controls-group">
+            <div class="section-controls-group" id="lblDesignerTemplateControls">
               <select id="lblTemplateSelect" class="form-control" style="min-width:220px;" aria-label="Plantillas guardadas">
                 <option value="">— Seleccionar plantilla —</option>
               </select>
@@ -1864,7 +1864,20 @@
             </div>
           </div>
 
-          <div class="labels-studio-grid">
+          <!-- Pestañas superiores del módulo Etiquetas y Códigos -->
+          <div class="finca-subtabs-bar lbl-top-tabs-bar" role="tablist" style="margin-bottom: 1.25rem;">
+            <button type="button" class="finca-subtab-btn active" id="lblMainTabDesigner" role="tab" aria-selected="true">
+              <i class="fa-solid fa-print"></i> Diseñador e Impresión
+            </button>
+            <button type="button" class="finca-subtab-btn" id="lblMainTabComparativa" role="tab" aria-selected="false">
+              <i class="fa-solid fa-table-columns"></i> Comparativa y Saldo
+            </button>
+            <button type="button" class="finca-subtab-btn" id="lblMainTabHistorial" role="tab" aria-selected="false">
+              <i class="fa-solid fa-clock-rotate-left"></i> Historial de Impresiones
+            </button>
+          </div>
+
+          <div class="labels-studio-grid" id="lblDesignerSection">
             <!-- COLUMNA IZQUIERDA: VARIANTES + DISEÑADOR -->
             <div class="labels-controls-col">
 
@@ -2171,25 +2184,19 @@
           </div>
 
           <!-- HISTORIAL DE IMPRESIONES Y CONCILIACIÓN CONTRA CAJAS REGISTRADAS -->
-          <div class="side-card side-card-auto lbl-audit-card" id="lblAuditSection" style="margin-top: 1.5rem;">
+          <div class="side-card side-card-auto lbl-audit-card" id="lblAuditSection" style="display:none; margin-top: 0;">
             <div class="card-header lbl-audit-header">
               <div class="card-title section-title-group">
                 <div class="card-icon-badge"><i class="fa-solid fa-scale-balanced"></i></div>
                 <div>
-                  <span>Historial de Impresiones y Conciliación vs. Cajas</span>
+                  <span id="lblAuditSectionTitle">Comparativa y Saldo vs. Cajas</span>
                   <div style="font-size:0.76rem; color:var(--text-muted); font-weight:400;">
                     Control de etiquetas entregadas vs. escaneadas, arrastradas de días anteriores y saldo en poder del empacador
                   </div>
                 </div>
               </div>
 
-              <div class="lbl-audit-subtabs" role="tablist">
-                <button type="button" class="lbl-audit-subtab-btn active" id="lblAuditTabComparativa" role="tab">
-                  <i class="fa-solid fa-table-columns"></i> Comparativa y Saldo
-                </button>
-                <button type="button" class="lbl-audit-subtab-btn" id="lblAuditTabHistorial" role="tab">
-                  <i class="fa-solid fa-clock-rotate-left"></i> Historial de Impresiones
-                </button>
+              <div class="lbl-audit-subtabs">
                 <button type="button" class="btn-secondary btn-sm" id="lblBtnRefreshAudit" title="Actualizar datos desde Supabase">
                   <i class="fa-solid fa-rotate"></i> Actualizar
                 </button>
@@ -5220,7 +5227,7 @@
   <div class="toast-container" id="toastContainer"></div>
 
   <!-- Script de la Aplicación -->
-  <script src="labels.js?v=1.0.14"></script>
+  <script src="labels.js?v=1.0.15"></script>
   <script src="app.js?v=3.41.0"></script>
 </body>
 </html>
