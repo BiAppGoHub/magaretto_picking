@@ -8179,6 +8179,151 @@ body.dark-theme .live-scanner-chip.zone-3 {
   margin-top: 2px;
 }
 
+.lbl-audit-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+}
+
+.lbl-audit-subtabs {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.lbl-audit-subtab-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.48rem 0.9rem;
+  border-radius: 10px;
+  border: 1px solid var(--border-color, rgba(255, 255, 255, 0.12));
+  background: var(--bg-elevated, rgba(255, 255, 255, 0.04));
+  color: var(--text-secondary);
+  font-size: 0.84rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.lbl-audit-subtab-btn:hover {
+  border-color: var(--accent-primary);
+  color: var(--text-primary);
+}
+
+.lbl-audit-subtab-btn.active {
+  background: var(--accent-primary);
+  border-color: var(--accent-primary);
+  color: #ffffff;
+}
+
+.lbl-audit-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 0.75rem;
+}
+
+.lbl-audit-kpi-pill {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 0.75rem 0.95rem;
+  border-radius: 12px;
+  background: var(--bg-elevated, rgba(255, 255, 255, 0.03));
+  border: 1px solid var(--border-color, rgba(255, 255, 255, 0.09));
+}
+
+.lbl-audit-kpi-pill.is-info {
+  border-color: rgba(59, 130, 246, 0.35);
+}
+
+.lbl-audit-kpi-pill.is-warning {
+  border-color: rgba(245, 158, 11, 0.38);
+}
+
+.lbl-audit-kpi-pill.is-danger {
+  border-color: rgba(239, 68, 68, 0.38);
+}
+
+.lbl-audit-kpi-label {
+  font-size: 0.73rem;
+  color: var(--text-muted);
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+
+.lbl-audit-kpi-val {
+  font-size: 1.45rem;
+  font-weight: 800;
+  color: var(--text-primary);
+  line-height: 1.15;
+}
+
+.lbl-audit-filters-bar {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  flex-wrap: wrap;
+}
+
+.lbl-audit-presets {
+  display: inline-flex;
+  gap: 0.35rem;
+}
+
+.lbl-audit-preset-btn.active {
+  background: var(--accent-primary);
+  border-color: var(--accent-primary);
+  color: #ffffff;
+}
+
+.lbl-audit-date-range {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  flex-wrap: wrap;
+}
+
+.lbl-audit-filter-lbl {
+  font-size: 0.76rem;
+  color: var(--text-muted);
+  font-weight: 600;
+}
+
+.lbl-audit-date-input {
+  width: auto;
+  min-width: 138px;
+}
+
+.lbl-audit-emp-select {
+  width: auto;
+  min-width: 220px;
+}
+
+.lbl-audit-search-wrap {
+  position: relative;
+  flex: 1 1 220px;
+  min-width: 200px;
+}
+
+.lbl-audit-search-wrap i {
+  position: absolute;
+  left: 11px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--text-muted);
+  pointer-events: none;
+  font-size: 0.84rem;
+}
+
+.lbl-audit-search-wrap .form-control {
+  padding-left: 32px;
+}
+
 @media (max-width: 1024px) {
   .labels-studio-grid {
     grid-template-columns: 1fr;

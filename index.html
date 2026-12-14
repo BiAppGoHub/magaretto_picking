@@ -27,7 +27,7 @@
     (function() {
       try {
         const isSecureOrLocal = window.location.protocol === 'https:' || window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
-        const TARGET_VERSION = 'v3.39.0';
+        const TARGET_VERSION = 'v3.40.0';
         if (localStorage.getItem('magaretto_ui_version') !== TARGET_VERSION) {
           localStorage.setItem('magaretto_ui_version', TARGET_VERSION);
           localStorage.setItem('magaretto_theme', 'dark');
@@ -98,7 +98,7 @@
   </script>
 
   <!-- Custom Styles -->
-  <link rel="stylesheet" href="styles.css?v=3.32.1">
+  <link rel="stylesheet" href="styles.css?v=3.40.0">
 
   <!-- Estilos embebidos de máxima prioridad: Filtros de Dashboard Finca en una sola línea horizontal -->
   <style id="dash-finca-filters-inline-style">
@@ -473,7 +473,7 @@
 
         <!-- Versión Opcional -->
         <div class="sidebar-version">
-          <span>v3.39.0</span>
+          <span>v3.40.0</span>
         </div>
 
         <!-- Botón de Cerrar Sesión -->
@@ -2165,6 +2165,131 @@
                   </div>
 
                   <input type="hidden" id="lblDesignGapMm" value="2">
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- HISTORIAL DE IMPRESIONES Y CONCILIACIÓN CONTRA CAJAS REGISTRADAS -->
+          <div class="side-card side-card-auto lbl-audit-card" id="lblAuditSection" style="margin-top: 1.5rem;">
+            <div class="card-header lbl-audit-header">
+              <div class="card-title section-title-group">
+                <div class="card-icon-badge"><i class="fa-solid fa-scale-balanced"></i></div>
+                <div>
+                  <span>Historial de Impresiones y Conciliación vs. Cajas</span>
+                  <div style="font-size:0.76rem; color:var(--text-muted); font-weight:400;">
+                    Control de etiquetas entregadas vs. escaneadas, arrastradas de días anteriores y saldo en poder del empacador
+                  </div>
+                </div>
+              </div>
+
+              <div class="lbl-audit-subtabs" role="tablist">
+                <button type="button" class="lbl-audit-subtab-btn active" id="lblAuditTabComparativa" role="tab">
+                  <i class="fa-solid fa-table-columns"></i> Comparativa y Saldo
+                </button>
+                <button type="button" class="lbl-audit-subtab-btn" id="lblAuditTabHistorial" role="tab">
+                  <i class="fa-solid fa-clock-rotate-left"></i> Historial de Impresiones
+                </button>
+                <button type="button" class="btn-secondary btn-sm" id="lblBtnRefreshAudit" title="Actualizar datos desde Supabase">
+                  <i class="fa-solid fa-rotate"></i> Actualizar
+                </button>
+              </div>
+            </div>
+
+            <div class="card-body" style="display:flex; flex-direction:column; gap:1rem;">
+              <!-- KPIs de Resumen -->
+              <div class="lbl-audit-kpi-grid">
+                <div class="lbl-audit-kpi-pill">
+                  <span class="lbl-audit-kpi-label">Impresas (período)</span>
+                  <strong class="lbl-audit-kpi-val" id="lblAuditKpiImpresas">0</strong>
+                </div>
+                <div class="lbl-audit-kpi-pill">
+                  <span class="lbl-audit-kpi-label">Cajas registradas</span>
+                  <strong class="lbl-audit-kpi-val" id="lblAuditKpiEscaneadas">0</strong>
+                </div>
+                <div class="lbl-audit-kpi-pill is-info">
+                  <span class="lbl-audit-kpi-label">De días anteriores</span>
+                  <strong class="lbl-audit-kpi-val" id="lblAuditKpiArrastre">0</strong>
+                </div>
+                <div class="lbl-audit-kpi-pill is-warning">
+                  <span class="lbl-audit-kpi-label">Saldo en mano (total)</span>
+                  <strong class="lbl-audit-kpi-val" id="lblAuditKpiPendientes">0</strong>
+                </div>
+                <div class="lbl-audit-kpi-pill is-danger">
+                  <span class="lbl-audit-kpi-label">Saltadas / huecos</span>
+                  <strong class="lbl-audit-kpi-val" id="lblAuditKpiSaltadas">0</strong>
+                </div>
+              </div>
+
+              <!-- Barra de Filtros -->
+              <div class="lbl-audit-filters-bar">
+                <div class="lbl-audit-presets">
+                  <button type="button" class="btn-secondary btn-sm lbl-audit-preset-btn active" data-preset="today">Hoy</button>
+                  <button type="button" class="btn-secondary btn-sm lbl-audit-preset-btn" data-preset="week">7 días</button>
+                  <button type="button" class="btn-secondary btn-sm lbl-audit-preset-btn" data-preset="all">Todo</button>
+                </div>
+
+                <div class="lbl-audit-date-range">
+                  <label class="lbl-audit-filter-lbl" for="lblAuditDateFrom">Desde</label>
+                  <input type="date" id="lblAuditDateFrom" class="form-control lbl-audit-date-input">
+                  <label class="lbl-audit-filter-lbl" for="lblAuditDateTo">Hasta</label>
+                  <input type="date" id="lblAuditDateTo" class="form-control lbl-audit-date-input">
+                </div>
+
+                <select id="lblAuditEmpFilter" class="form-control lbl-audit-emp-select" aria-label="Filtrar por empacador">
+                  <option value="">Todos los empacadores</option>
+                </select>
+
+                <div class="lbl-audit-search-wrap">
+                  <i class="fa-solid fa-magnifying-glass"></i>
+                  <input type="text" id="lblAuditSearchInput" class="form-control" placeholder="Buscar empacador, calidad o código..." autocomplete="off">
+                </div>
+              </div>
+
+              <!-- Vista 1: Comparativa y Cuenta Corriente -->
+              <div id="lblAuditPanelComparativa">
+                <div class="table-responsive">
+                  <table class="data-table box-history-table" id="lblReconciliationTable">
+                    <thead>
+                      <tr>
+                        <th>Empacador</th>
+                        <th>Impresas (Período)</th>
+                        <th>Cajas Registradas</th>
+                        <th>Dif. Período</th>
+                        <th>Saldo en Mano (Acum.)</th>
+                        <th>Correlativos</th>
+                        <th class="text-right">Acciones</th>
+                      </tr>
+                    </thead>
+                    <tbody id="lblReconciliationBody">
+                      <tr>
+                        <td colspan="7" class="box-history-empty-cell">Cargando conciliación desde Supabase...</td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+
+              <!-- Vista 2: Historial Cronológico de Impresiones -->
+              <div id="lblAuditPanelHistorial" style="display:none;">
+                <div class="table-responsive">
+                  <table class="data-table box-history-table" id="lblPrintHistoryTable">
+                    <thead>
+                      <tr>
+                        <th>Día y Hora</th>
+                        <th>Empacador / Canal</th>
+                        <th>Etiqueta Impresa</th>
+                        <th>Rango y Cantidad</th>
+                        <th>Avance de Uso</th>
+                        <th class="text-right">Detalle</th>
+                      </tr>
+                    </thead>
+                    <tbody id="lblPrintHistoryBody">
+                      <tr>
+                        <td colspan="6" class="box-history-empty-cell">Cargando historial de impresiones desde Supabase...</td>
+                      </tr>
+                    </tbody>
+                  </table>
                 </div>
               </div>
             </div>
@@ -4995,6 +5120,52 @@
   </div>
 
   <!-- ========================================================================
+       MODAL: DETALLE DE ETIQUETAS EMITIDAS Y TRAZABILIDAD
+       ======================================================================== -->
+  <div class="modal-backdrop" id="lblDetailModal" role="dialog" aria-modal="true" aria-labelledby="lblDetailModalTitle">
+    <div class="modal-card modal-card-wide" style="max-width: 960px; max-height: 92vh; overflow-y: auto;">
+      <div class="modal-header">
+        <h3 class="modal-title-group">
+          <span class="card-icon-badge"><i class="fa-solid fa-barcode"></i></span>
+          <span id="lblDetailModalTitle">Detalle de Etiquetas Emitidas</span>
+        </h3>
+        <button type="button" class="btn-close-modal" id="lblBtnCloseDetailModal" aria-label="Cerrar">&times;</button>
+      </div>
+      <div class="modal-body" style="display:flex; flex-direction:column; gap:0.85rem;">
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:0.75rem; flex-wrap:wrap;">
+          <div id="lblDetailSummaryText" style="font-size:0.82rem; color:var(--text-secondary); font-weight:600;"></div>
+          <select id="lblDetailFilterStatus" class="filter-select" style="min-width:190px;">
+            <option value="">Todas las etiquetas</option>
+            <option value="pendientes_all">Solo Pendientes / Saltadas</option>
+            <option value="saltada">Solo Saltadas (huecos)</option>
+            <option value="pendiente">Pendientes en mano</option>
+            <option value="usada">Usadas (escaneadas)</option>
+            <option value="observada">En Observadas</option>
+            <option value="anulada">Anuladas / Dañadas</option>
+          </select>
+        </div>
+        <div class="table-responsive">
+          <table class="data-table box-history-table">
+            <thead>
+              <tr>
+                <th>Corr.</th>
+                <th>Código de Barra</th>
+                <th>Etiqueta</th>
+                <th>Impresa</th>
+                <th>Estado / Trazabilidad</th>
+                <th class="text-right">Acción</th>
+              </tr>
+            </thead>
+            <tbody id="lblDetailTableBody">
+              <tr><td colspan="6" class="box-history-empty-cell">Cargando...</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ========================================================================
        MODAL: COMPROBANTE DE LIQUIDACIÓN FINCA (IMPRIMIBLE)
        ======================================================================== -->
   <div class="modal-backdrop" id="modalFincaRecibo" role="dialog" aria-modal="true">
@@ -5049,7 +5220,7 @@
   <div class="toast-container" id="toastContainer"></div>
 
   <!-- Script de la Aplicación -->
-  <script src="labels.js?v=1.0.13"></script>
-  <script src="app.js?v=3.40.0"></script>
+  <script src="labels.js?v=1.0.14"></script>
+  <script src="app.js?v=3.41.0"></script>
 </body>
 </html>

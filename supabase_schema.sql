@@ -428,6 +428,83 @@ GRANT EXECUTE ON FUNCTION public.registrar_escaneo_observado(
   TEXT, TEXT, TEXT, TEXT, TEXT, TEXT, TEXT, TEXT, TEXT, TEXT, TIMESTAMPTZ, DATE, TEXT
 ) TO anon, authenticated;
 
+-- 8D. HISTORIAL DE IMPRESIÓN DE ETIQUETAS Y CONCILIACIÓN VS CAJAS ESCANEADAS
+CREATE TABLE IF NOT EXISTS public.etiquetas_lotes_impresion (
+  id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+  codigo_empleado TEXT NOT NULL,
+  empleado_nombre TEXT NOT NULL,
+  codigo_calidad TEXT NOT NULL,
+  nombre_calidad TEXT NOT NULL,
+  calibre TEXT,
+  calibre_nombre TEXT,
+  envase TEXT,
+  corr_desde INTEGER NOT NULL,
+  corr_hasta INTEGER NOT NULL,
+  cantidad INTEGER NOT NULL CHECK (cantidad >= 1),
+  primer_codigo TEXT NOT NULL,
+  ultimo_codigo TEXT NOT NULL,
+  canal TEXT NOT NULL DEFAULT 'Driver Windows',
+  impreso_por TEXT,
+  fecha_dia DATE NOT NULL DEFAULT (NOW() AT TIME ZONE 'America/Argentina/Tucuman')::DATE,
+  turno TEXT NOT NULL DEFAULT 'Mañana',
+  notas TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_etiquetas_lotes_fecha ON public.etiquetas_lotes_impresion (fecha_dia DESC, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_etiquetas_lotes_emp ON public.etiquetas_lotes_impresion (codigo_empleado, fecha_dia DESC);
+
+CREATE TABLE IF NOT EXISTS public.etiquetas_emitidas (
+  id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+  lote_id UUID NOT NULL REFERENCES public.etiquetas_lotes_impresion(id) ON DELETE CASCADE,
+  codigo_barra TEXT NOT NULL UNIQUE,
+  codigo_empleado TEXT NOT NULL,
+  empleado_nombre TEXT NOT NULL,
+  codigo_calidad TEXT NOT NULL,
+  nombre_calidad TEXT NOT NULL,
+  calibre TEXT,
+  calibre_nombre TEXT,
+  correlativo INTEGER NOT NULL,
+  correlativo_str TEXT NOT NULL,
+  fecha_impresion DATE NOT NULL DEFAULT (NOW() AT TIME ZONE 'America/Argentina/Tucuman')::DATE,
+  estado TEXT NOT NULL DEFAULT 'pendiente' CHECK (estado IN ('pendiente', 'anulada')),
+  anulada_at TIMESTAMPTZ,
+  anulada_por TEXT,
+  motivo_anulacion TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_etiquetas_emitidas_lote ON public.etiquetas_emitidas (lote_id, correlativo ASC);
+CREATE INDEX IF NOT EXISTS idx_etiquetas_emitidas_emp ON public.etiquetas_emitidas (codigo_empleado, correlativo DESC);
+CREATE INDEX IF NOT EXISTS idx_etiquetas_emitidas_fecha ON public.etiquetas_emitidas (fecha_impresion DESC);
+
+ALTER TABLE public.etiquetas_lotes_impresion ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.etiquetas_emitidas ENABLE ROW LEVEL SECURITY;
+
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_policies
+    WHERE schemaname = 'public' AND tablename = 'etiquetas_lotes_impresion' AND policyname = 'etiquetas_lotes_all'
+  ) THEN
+    CREATE POLICY etiquetas_lotes_all
+      ON public.etiquetas_lotes_impresion
+      FOR ALL TO anon, authenticated USING (TRUE) WITH CHECK (TRUE);
+  END IF;
+
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_policies
+    WHERE schemaname = 'public' AND tablename = 'etiquetas_emitidas' AND policyname = 'etiquetas_emitidas_all'
+  ) THEN
+    CREATE POLICY etiquetas_emitidas_all
+      ON public.etiquetas_emitidas
+      FOR ALL TO anon, authenticated USING (TRUE) WITH CHECK (TRUE);
+  END IF;
+END $$;
+
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.etiquetas_lotes_impresion TO anon, authenticated;
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.etiquetas_emitidas TO anon, authenticated;
+
 -- 9. VISTAS ANALÍTICAS PARA RECURSOS HUMANOS Y PRODUCCIÓN
 CREATE OR REPLACE VIEW public.v_resumen_hoy AS
 SELECT 
@@ -519,7 +596,7 @@ END $$;
 DO $$
 DECLARE
   tbl text;
-  tablas text[] := ARRAY['registros_cajas', 'empleados', 'configuracion', 'calidades_producto', 'tipos_caja', 'usuarios_sistema'];
+  tablas text[] := ARRAY['registros_cajas', 'empleados', 'configuracion', 'calidades_producto', 'tipos_caja', 'usuarios_sistema', 'etiquetas_lotes_impresion', 'etiquetas_emitidas'];
 BEGIN
   FOREACH tbl IN ARRAY tablas LOOP
     IF NOT EXISTS (

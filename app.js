@@ -5838,6 +5838,9 @@ class DatabaseEngine {
               if (AppState.activeTab === 'tab-box-history' && typeof BoxHistoryManager !== 'undefined' && BoxHistoryManager.currentPage === 1) {
                 BoxHistoryManager.loadPage(1, { silent: true });
               }
+              if (AppState.activeTab === 'tab-labels' && typeof LabelStudio !== 'undefined' && typeof LabelStudio.scheduleAuditRefresh === 'function') {
+                LabelStudio.scheduleAuditRefresh(800);
+              }
             }, 1000);
           }
         )
@@ -5878,6 +5881,27 @@ class DatabaseEngine {
           () => {
             if (typeof ObservedScansManager !== 'undefined') {
               ObservedScansManager.loadFromSupabase({ silent: true });
+            }
+            if (AppState.activeTab === 'tab-labels' && typeof LabelStudio !== 'undefined' && typeof LabelStudio.scheduleAuditRefresh === 'function') {
+              LabelStudio.scheduleAuditRefresh(600);
+            }
+          }
+        )
+        .on(
+          'postgres_changes',
+          { event: '*', schema: 'public', table: 'etiquetas_lotes_impresion' },
+          () => {
+            if (typeof LabelStudio !== 'undefined' && typeof LabelStudio.scheduleAuditRefresh === 'function') {
+              LabelStudio.scheduleAuditRefresh(400);
+            }
+          }
+        )
+        .on(
+          'postgres_changes',
+          { event: '*', schema: 'public', table: 'etiquetas_emitidas' },
+          () => {
+            if (AppState.activeTab === 'tab-labels' && typeof LabelStudio !== 'undefined' && typeof LabelStudio.scheduleAuditRefresh === 'function') {
+              LabelStudio.scheduleAuditRefresh(400);
             }
           }
         )
@@ -8387,6 +8411,9 @@ function switchTab(targetTabId) {
         LabelStudio.loadTemplatesFromSupabase();
         if (typeof LabelStudio.loadCorrelativosFromSupabase === 'function') {
           LabelStudio.loadCorrelativosFromSupabase();
+        }
+        if (typeof LabelStudio.loadAuditData === 'function') {
+          LabelStudio.loadAuditData({ silent: true });
         }
       }
     }

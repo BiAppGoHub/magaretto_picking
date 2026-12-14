@@ -224,7 +224,24 @@
     _empCurrentMatches: [],
     batch: [],
     previewIndex: 0,
+    auditSubTab: 'comparativa',
+    auditLotes: [],
+    auditReconciliation: [],
+    auditDetailRows: [],
+    auditDetailContext: null,
+    auditDetailFilter: '',
+    auditLoading: false,
+    _auditRefreshTimer: null,
     initialized: false,
+
+    getLocalDateStr(dateObj = new Date()) {
+      const d = dateObj instanceof Date ? dateObj : new Date(dateObj);
+      if (isNaN(d.getTime())) return '';
+      const y = d.getFullYear();
+      const m = String(d.getMonth() + 1).padStart(2, '0');
+      const day = String(d.getDate()).padStart(2, '0');
+      return `${y}-${m}-${day}`;
+    },
 
     init() {
       try {
@@ -233,7 +250,9 @@
       this.loadDesign();
       this.loadTemplates();
       this.loadLocalCorrelativos();
+      this.initAuditDefaults();
       this.bindEvents();
+      this.bindAuditEvents();
       this.refreshVariantSelectors();
       this.syncDesignToControls();
       this.generateBatch();
@@ -241,6 +260,7 @@
       if (global.AppState && global.AppState.supabaseClient && global.AppState.supabaseConnected) {
         this.loadTemplatesFromSupabase();
         this.loadCorrelativosFromSupabase();
+        this.loadAuditData({ silent: true });
       }
     },
 
@@ -575,6 +595,9 @@
 
       // 5. Plantillas guardadas
       this.renderTemplateSelect();
+
+      // 6. Selector de filtro de empacador para historial y conciliación
+      this.refreshAuditEmpFilter();
     },
 
     getActiveEmployeesSorted() {
@@ -1129,6 +1152,8 @@
       const reservedBatch = await this.reserveBatchCorrelativos();
       if (!reservedBatch || !reservedBatch.length) return;
 
+      this.recordPrintBatchInSupabase(reservedBatch, 'Driver Windows');
+
       const d = this.design;
       const cols = Math.max(1, Math.min(2, parseInt(d.columns, 10) || 1));
       const colGap = isNaN(parseFloat(d.colGapMm)) ? 2 : Math.max(0, parseFloat(d.colGapMm));
@@ -1288,6 +1313,8 @@
       const reservedBatch = await this.reserveBatchCorrelativos();
       if (!reservedBatch || !reservedBatch.length) return;
 
+      this.recordPrintBatchInSupabase(reservedBatch, 'TSPL (.prn)');
+
       const tspl = this.buildTSPLPayload(reservedBatch);
       const blob = new Blob([tspl], { type: 'text/plain;charset=utf-8' });
       const url = URL.createObjectURL(blob);
@@ -1316,6 +1343,8 @@
         const port = await navigator.serial.requestPort();
         const reservedBatch = await this.reserveBatchCorrelativos();
         if (!reservedBatch || !reservedBatch.length) return;
+
+        this.recordPrintBatchInSupabase(reservedBatch, 'USB Serial');
 
         await port.open({ baudRate: 9600 });
         const writer = port.writable.getWriter();
@@ -1378,6 +1407,686 @@
       } finally {
         this._isReservingCorrelativos = false;
       }
+    },
+
+    // --------------------------------------------------------------------------
+    // 4B. HISTORIAL DE IMPRESIONES Y CONCILIACIÓN VS CAJAS ESCANEADAS
+    // --------------------------------------------------------------------------
+    canManageAnulaciones() {
+      const rol = global.AppState && global.AppState.currentUser && global.AppState.currentUser.rol;
+      return ['Administrador', 'Admin Escáneres', 'RRHH', 'Ejecutivo'].includes(rol);
+    },
+
+    initAuditDefaults() {
+      const today = this.getLocalDateStr();
+      const fromEl = document.getElementById('lblAuditDateFrom');
+      const toEl = document.getElementById('lblAuditDateTo');
+      if (fromEl && !fromEl.value) fromEl.value = today;
+      if (toEl && !toEl.value) toEl.value = today;
+    },
+
+    refreshAuditEmpFilter() {
+      const sel = document.getElementById('lblAuditEmpFilter');
+      if (!sel) return;
+      const prev = sel.value;
+      const activeEmps = this.getActiveEmployeesSorted();
+      sel.innerHTML = '<option value="">Todos los empacadores</option>' + activeEmps.map(e => {
+        const code = this.normalizeEmpCode(e.codigo_empleado);
+        return `<option value="${escapeHtmlSafe(code)}">${escapeHtmlSafe(code)} — ${escapeHtmlSafe(e.nombre_completo)}</option>`;
+      }).join('');
+      if (prev && [...sel.options].some(o => o.value === prev)) {
+        sel.value = prev;
+      }
+    },
+
+    scheduleAuditRefresh(delayMs = 600) {
+      if (this._auditRefreshTimer) clearTimeout(this._auditRefreshTimer);
+      this._auditRefreshTimer = setTimeout(() => {
+        this.loadAuditData({ silent: true });
+      }, delayMs);
+    },
+
+    async recordPrintBatchInSupabase(reservedBatch, canal = 'Driver Windows') {
+      if (!Array.isArray(reservedBatch) || reservedBatch.length === 0) return;
+      const client = global.AppState && global.AppState.supabaseClient;
+      const connected = global.AppState && global.AppState.supabaseConnected;
+      if (!client || !connected || typeof client.rpc !== 'function') return;
+
+      const first = reservedBatch[0];
+      const last = reservedBatch[reservedBatch.length - 1];
+      const uniqueQuals = new Set(reservedBatch.map(i => String(i.calidadCode || '')).filter(Boolean));
+      const uniqueCals = new Set(reservedBatch.map(i => String(i.calibreCode || '')).filter(Boolean));
+      const corrNums = reservedBatch.map(i => parseInt(i.correlativo, 10)).filter(n => !isNaN(n));
+      const corrDesde = corrNums.length ? Math.min(...corrNums) : 1;
+      const corrHasta = corrNums.length ? Math.max(...corrNums) : reservedBatch.length;
+
+      const user = global.AppState && global.AppState.currentUser;
+      const impresoPor = (user && (user.nombre_completo || user.username)) || 'Operador';
+      const now = new Date();
+      const fechaDia = (typeof global.getLocalDateString === 'function')
+        ? global.getLocalDateString(now)
+        : this.getLocalDateStr(now);
+      const h = now.getHours();
+      const turno = (h >= 6 && h < 14) ? 'Mañana' : (h >= 14 && h < 22 ? 'Tarde' : 'Noche');
+
+      const itemsPayload = reservedBatch.map(it => ({
+        codigo_barra: it.barcode,
+        codigo_calidad: it.calidadCode,
+        nombre_calidad: it.calidadName,
+        calibre: it.calibreCode,
+        calibre_nombre: it.calibreLabel,
+        correlativo: parseInt(it.correlativo, 10) || 0,
+        correlativo_str: String(it.correlativo || '')
+      }));
+
+      try {
+        const { error } = await client.rpc('registrar_lote_etiquetas', {
+          p_codigo_empleado: first.empCode,
+          p_empleado_nombre: first.empName,
+          p_codigo_calidad: uniqueQuals.size > 1 ? 'MULTI' : String(first.calidadCode || '1'),
+          p_nombre_calidad: uniqueQuals.size > 1 ? 'Varias calidades' : String(first.calidadName || 'Categoría 1'),
+          p_calibre: uniqueCals.size > 1 ? 'MULTI' : String(first.calibreCode || ''),
+          p_calibre_nombre: uniqueCals.size > 1 ? 'Varios calibres' : String(first.calibreLabel || ''),
+          p_envase: String(first.envase || ''),
+          p_corr_desde: corrDesde,
+          p_corr_hasta: corrHasta,
+          p_cantidad: reservedBatch.length,
+          p_primer_codigo: first.barcode,
+          p_ultimo_codigo: last.barcode,
+          p_canal: canal,
+          p_impreso_por: impresoPor,
+          p_fecha_dia: fechaDia,
+          p_turno: turno,
+          p_items: itemsPayload
+        });
+
+        if (error) {
+          console.warn('Error guardando historial de lote de etiquetas:', error);
+          return;
+        }
+        this.scheduleAuditRefresh(250);
+      } catch (err) {
+        console.warn('Excepción guardando historial de impresión de etiquetas:', err);
+      }
+    },
+
+    async loadAuditData(options = {}) {
+      const client = global.AppState && global.AppState.supabaseClient;
+      const connected = global.AppState && global.AppState.supabaseConnected;
+      if (!client || !connected || typeof client.rpc !== 'function') return;
+      if (this.auditLoading && options.silent) return;
+
+      this.auditLoading = true;
+      const fromEl = document.getElementById('lblAuditDateFrom');
+      const toEl = document.getElementById('lblAuditDateTo');
+      const empEl = document.getElementById('lblAuditEmpFilter');
+
+      const pDesde = (fromEl && fromEl.value) ? fromEl.value : null;
+      const pHasta = (toEl && toEl.value) ? toEl.value : null;
+      const pEmp = (empEl && empEl.value) ? empEl.value : null;
+
+      try {
+        const [histRes, concRes] = await Promise.all([
+          client.rpc('obtener_historial_lotes_etiquetas', {
+            p_fecha_desde: pDesde,
+            p_fecha_hasta: pHasta,
+            p_codigo_empleado: pEmp,
+            p_limit: 250
+          }),
+          client.rpc('obtener_conciliacion_etiquetas', {
+            p_fecha_desde: pDesde,
+            p_fecha_hasta: pHasta
+          })
+        ]);
+
+        if (!histRes.error && Array.isArray(histRes.data)) {
+          this.auditLotes = histRes.data;
+        } else if (histRes.error && !options.silent) {
+          console.warn('Error cargando historial de impresión:', histRes.error);
+        }
+
+        if (!concRes.error && Array.isArray(concRes.data)) {
+          this.auditReconciliation = concRes.data;
+        } else if (concRes.error && !options.silent) {
+          console.warn('Error cargando conciliación de etiquetas:', concRes.error);
+        }
+
+        this.renderAuditKPIs();
+        this.renderAuditTables();
+      } catch (err) {
+        if (!options.silent) console.warn('Excepción en loadAuditData:', err);
+      } finally {
+        this.auditLoading = false;
+      }
+    },
+
+    setAuditDatePreset(preset) {
+      const fromEl = document.getElementById('lblAuditDateFrom');
+      const toEl = document.getElementById('lblAuditDateTo');
+      const today = this.getLocalDateStr();
+
+      if (preset === 'today') {
+        if (fromEl) fromEl.value = today;
+        if (toEl) toEl.value = today;
+      } else if (preset === 'week') {
+        const d = new Date();
+        d.setDate(d.getDate() - 6);
+        if (fromEl) fromEl.value = this.getLocalDateStr(d);
+        if (toEl) toEl.value = today;
+      } else if (preset === 'all') {
+        if (fromEl) fromEl.value = '';
+        if (toEl) toEl.value = '';
+      }
+
+      if (typeof document.querySelectorAll === 'function') {
+        document.querySelectorAll('.lbl-audit-preset-btn').forEach(btn => {
+          btn.classList.toggle('active', btn.dataset.preset === preset);
+        });
+      }
+      this.loadAuditData();
+    },
+
+    switchAuditSubTab(subTab) {
+      this.auditSubTab = subTab === 'historial' ? 'historial' : 'comparativa';
+      const btnComp = document.getElementById('lblAuditTabComparativa');
+      const btnHist = document.getElementById('lblAuditTabHistorial');
+      const pnlComp = document.getElementById('lblAuditPanelComparativa');
+      const pnlHist = document.getElementById('lblAuditPanelHistorial');
+
+      if (btnComp) btnComp.classList.toggle('active', this.auditSubTab === 'comparativa');
+      if (btnHist) btnHist.classList.toggle('active', this.auditSubTab === 'historial');
+      if (pnlComp) pnlComp.style.display = this.auditSubTab === 'comparativa' ? '' : 'none';
+      if (pnlHist) pnlHist.style.display = this.auditSubTab === 'historial' ? '' : 'none';
+      this.renderAuditTables();
+    },
+
+    getFilteredReconciliationRows() {
+      const empFilter = document.getElementById('lblAuditEmpFilter')?.value || '';
+      const q = (document.getElementById('lblAuditSearchInput')?.value || '').trim().toLowerCase();
+      return (this.auditReconciliation || []).filter(r => {
+        if (empFilter && String(r.codigo_empleado) !== String(empFilter)) return false;
+        if (q) {
+          const hay = `${r.codigo_empleado || ''} ${r.empleado_nombre || ''}`.toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        return true;
+      });
+    },
+
+    getFilteredLoteRows() {
+      const empFilter = document.getElementById('lblAuditEmpFilter')?.value || '';
+      const q = (document.getElementById('lblAuditSearchInput')?.value || '').trim().toLowerCase();
+      return (this.auditLotes || []).filter(r => {
+        if (empFilter && String(r.codigo_empleado) !== String(empFilter)) return false;
+        if (q) {
+          const hay = [
+            r.codigo_empleado,
+            r.empleado_nombre,
+            r.nombre_calidad,
+            r.calibre_nombre,
+            r.primer_codigo,
+            r.ultimo_codigo,
+            r.impreso_por,
+            r.canal
+          ].join(' ').toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        return true;
+      });
+    },
+
+    renderAuditKPIs() {
+      const rows = this.getFilteredReconciliationRows();
+      const sum = (field) => rows.reduce((acc, r) => acc + (Number(r[field]) || 0), 0);
+
+      const impresas = sum('impresas_periodo');
+      const registradas = sum('total_registradas_periodo');
+      const arrastre = sum('escaneadas_arrastre_anterior');
+      const pendientes = sum('saldo_pendientes_total');
+      const saltadas = sum('saltadas_count');
+
+      const setTxt = (id, v) => {
+        const el = document.getElementById(id);
+        if (el) el.textContent = String(v);
+      };
+      setTxt('lblAuditKpiImpresas', impresas);
+      setTxt('lblAuditKpiEscaneadas', registradas);
+      setTxt('lblAuditKpiArrastre', arrastre);
+      setTxt('lblAuditKpiPendientes', pendientes);
+      setTxt('lblAuditKpiSaltadas', saltadas);
+    },
+
+    renderAuditTables() {
+      if (this.auditSubTab === 'comparativa') {
+        this.renderReconciliationTable();
+      } else {
+        this.renderPrintHistoryTable();
+      }
+    },
+
+    formatDateShort(dateStr) {
+      if (!dateStr) return '-';
+      const parts = String(dateStr).split('-');
+      if (parts.length === 3) return `${parts[2]}/${parts[1]}/${parts[0]}`;
+      return dateStr;
+    },
+
+    formatTimeShort(isoStr) {
+      if (!isoStr) return '-';
+      const dt = new Date(isoStr);
+      if (isNaN(dt.getTime())) return '-';
+      return dt.toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit' });
+    },
+
+    formatDateTimeShort(isoStr) {
+      if (!isoStr) return '-';
+      const dt = new Date(isoStr);
+      if (isNaN(dt.getTime())) return '-';
+      return `${dt.toLocaleDateString('es-AR')} ${dt.toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit' })}`;
+    },
+
+    renderReconciliationTable() {
+      const tbody = document.getElementById('lblReconciliationBody');
+      if (!tbody) return;
+      const rows = this.getFilteredReconciliationRows();
+
+      if (rows.length === 0) {
+        tbody.innerHTML = `
+          <tr>
+            <td colspan="7" class="box-history-empty-cell">
+              Sin movimientos de impresión o cajas registradas para el filtro actual. Cuando imprimas etiquetas aparecerá aquí la comparativa automática.
+            </td>
+          </tr>
+        `;
+        return;
+      }
+
+      tbody.innerHTML = rows.map(r => {
+        const empCode = escapeHtmlSafe(r.codigo_empleado || '');
+        const empName = escapeHtmlSafe(r.empleado_nombre || `Empacador ${empCode}`);
+        const impPeriodo = Number(r.impresas_periodo) || 0;
+        const regPeriodo = Number(r.total_registradas_periodo) || 0;
+        const escMismo = Number(r.escaneadas_mismo_periodo) || 0;
+        const escArrastre = Number(r.escaneadas_arrastre_anterior) || 0;
+        const escSinLote = Number(r.escaneadas_sin_lote) || 0;
+        const difPeriodo = Number(r.diferencia_periodo) || 0;
+        const pendientesSaldo = Number(r.saldo_pendientes_total) || 0;
+        const saltadas = Number(r.saltadas_count) || 0;
+        const observadas = Number(r.observadas_pendientes) || 0;
+        const anuladas = Number(r.anuladas_total) || 0;
+        const maxImp = Number(r.max_correlativo_impreso) || 0;
+        const maxEsc = Number(r.max_correlativo_escaneado) || 0;
+
+        let difBadge = `<span class="ui-badge ui-badge-success">0 · Al día</span>`;
+        if (difPeriodo < 0) {
+          difBadge = `<span class="ui-badge ui-badge-warning">${difPeriodo} sin usar</span>`;
+        } else if (difPeriodo > 0) {
+          difBadge = `<span class="ui-badge ui-badge-info">+${difPeriodo} (arrastre/previas)</span>`;
+        }
+
+        const subParts = [];
+        if (escMismo > 0) subParts.push(`Del período: <strong>${escMismo}</strong>`);
+        if (escArrastre > 0) subParts.push(`<span style="color:var(--accent-primary);">Días ant.: <strong>${escArrastre}</strong></span>`);
+        if (escSinLote > 0) subParts.push(`<span style="color:var(--text-muted);">Previas al sist.: ${escSinLote}</span>`);
+
+        const saldoExtras = [];
+        if (saltadas > 0) {
+          saldoExtras.push(`<span class="ui-badge ui-badge-danger" title="Correlativos anteriores al máximo ya escaneado que quedaron sin pasar">⚠️ ${saltadas} saltada(s)</span>`);
+        }
+        if (observadas > 0) {
+          saldoExtras.push(`<span class="ui-badge ui-badge-warning">${observadas} en Observadas</span>`);
+        }
+        if (anuladas > 0) {
+          saldoExtras.push(`<span style="font-size:0.72rem; color:var(--text-muted);">${anuladas} anulada(s)</span>`);
+        }
+
+        return `
+          <tr>
+            <td>
+              <div style="font-weight:700;">${empName}</div>
+              <div style="font-size:0.75rem; color:var(--text-muted); font-family:var(--font-mono);">Cód. ${empCode}</div>
+            </td>
+            <td>
+              <div style="font-weight:800; font-size:1rem;">${impPeriodo}</div>
+              <div style="font-size:0.73rem; color:var(--text-muted);">
+                ${r.ultima_impresion_at ? `Últ: ${escapeHtmlSafe(this.formatDateTimeShort(r.ultima_impresion_at))}` : 'Sin impresión'}
+              </div>
+            </td>
+            <td>
+              <div style="font-weight:800; font-size:1rem;">${regPeriodo}</div>
+              <div style="font-size:0.73rem; color:var(--text-secondary); display:flex; gap:8px; flex-wrap:wrap;">
+                ${subParts.join(' · ') || 'Sin cajas en el período'}
+              </div>
+            </td>
+            <td>${difBadge}</td>
+            <td>
+              <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+                <span class="ui-badge ${pendientesSaldo > 0 ? 'ui-badge-info' : 'ui-badge-success'}" style="font-weight:800;">
+                  ${pendientesSaldo} en mano
+                </span>
+                ${saldoExtras.join(' ')}
+              </div>
+            </td>
+            <td style="font-family:var(--font-mono); font-size:0.78rem;">
+              <div>Imp: #${String(maxImp).padStart(4, '0')}</div>
+              <div style="color:var(--text-muted);">Esc: #${String(maxEsc).padStart(4, '0')}</div>
+            </td>
+            <td class="text-right">
+              <div style="display:inline-flex; gap:6px; flex-wrap:wrap; justify-content:flex-end;">
+                ${pendientesSaldo > 0 ? `
+                  <button type="button" class="btn-secondary btn-sm lbl-audit-btn-detail"
+                    data-emp="${empCode}" data-name="${empName}" data-pend="1"
+                    title="Ver correlativos pendientes o saltados en mano de este empacador">
+                    <i class="fa-solid fa-list-check"></i> Pendientes (${pendientesSaldo})
+                  </button>
+                ` : ''}
+                <button type="button" class="btn-secondary btn-sm lbl-audit-btn-detail"
+                  data-emp="${empCode}" data-name="${empName}" data-pend="0"
+                  title="Ver todas las etiquetas emitidas a este empacador">
+                  <i class="fa-solid fa-eye"></i> Detalle
+                </button>
+              </div>
+            </td>
+          </tr>
+        `;
+      }).join('');
+    },
+
+    renderPrintHistoryTable() {
+      const tbody = document.getElementById('lblPrintHistoryBody');
+      if (!tbody) return;
+      const rows = this.getFilteredLoteRows();
+
+      if (rows.length === 0) {
+        tbody.innerHTML = `
+          <tr>
+            <td colspan="6" class="box-history-empty-cell">
+              No hay impresiones de etiquetas registradas en el período seleccionado. Cada impresión o descarga TSPL se registrará automáticamente aquí.
+            </td>
+          </tr>
+        `;
+        return;
+      }
+
+      tbody.innerHTML = rows.map(l => {
+        const loteId = escapeHtmlSafe(l.id);
+        const empCode = escapeHtmlSafe(l.codigo_empleado || '');
+        const empName = escapeHtmlSafe(l.empleado_nombre || '');
+        const dia = this.formatDateShort(l.fecha_dia);
+        const hora = this.formatTimeShort(l.created_at);
+        const calText = escapeHtmlSafe(l.nombre_calidad || `Calidad ${l.codigo_calidad || ''}`);
+        const calibreText = escapeHtmlSafe(l.calibre_nombre || l.calibre || '-');
+        const desdeStr = String(l.corr_desde || 0).padStart(4, '0');
+        const hastaStr = String(l.corr_hasta || 0).padStart(4, '0');
+        const cant = Number(l.cantidad) || 0;
+        const usadas = Number(l.usadas_count) || 0;
+        const pendientes = Number(l.pendientes_count) || 0;
+        const anuladas = Number(l.anuladas_count) || 0;
+        const observadas = Number(l.observadas_count) || 0;
+
+        let usoBadgeClass = 'ui-badge-warning';
+        if (cant > 0 && usadas >= cant) usoBadgeClass = 'ui-badge-success';
+        else if (usadas === 0 && pendientes > 0) usoBadgeClass = 'ui-badge-info';
+
+        return `
+          <tr>
+            <td>
+              <div style="font-weight:700;">${escapeHtmlSafe(dia)} · ${escapeHtmlSafe(hora)} hs</div>
+              <div style="font-size:0.74rem; color:var(--text-muted);">${escapeHtmlSafe(l.turno || '')} · ${escapeHtmlSafe(l.canal || '')}</div>
+            </td>
+            <td>
+              <div style="font-weight:700;">${empName}</div>
+              <div style="font-size:0.74rem; color:var(--text-muted);">Cód. ${empCode} · Por: ${escapeHtmlSafe(l.impreso_por || '-')}</div>
+            </td>
+            <td>
+              <div style="font-weight:600;">${calText} · ${calibreText}</div>
+              <div style="font-size:0.74rem; color:var(--text-muted); font-family:var(--font-mono);">${escapeHtmlSafe(l.primer_codigo || '')}</div>
+            </td>
+            <td>
+              <div style="font-family:var(--font-mono); font-weight:700;">#${desdeStr} → #${hastaStr}</div>
+              <div style="font-size:0.75rem; color:var(--text-secondary);"><strong>${cant}</strong> etiqueta(s)</div>
+            </td>
+            <td>
+              <div style="display:flex; gap:6px; flex-wrap:wrap; align-items:center;">
+                <span class="ui-badge ${usoBadgeClass}">${usadas} / ${cant} usadas</span>
+                ${pendientes > 0 ? `<span class="ui-badge ui-badge-info">${pendientes} sin pasar</span>` : ''}
+                ${observadas > 0 ? `<span class="ui-badge ui-badge-warning">${observadas} obs.</span>` : ''}
+                ${anuladas > 0 ? `<span style="font-size:0.72rem; color:var(--text-muted);">${anuladas} anul.</span>` : ''}
+              </div>
+              ${l.ultima_fecha_uso ? `<div style="font-size:0.72rem; color:var(--text-muted); margin-top:3px;">Últ. escaneo: ${escapeHtmlSafe(this.formatDateTimeShort(l.ultima_fecha_uso))}</div>` : ''}
+            </td>
+            <td class="text-right">
+              <button type="button" class="btn-secondary btn-sm lbl-audit-btn-lote"
+                data-lote="${loteId}"
+                data-title="Tanda #${desdeStr} → #${hastaStr} · ${empName}">
+                <i class="fa-solid fa-barcode"></i> Ver Etiquetas
+              </button>
+            </td>
+          </tr>
+        `;
+      }).join('');
+    },
+
+    async openDetailModal({ loteId = null, empCode = null, empName = '', title = '', soloPendientes = false } = {}) {
+      const client = global.AppState && global.AppState.supabaseClient;
+      const connected = global.AppState && global.AppState.supabaseConnected;
+      if (!client || !connected) return;
+
+      const modal = document.getElementById('lblDetailModal');
+      const titleEl = document.getElementById('lblDetailModalTitle');
+      const bodyEl = document.getElementById('lblDetailTableBody');
+      const filterEl = document.getElementById('lblDetailFilterStatus');
+
+      this.auditDetailContext = { loteId, empCode, empName, title, soloPendientes };
+      this.auditDetailFilter = soloPendientes ? 'pendientes_all' : '';
+      if (filterEl) filterEl.value = this.auditDetailFilter;
+
+      if (titleEl) {
+        titleEl.textContent = title || (empCode ? `Etiquetas de ${empName || empCode} (${empCode})` : 'Detalle de Etiquetas Emitidas');
+      }
+      if (bodyEl) {
+        bodyEl.innerHTML = '<tr><td colspan="6" class="box-history-empty-cell">Cargando detalle de etiquetas desde Supabase...</td></tr>';
+      }
+      if (modal) modal.classList.add('open');
+
+      const { data, error } = await client.rpc('obtener_detalle_etiquetas_emitidas', {
+        p_lote_id: loteId || null,
+        p_codigo_empleado: empCode || null,
+        p_solo_pendientes: false,
+        p_limit: 500
+      });
+
+      if (error) {
+        if (bodyEl) {
+          bodyEl.innerHTML = `<tr><td colspan="6" class="box-history-empty-cell">Error cargando detalle: ${escapeHtmlSafe(error.message)}</td></tr>`;
+        }
+        return;
+      }
+
+      this.auditDetailRows = Array.isArray(data) ? data : [];
+      this.renderDetailModal();
+    },
+
+    closeDetailModal() {
+      const modal = document.getElementById('lblDetailModal');
+      if (modal) modal.classList.remove('open');
+      this.auditDetailContext = null;
+    },
+
+    renderDetailModal() {
+      const bodyEl = document.getElementById('lblDetailTableBody');
+      const summaryEl = document.getElementById('lblDetailSummaryText');
+      if (!bodyEl) return;
+
+      const f = this.auditDetailFilter || '';
+      const all = this.auditDetailRows || [];
+      const filtered = all.filter(r => {
+        if (!f) return true;
+        if (f === 'pendientes_all') {
+          return r.estado_calculado === 'pendiente' || r.estado_calculado === 'saltada' || r.estado_calculado === 'observada';
+        }
+        return r.estado_calculado === f;
+      });
+
+      if (summaryEl) {
+        const used = all.filter(r => r.estado_calculado === 'usada').length;
+        const pend = all.filter(r => r.estado_calculado === 'pendiente').length;
+        const skip = all.filter(r => r.estado_calculado === 'saltada').length;
+        const obs = all.filter(r => r.estado_calculado === 'observada').length;
+        const voided = all.filter(r => r.estado_calculado === 'anulada').length;
+        summaryEl.textContent = `${all.length} emitidas · ${used} usadas · ${pend} pendientes · ${skip} saltadas · ${obs} observadas · ${voided} anuladas`;
+      }
+
+      if (filtered.length === 0) {
+        bodyEl.innerHTML = '<tr><td colspan="6" class="box-history-empty-cell">No hay etiquetas para el filtro seleccionado.</td></tr>';
+        return;
+      }
+
+      const canManage = this.canManageAnulaciones();
+      bodyEl.innerHTML = filtered.map(r => {
+        const st = r.estado_calculado;
+        let badge = '<span class="ui-badge ui-badge-info">Pendiente en mano</span>';
+        if (st === 'usada') badge = '<span class="ui-badge ui-badge-success">Usada ✓</span>';
+        else if (st === 'saltada') badge = '<span class="ui-badge ui-badge-danger">Saltada ⚠️</span>';
+        else if (st === 'observada') badge = '<span class="ui-badge ui-badge-warning">Observada</span>';
+        else if (st === 'anulada') badge = '<span class="ui-badge" style="background:rgba(148,163,184,0.18); color:var(--text-muted);">Anulada</span>';
+
+        let traceInfo = 'Sin pasar aún por escáner';
+        if (st === 'usada') {
+          traceInfo = `Escaneada: ${this.formatDateTimeShort(r.escaneada_at)} · ${r.escaneada_linea || '-'}`;
+        } else if (st === 'saltada') {
+          traceInfo = 'Correlativo inferior al máximo ya escaneado (posible rotura o caja sin leer)';
+        } else if (st === 'observada') {
+          traceInfo = 'Pasó por escáner pero quedó retenida en Observadas';
+        } else if (st === 'anulada') {
+          traceInfo = `${r.motivo_anulacion || 'Anulada'}${r.anulada_por ? ' · ' + r.anulada_por : ''}`;
+        }
+
+        let actionHtml = '<span style="font-size:0.74rem; color:var(--text-muted);">—</span>';
+        if (canManage && st !== 'usada') {
+          if (r.estado_fisico === 'anulada') {
+            actionHtml = `<button type="button" class="btn-secondary btn-sm lbl-btn-toggle-void" data-id="${escapeHtmlSafe(r.id)}" data-action="restore">Reactivar</button>`;
+          } else {
+            actionHtml = `<button type="button" class="btn-secondary btn-sm lbl-btn-toggle-void" data-id="${escapeHtmlSafe(r.id)}" data-action="void" title="Marcar etiqueta como rota, mojada o devuelta de rollo">Anular</button>`;
+          }
+        }
+
+        return `
+          <tr>
+            <td style="font-family:var(--font-mono); font-weight:800;">#${escapeHtmlSafe(r.correlativo_str || String(r.correlativo))}</td>
+            <td style="font-family:var(--font-mono); font-size:0.82rem;">${escapeHtmlSafe(r.codigo_barra)}</td>
+            <td style="font-size:0.82rem;">${escapeHtmlSafe(r.nombre_calidad || '')} · ${escapeHtmlSafe(r.calibre_nombre || r.calibre || '-')}</td>
+            <td style="font-size:0.8rem;">${escapeHtmlSafe(this.formatDateTimeShort(r.created_at))}</td>
+            <td>
+              <div>${badge}</div>
+              <div style="font-size:0.72rem; color:var(--text-muted); margin-top:3px;">${escapeHtmlSafe(traceInfo)}</div>
+            </td>
+            <td class="text-right">${actionHtml}</td>
+          </tr>
+        `;
+      }).join('');
+    },
+
+    async toggleLabelAnulada(emitidaId, action) {
+      if (!this.canManageAnulaciones()) {
+        if (typeof global.showToast === 'function') global.showToast('Sin permisos para anular etiquetas.', 'error');
+        return;
+      }
+      const client = global.AppState && global.AppState.supabaseClient;
+      if (!client) return;
+
+      const isVoid = action === 'void';
+      let reason = null;
+      if (isVoid) {
+        reason = window.prompt('Motivo de anulación (opcional):', 'Etiqueta dañada / devuelta sin usar');
+        if (reason === null) return;
+        reason = reason.trim() || 'Etiqueta dañada / devuelta sin usar';
+      }
+
+      const actor = (global.AppState.currentUser && (global.AppState.currentUser.nombre_completo || global.AppState.currentUser.username)) || 'Admin';
+      const patch = isVoid
+        ? { estado: 'anulada', anulada_at: new Date().toISOString(), anulada_por: actor, motivo_anulacion: reason }
+        : { estado: 'pendiente', anulada_at: null, anulada_por: null, motivo_anulacion: null };
+
+      const { error } = await client
+        .from('etiquetas_emitidas')
+        .update(patch)
+        .eq('id', emitidaId);
+
+      if (error) {
+        if (typeof global.showToast === 'function') global.showToast(`Error actualizando etiqueta: ${error.message}`, 'error');
+        return;
+      }
+
+      if (typeof global.showToast === 'function') {
+        global.showToast(isVoid ? 'Etiqueta marcada como anulada.' : 'Etiqueta reactivada como pendiente.', 'success');
+      }
+      if (this.auditDetailContext) {
+        await this.openDetailModal(this.auditDetailContext);
+      }
+      this.loadAuditData({ silent: true });
+    },
+
+    bindAuditEvents() {
+      document.getElementById('lblAuditTabComparativa')?.addEventListener('click', () => this.switchAuditSubTab('comparativa'));
+      document.getElementById('lblAuditTabHistorial')?.addEventListener('click', () => this.switchAuditSubTab('historial'));
+      document.getElementById('lblBtnRefreshAudit')?.addEventListener('click', () => this.loadAuditData());
+
+      if (typeof document.querySelectorAll === 'function') {
+        document.querySelectorAll('.lbl-audit-preset-btn').forEach(btn => {
+          btn.addEventListener('click', () => this.setAuditDatePreset(btn.dataset.preset));
+        });
+      }
+
+      ['lblAuditDateFrom', 'lblAuditDateTo', 'lblAuditEmpFilter'].forEach(id => {
+        document.getElementById(id)?.addEventListener('change', () => {
+          if (typeof document.querySelectorAll === 'function') {
+            document.querySelectorAll('.lbl-audit-preset-btn').forEach(b => b.classList.remove('active'));
+          }
+          this.loadAuditData();
+        });
+      });
+
+      document.getElementById('lblAuditSearchInput')?.addEventListener('input', () => {
+        this.renderAuditKPIs();
+        this.renderAuditTables();
+      });
+
+      document.getElementById('lblReconciliationBody')?.addEventListener('click', (e) => {
+        const btn = e.target.closest('.lbl-audit-btn-detail');
+        if (!btn) return;
+        this.openDetailModal({
+          empCode: btn.dataset.emp,
+          empName: btn.dataset.name,
+          soloPendientes: btn.dataset.pend === '1'
+        });
+      });
+
+      document.getElementById('lblPrintHistoryBody')?.addEventListener('click', (e) => {
+        const btn = e.target.closest('.lbl-audit-btn-lote');
+        if (!btn) return;
+        this.openDetailModal({
+          loteId: btn.dataset.lote,
+          title: btn.dataset.title
+        });
+      });
+
+      document.getElementById('lblBtnCloseDetailModal')?.addEventListener('click', () => this.closeDetailModal());
+      const detailModal = document.getElementById('lblDetailModal');
+      if (detailModal) {
+        detailModal.addEventListener('click', (e) => {
+          if (e.target === detailModal) this.closeDetailModal();
+        });
+      }
+      document.getElementById('lblDetailFilterStatus')?.addEventListener('change', (e) => {
+        this.auditDetailFilter = e.target.value || '';
+        this.renderDetailModal();
+      });
+      document.getElementById('lblDetailTableBody')?.addEventListener('click', (e) => {
+        const btn = e.target.closest('.lbl-btn-toggle-void');
+        if (!btn) return;
+        this.toggleLabelAnulada(btn.dataset.id, btn.dataset.action);
+      });
     },
 
     // --------------------------------------------------------------------------
