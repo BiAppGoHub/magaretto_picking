@@ -30,6 +30,8 @@
     return 4;
   }
 
+  const LINE_FLASH_MS = 1800;
+
   const state = {
     client: null,
     todayStr: '',
@@ -41,8 +43,59 @@
     autoRotate: true,
     isLoading: false,
     realtimeChannel: null,
-    realtimeTimer: null
+    realtimeTimer: null,
+    hasLoadedOnce: false,
+    knownScanIds: new Set(),
+    triggeredScanIds: new Set(),
+    lineTimers: {}
   };
+
+  function resolveLineNumberFromScan(scan) {
+    if (!scan || typeof scan !== 'object') return null;
+    const cal = String(scan.codigo_calidad || '').trim().toUpperCase();
+    if (cal === 'DS' || cal === 'DESCARTE') return null;
+
+    const linea = String(scan.linea_empaque || '').trim();
+    const lineaMatch = linea.match(/(?:zona|linea|línea)\s*([123])\b/i) || linea.match(/\b([123])\b/);
+    if (lineaMatch) return lineaMatch[1];
+
+    const origen = String(scan.origen_dispositivo || '').trim();
+    const origenMatch = origen.match(/\b(?:esc[aá]ner\s*)?([123])[lr][12]\b/i) ||
+      origen.match(/(?:zona|linea|línea)\s*([123])\b/i);
+    if (origenMatch) return origenMatch[1];
+    return null;
+  }
+
+  function triggerLineLight(lineNum) {
+    if (lineNum !== '1' && lineNum !== '2' && lineNum !== '3') return;
+    const el = document.getElementById(`tvLineInd${lineNum}`);
+    if (!el) return;
+
+    if (state.lineTimers[lineNum]) {
+      clearTimeout(state.lineTimers[lineNum]);
+    }
+    el.classList.remove('is-active');
+    void el.offsetWidth;
+    el.classList.add('is-active');
+
+    state.lineTimers[lineNum] = setTimeout(() => {
+      el.classList.remove('is-active');
+      delete state.lineTimers[lineNum];
+    }, LINE_FLASH_MS);
+  }
+
+  function triggerLineLightForScan(scan) {
+    if (!scan || !scan.id) return;
+    const idStr = String(scan.id);
+    if (state.triggeredScanIds.has(idStr)) return;
+    state.triggeredScanIds.add(idStr);
+    if (state.triggeredScanIds.size > 5000) {
+      const first = state.triggeredScanIds.values().next().value;
+      if (first) state.triggeredScanIds.delete(first);
+    }
+    const lineNum = resolveLineNumberFromScan(scan);
+    if (lineNum) triggerLineLight(lineNum);
+  }
 
   function getLocalDateString(dateObj = new Date()) {
     const d = dateObj instanceof Date ? dateObj : new Date(dateObj);
@@ -160,7 +213,7 @@
       const { data, error } = await fetchAllRows(() =>
         state.client
           .from('registros_cajas')
-          .select('id, empleado_id, codigo_barra_leido, codigo_empleado_extraido, empleado_nombre_snapshot, codigo_calidad, nombre_calidad, nombre_tipo_caja, fecha_hora, fecha_dia, linea_empaque')
+          .select('id, empleado_id, codigo_barra_leido, codigo_empleado_extraido, empleado_nombre_snapshot, codigo_calidad, nombre_calidad, nombre_tipo_caja, fecha_hora, fecha_dia, linea_empaque, origen_dispositivo')
           .eq('fecha_dia', todayLocal)
           .order('fecha_hora', { ascending: false })
       );
@@ -171,7 +224,24 @@
         return;
       }
 
-      state.todayScans = Array.isArray(data) ? data : [];
+      const incoming = Array.isArray(data) ? data : [];
+      if (!state.hasLoadedOnce) {
+        incoming.forEach(s => {
+          if (s && s.id) state.knownScanIds.add(String(s.id));
+        });
+        state.hasLoadedOnce = true;
+      } else {
+        incoming.forEach(s => {
+          if (!s || !s.id) return;
+          const sid = String(s.id);
+          if (!state.knownScanIds.has(sid)) {
+            state.knownScanIds.add(sid);
+            triggerLineLightForScan(s);
+          }
+        });
+      }
+
+      state.todayScans = incoming;
       setConnectionPill(true, 'EN VIVO');
 
       const updateTag = document.getElementById('tvLastUpdateTag');
@@ -441,7 +511,11 @@
         .on(
           'postgres_changes',
           { event: '*', schema: 'public', table: 'registros_cajas' },
-          () => {
+          (payload) => {
+            if (payload && payload.eventType === 'INSERT' && payload.new) {
+              triggerLineLightForScan(payload.new);
+              if (payload.new.id) state.knownScanIds.add(String(payload.new.id));
+            }
             if (state.realtimeTimer) clearTimeout(state.realtimeTimer);
             state.realtimeTimer = setTimeout(() => {
               fetchTodayScans();

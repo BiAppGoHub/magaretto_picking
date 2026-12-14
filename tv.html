@@ -770,17 +770,97 @@
       opacity: 0.75;
     }
 
-    /* FOOTER */
+    /* FOOTER CON INDICADOR FINO DE 3 LÍNEAS EN UNA FILA (ORDEN 3, 2, 1) */
     .tv-footer {
       flex-shrink: 0;
       display: flex;
       align-items: center;
-      justify-content: flex-end;
-      gap: 12px;
+      justify-content: space-between;
+      gap: clamp(12px, 1.5vw, 24px);
       padding: 0 4px;
       font-size: clamp(0.7rem, 0.74vw, 0.9rem);
       color: var(--tv-text-muted);
       flex-wrap: nowrap;
+      line-height: 1;
+    }
+
+    .tv-lines-strip {
+      flex: 1 1 0;
+      min-width: 0;
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: clamp(10px, 1.5vw, 26px);
+      align-items: center;
+    }
+
+    .tv-line-ind {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+    }
+
+    .tv-line-label {
+      font-family: var(--font-mono);
+      font-size: clamp(0.68rem, 0.74vw, 0.88rem);
+      font-weight: 700;
+      letter-spacing: 0.05em;
+      color: var(--tv-text-muted);
+      white-space: nowrap;
+      transition: color 0.18s ease, text-shadow 0.18s ease;
+    }
+
+    .tv-line-bar {
+      flex: 1 1 0;
+      height: 4px;
+      border-radius: 999px;
+      background: rgba(148, 163, 184, 0.16);
+      transition: background-color 0.22s ease, box-shadow 0.22s ease;
+    }
+
+    [data-theme="light"] .tv-line-bar {
+      background: rgba(100, 116, 139, 0.2);
+    }
+
+    /* Solo toma color cuando esa línea recibe una caja */
+    .tv-line-ind[data-line="3"].is-active .tv-line-bar {
+      background: #22C55E;
+      box-shadow: 0 0 10px rgba(34, 197, 94, 0.85);
+    }
+    .tv-line-ind[data-line="3"].is-active .tv-line-label {
+      color: #22C55E;
+      text-shadow: 0 0 8px rgba(34, 197, 94, 0.45);
+    }
+
+    .tv-line-ind[data-line="2"].is-active .tv-line-bar {
+      background: #EF4444;
+      box-shadow: 0 0 10px rgba(239, 68, 68, 0.85);
+    }
+    .tv-line-ind[data-line="2"].is-active .tv-line-label {
+      color: #EF4444;
+      text-shadow: 0 0 8px rgba(239, 68, 68, 0.45);
+    }
+
+    .tv-line-ind[data-line="1"].is-active .tv-line-bar {
+      background: #FACC15;
+      box-shadow: 0 0 10px rgba(250, 204, 21, 0.85);
+    }
+    .tv-line-ind[data-line="1"].is-active .tv-line-label {
+      color: #FACC15;
+      text-shadow: 0 0 8px rgba(250, 204, 21, 0.45);
+    }
+    [data-theme="light"] .tv-line-ind[data-line="1"].is-active .tv-line-bar {
+      background: #EAB308;
+      box-shadow: 0 0 8px rgba(234, 179, 8, 0.75);
+    }
+    [data-theme="light"] .tv-line-ind[data-line="1"].is-active .tv-line-label {
+      color: #CA8A04;
+      text-shadow: none;
+    }
+
+    .tv-footer-credit {
+      flex-shrink: 0;
+      white-space: nowrap;
     }
 
     .tv-footer a {
@@ -829,6 +909,10 @@
       }
       .tv-footer {
         flex-wrap: wrap;
+        gap: 8px;
+      }
+      .tv-lines-strip {
+        flex: 1 1 100%;
       }
     }
   </style>
@@ -861,10 +945,24 @@
     </main>
 
     <footer class="tv-footer">
-      <span>Desarrollado por <a href="https://biappgo.com" target="_blank" rel="noopener noreferrer"><strong>BiAppGo</strong></a></span>
+      <div class="tv-lines-strip" aria-label="Indicador de actividad por línea de empaque">
+        <div class="tv-line-ind" id="tvLineInd3" data-line="3">
+          <span class="tv-line-label">LÍNEA 3</span>
+          <span class="tv-line-bar" aria-hidden="true"></span>
+        </div>
+        <div class="tv-line-ind" id="tvLineInd2" data-line="2">
+          <span class="tv-line-label">LÍNEA 2</span>
+          <span class="tv-line-bar" aria-hidden="true"></span>
+        </div>
+        <div class="tv-line-ind" id="tvLineInd1" data-line="1">
+          <span class="tv-line-label">LÍNEA 1</span>
+          <span class="tv-line-bar" aria-hidden="true"></span>
+        </div>
+      </div>
+      <span class="tv-footer-credit">Desarrollado por <a href="https://biappgo.com" target="_blank" rel="noopener noreferrer"><strong>BiAppGo</strong></a></span>
     </footer>
   </div>
 
-  <script src="tv.js?v=1.0.5"></script>
+  <script src="tv.js?v=1.0.6"></script>
 </body>
 </html>
