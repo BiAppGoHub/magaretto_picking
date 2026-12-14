@@ -27,7 +27,7 @@
     (function() {
       try {
         const isSecureOrLocal = window.location.protocol === 'https:' || window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
-        const TARGET_VERSION = 'v3.36.0';
+        const TARGET_VERSION = 'v3.37.0';
         if (localStorage.getItem('magaretto_ui_version') !== TARGET_VERSION) {
           localStorage.setItem('magaretto_ui_version', TARGET_VERSION);
           localStorage.setItem('magaretto_theme', 'dark');
@@ -464,7 +464,7 @@
 
         <!-- Versión Opcional -->
         <div class="sidebar-version">
-          <span>v3.36.0</span>
+          <span>v3.37.0</span>
         </div>
 
         <!-- Botón de Cerrar Sesión -->
@@ -1806,15 +1806,33 @@
                     </div>
                   </div>
 
-                  <div class="lbl-form-grid-2">
-                    <div class="form-group">
-                      <label class="form-label" for="lblVarEmpacador">Empacador</label>
-                      <select id="lblVarEmpacador" class="form-control"></select>
+                  <div class="form-group">
+                    <label class="form-label" for="lblVarEmpacadorSearch">Empacador <span style="font-size:0.74rem; color:var(--text-muted); font-weight:500;">(Buscá por código, nombre o apellido)</span></label>
+                    <div class="lbl-emp-combo" id="lblVarEmpacadorCombo">
+                      <input type="hidden" id="lblVarEmpacador" value="">
+                      <div class="lbl-emp-input-wrap">
+                        <i class="fa-solid fa-magnifying-glass lbl-emp-search-icon" aria-hidden="true"></i>
+                        <input
+                          type="text"
+                          id="lblVarEmpacadorSearch"
+                          class="form-control lbl-emp-search-input"
+                          placeholder="Buscar por código (ej: 19), nombre o apellido..."
+                          autocomplete="off"
+                          role="combobox"
+                          aria-autocomplete="list"
+                          aria-expanded="false"
+                          aria-controls="lblVarEmpacadorDropdown"
+                        >
+                        <button type="button" id="btnLblEmpacadorToggle" class="lbl-emp-toggle-btn" title="Ver lista completa de empacadores" aria-label="Desplegar lista de empacadores" tabindex="-1">
+                          <i class="fa-solid fa-chevron-down"></i>
+                        </button>
+                      </div>
+                      <div class="lbl-emp-dropdown" id="lblVarEmpacadorDropdown" role="listbox" style="display:none;"></div>
                     </div>
-                    <div class="form-group" id="lblVarEmpacadorManualWrap" style="display:none;">
-                      <label class="form-label" for="lblVarEmpacadorManual">Código Empacador Manual</label>
-                      <input type="text" id="lblVarEmpacadorManual" class="form-control" value="0101" maxlength="6" placeholder="Ej: 0101">
-                    </div>
+                  </div>
+                  <div class="form-group" id="lblVarEmpacadorManualWrap" style="display:none;">
+                    <label class="form-label" for="lblVarEmpacadorManual">Código Empacador Manual</label>
+                    <input type="text" id="lblVarEmpacadorManual" class="form-control" value="0101" maxlength="6" placeholder="Ej: 0101">
                   </div>
 
                   <div class="lbl-form-grid-2">
@@ -4896,7 +4914,7 @@
   <div class="toast-container" id="toastContainer"></div>
 
   <!-- Script de la Aplicación -->
-  <script src="labels.js?v=1.0.11"></script>
+  <script src="labels.js?v=1.0.12"></script>
   <script src="app.js?v=3.38.0"></script>
 </body>
 </html>

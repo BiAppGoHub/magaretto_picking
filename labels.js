@@ -137,6 +137,15 @@
       .replace(/"/g, '&quot;');
   }
 
+  function normalizeSearchText(str) {
+    return String(str || '')
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase()
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
+
   // ----------------------------------------------------------------------------
   // 2. ESTADO Y PERSISTENCIA DEL DISEÑADOR DE ETIQUETAS
   // ----------------------------------------------------------------------------
@@ -210,6 +219,9 @@
     templates: [],
     correlativosByEmp: {},
     _isReservingCorrelativos: false,
+    _empDropdownOpen: false,
+    _empHighlightIdx: -1,
+    _empCurrentMatches: [],
     batch: [],
     previewIndex: 0,
     initialized: false,
@@ -538,18 +550,22 @@
         if (prev && [...selCal.options].some(o => o.value === prev)) selCal.value = prev;
       }
 
-      // 3. Empacadores
+      // 3. Empacadores (Buscador unificado y flexible por código, nombre o apellido)
       const selEmp = document.getElementById('lblVarEmpacador');
       if (selEmp) {
+        const activeEmps = this.getActiveEmployeesSorted();
         const prev = selEmp.value;
-        const activeEmps = employees.filter(e => e.activo !== false);
-        let opts = activeEmps.map(e =>
-          `<option value="${escapeHtmlSafe(e.codigo_empleado)}">${escapeHtmlSafe(e.codigo_empleado)} — ${escapeHtmlSafe(e.nombre_completo)}</option>`
-        ).join('');
-        opts += '<option value="__MANUAL__">Ingresar código manual...</option>';
-        selEmp.innerHTML = opts;
-        if (prev && [...selEmp.options].some(o => o.value === prev)) {
-          selEmp.value = prev;
+        const isExisting = prev && (
+          prev === '__MANUAL__' ||
+          activeEmps.some(e => this.normalizeEmpCode(e.codigo_empleado) === this.normalizeEmpCode(prev))
+        );
+        if (!isExisting) {
+          selEmp.value = activeEmps[0] ? activeEmps[0].codigo_empleado : '0101';
+        }
+        this.syncEmpacadorSearchDisplay();
+        if (this._empDropdownOpen) {
+          const srch = document.getElementById('lblVarEmpacadorSearch');
+          this.renderEmpacadorDropdown(srch ? srch.value : '');
         }
         this.toggleManualEmpacadorInput();
       }
@@ -559,6 +575,185 @@
 
       // 5. Plantillas guardadas
       this.renderTemplateSelect();
+    },
+
+    getActiveEmployeesSorted() {
+      const employees = (global.AppState && Array.isArray(global.AppState.employees)) ? global.AppState.employees : [];
+      return employees
+        .filter(e => e && e.activo !== false)
+        .slice()
+        .sort((a, b) => String(a.codigo_empleado || '').localeCompare(String(b.codigo_empleado || ''), undefined, { numeric: true }));
+    },
+
+    findEmployeeByCode(rawCode) {
+      const target = this.normalizeEmpCode(rawCode);
+      return this.getActiveEmployeesSorted().find(e => this.normalizeEmpCode(e.codigo_empleado) === target) || null;
+    },
+
+    getEmpacadorDisplayLabel() {
+      const selEmp = document.getElementById('lblVarEmpacador');
+      const val = selEmp ? selEmp.value : '';
+      if (val === '__MANUAL__') {
+        const manualVal = document.getElementById('lblVarEmpacadorManual')?.value || '0101';
+        return `Manual — ${this.normalizeEmpCode(manualVal)}`;
+      }
+      const emp = this.findEmployeeByCode(val) || this.getActiveEmployeesSorted()[0];
+      if (!emp) return this.normalizeEmpCode(val || '0101');
+      return `${emp.codigo_empleado} — ${emp.nombre_completo}`;
+    },
+
+    syncEmpacadorSearchDisplay() {
+      const searchEl = document.getElementById('lblVarEmpacadorSearch');
+      if (searchEl && !this._empDropdownOpen) {
+        searchEl.value = this.getEmpacadorDisplayLabel();
+      }
+    },
+
+    filterEmployeeMatches(rawQuery = '') {
+      const activeEmps = this.getActiveEmployeesSorted();
+      const normQ = normalizeSearchText(rawQuery);
+      if (!normQ) {
+        return activeEmps.map(emp => ({ type: 'emp', emp, score: 0 }));
+      }
+
+      const tokens = normQ.split(' ').filter(Boolean);
+      const qNoZeros = normQ.replace(/^0+(?=\d)/, '');
+
+      const matches = [];
+      activeEmps.forEach(emp => {
+        const rawCode = String(emp.codigo_empleado || '').trim();
+        const codeLower = normalizeSearchText(rawCode);
+        const normCodeLower = normalizeSearchText(this.normalizeEmpCode(rawCode));
+        const codeNoZeros = codeLower.replace(/^0+(?=\d)/, '');
+        const normName = normalizeSearchText(emp.nombre_completo || '');
+        const normDni = normalizeSearchText(emp.dni_rut || '');
+        const nameWords = normName.split(' ').filter(Boolean);
+        const haystack = `${normCodeLower} ${codeNoZeros} ${normName} ${normDni}`;
+
+        // Todos los términos buscados deben coincidir en cualquier orden (código, nombre, apellido o DNI)
+        const allMatch = tokens.every(tok => {
+          const tokNoZeros = tok.replace(/^0+(?=\d)/, '');
+          return haystack.includes(tok) || (tokNoZeros && (codeNoZeros.includes(tokNoZeros) || normCodeLower.includes(tokNoZeros)));
+        });
+        if (!allMatch) return;
+
+        let score = 3;
+        if (normCodeLower === normQ || codeNoZeros === qNoZeros) {
+          score = 0;
+        } else if (normCodeLower.startsWith(normQ) || codeNoZeros.startsWith(qNoZeros)) {
+          score = 1;
+        } else if (tokens.every(tok => nameWords.some(w => w.startsWith(tok)) || codeNoZeros.startsWith(tok.replace(/^0+(?=\d)/, '')))) {
+          score = 2;
+        }
+
+        matches.push({ type: 'emp', emp, score });
+      });
+
+      matches.sort((a, b) => {
+        if (a.score !== b.score) return a.score - b.score;
+        return String(a.emp.codigo_empleado || '').localeCompare(String(b.emp.codigo_empleado || ''), undefined, { numeric: true });
+      });
+
+      return matches;
+    },
+
+    renderEmpacadorDropdown(rawQuery = '') {
+      const dropdown = document.getElementById('lblVarEmpacadorDropdown');
+      if (!dropdown) return;
+
+      const selectedVal = document.getElementById('lblVarEmpacador')?.value || '';
+      const normSelected = selectedVal && selectedVal !== '__MANUAL__' ? this.normalizeEmpCode(selectedVal) : '';
+      const matches = this.filterEmployeeMatches(rawQuery);
+
+      const cleanAlnum = String(rawQuery || '').trim().replace(/[^0-9A-Za-z]/g, '').toUpperCase();
+      const options = [...matches];
+      if (cleanAlnum && cleanAlnum.length <= 6 && !this.findEmployeeByCode(cleanAlnum)) {
+        options.push({ type: 'manual', manualCode: this.normalizeEmpCode(cleanAlnum), score: 99 });
+      } else if (!rawQuery) {
+        options.push({ type: 'manual_prompt', score: 99 });
+      }
+
+      this._empCurrentMatches = options;
+      if (this._empHighlightIdx >= options.length) {
+        this._empHighlightIdx = options.length > 0 ? 0 : -1;
+      }
+
+      if (options.length === 0) {
+        dropdown.innerHTML = `<div class="lbl-emp-empty">Sin coincidencias para "${escapeHtmlSafe(rawQuery)}". Probá otro código, nombre o apellido.</div>`;
+        return;
+      }
+
+      dropdown.innerHTML = options.map((opt, idx) => {
+        const isActive = idx === this._empHighlightIdx;
+        if (opt.type === 'emp') {
+          const e = opt.emp;
+          const isSelected = normSelected && this.normalizeEmpCode(e.codigo_empleado) === normSelected;
+          return `
+            <button type="button" class="lbl-emp-option${isSelected ? ' selected' : ''}${isActive ? ' active' : ''}" role="option" aria-selected="${isSelected}" data-emp-idx="${idx}">
+              <span class="lbl-emp-option-name">${escapeHtmlSafe(e.nombre_completo)}</span>
+              <span class="lbl-emp-option-code">${escapeHtmlSafe(e.codigo_empleado)}</span>
+            </button>
+          `;
+        }
+        if (opt.type === 'manual') {
+          return `
+            <button type="button" class="lbl-emp-option${isActive ? ' active' : ''}" role="option" data-emp-idx="${idx}">
+              <span class="lbl-emp-option-name"><i class="fa-solid fa-keyboard" style="margin-right:6px;"></i>Usar código manual "${escapeHtmlSafe(opt.manualCode)}"</span>
+              <span class="lbl-emp-option-code">${escapeHtmlSafe(opt.manualCode)}</span>
+            </button>
+          `;
+        }
+        return `
+          <button type="button" class="lbl-emp-option${selectedVal === '__MANUAL__' ? ' selected' : ''}${isActive ? ' active' : ''}" role="option" data-emp-idx="${idx}">
+            <span class="lbl-emp-option-name"><i class="fa-solid fa-keyboard" style="margin-right:6px;"></i>Ingresar código manual...</span>
+            <span class="lbl-emp-option-code">Manual</span>
+          </button>
+        `;
+      }).join('');
+    },
+
+    openEmpacadorDropdown(filterQuery = '') {
+      const dropdown = document.getElementById('lblVarEmpacadorDropdown');
+      const searchEl = document.getElementById('lblVarEmpacadorSearch');
+      if (!dropdown) return;
+      this._empDropdownOpen = true;
+      this._empHighlightIdx = 0;
+      this.renderEmpacadorDropdown(filterQuery);
+      dropdown.style.display = 'block';
+      if (searchEl) searchEl.setAttribute('aria-expanded', 'true');
+    },
+
+    closeEmpacadorDropdown(restoreDisplay = true) {
+      const dropdown = document.getElementById('lblVarEmpacadorDropdown');
+      const searchEl = document.getElementById('lblVarEmpacadorSearch');
+      this._empDropdownOpen = false;
+      this._empHighlightIdx = -1;
+      if (dropdown) dropdown.style.display = 'none';
+      if (searchEl) searchEl.setAttribute('aria-expanded', 'false');
+      if (restoreDisplay) this.syncEmpacadorSearchDisplay();
+    },
+
+    selectEmpacadorOption(opt) {
+      const selEmp = document.getElementById('lblVarEmpacador');
+      const manualInput = document.getElementById('lblVarEmpacadorManual');
+      if (!selEmp || !opt) return;
+
+      if (opt.type === 'emp') {
+        selEmp.value = opt.emp.codigo_empleado;
+      } else if (opt.type === 'manual') {
+        selEmp.value = '__MANUAL__';
+        if (manualInput) manualInput.value = opt.manualCode;
+      } else if (opt.type === 'manual_prompt') {
+        selEmp.value = '__MANUAL__';
+      }
+
+      this.toggleManualEmpacadorInput();
+      this.closeEmpacadorDropdown(true);
+      this.generateBatch();
+
+      if (opt.type === 'manual_prompt' && manualInput) {
+        setTimeout(() => { manualInput.focus(); manualInput.select(); }, 30);
+      }
     },
 
     toggleManualEmpacadorInput() {
@@ -1295,11 +1490,109 @@
       varIds.forEach(id => {
         const el = document.getElementById(id);
         if (!el) return;
-        const evt = (el.tagName === 'INPUT' && el.type !== 'checkbox') ? 'input' : 'change';
+        const evt = (el.tagName === 'INPUT' && el.type !== 'checkbox' && el.type !== 'hidden') ? 'input' : 'change';
         el.addEventListener(evt, () => {
-          if (id === 'lblVarEmpacador') this.toggleManualEmpacadorInput();
+          if (id === 'lblVarEmpacador') {
+            this.toggleManualEmpacadorInput();
+            this.syncEmpacadorSearchDisplay();
+          }
+          if (id === 'lblVarEmpacadorManual') {
+            this.syncEmpacadorSearchDisplay();
+          }
           this.generateBatch();
         });
+      });
+
+      // Buscador unificado y flexible de Empacador (código, nombre y apellido en el mismo campo)
+      const empCombo = document.getElementById('lblVarEmpacadorCombo');
+      const empSearch = document.getElementById('lblVarEmpacadorSearch');
+      const empDropdown = document.getElementById('lblVarEmpacadorDropdown');
+      const empToggle = document.getElementById('btnLblEmpacadorToggle');
+
+      if (empSearch) {
+        empSearch.addEventListener('focus', () => {
+          empSearch.select();
+          this.openEmpacadorDropdown('');
+        });
+
+        empSearch.addEventListener('click', (e) => {
+          e.stopPropagation();
+          if (!this._empDropdownOpen) {
+            empSearch.select();
+            this.openEmpacadorDropdown('');
+          }
+        });
+
+        empSearch.addEventListener('input', () => {
+          this.openEmpacadorDropdown(empSearch.value);
+        });
+
+        empSearch.addEventListener('keydown', (e) => {
+          const total = this._empCurrentMatches.length;
+          if (e.key === 'ArrowDown') {
+            e.preventDefault();
+            if (!this._empDropdownOpen) {
+              this.openEmpacadorDropdown(empSearch.value === this.getEmpacadorDisplayLabel() ? '' : empSearch.value);
+              return;
+            }
+            if (total > 0) {
+              this._empHighlightIdx = (this._empHighlightIdx + 1) % total;
+              this.renderEmpacadorDropdown(empSearch.value === this.getEmpacadorDisplayLabel() ? '' : empSearch.value);
+              const activeEl = empDropdown?.querySelector('.lbl-emp-option.active');
+              if (activeEl && typeof activeEl.scrollIntoView === 'function') activeEl.scrollIntoView({ block: 'nearest' });
+            }
+          } else if (e.key === 'ArrowUp') {
+            e.preventDefault();
+            if (this._empDropdownOpen && total > 0) {
+              this._empHighlightIdx = (this._empHighlightIdx - 1 + total) % total;
+              this.renderEmpacadorDropdown(empSearch.value === this.getEmpacadorDisplayLabel() ? '' : empSearch.value);
+              const activeEl = empDropdown?.querySelector('.lbl-emp-option.active');
+              if (activeEl && typeof activeEl.scrollIntoView === 'function') activeEl.scrollIntoView({ block: 'nearest' });
+            }
+          } else if (e.key === 'Enter') {
+            if (this._empDropdownOpen && total > 0) {
+              e.preventDefault();
+              const chosen = this._empCurrentMatches[Math.max(0, this._empHighlightIdx)] || this._empCurrentMatches[0];
+              this.selectEmpacadorOption(chosen);
+            }
+          } else if (e.key === 'Escape') {
+            e.preventDefault();
+            this.closeEmpacadorDropdown(true);
+            empSearch.blur();
+          }
+        });
+      }
+
+      if (empToggle) {
+        empToggle.addEventListener('click', (e) => {
+          e.stopPropagation();
+          if (this._empDropdownOpen) {
+            this.closeEmpacadorDropdown(true);
+          } else {
+            this.openEmpacadorDropdown('');
+            if (empSearch) {
+              empSearch.focus();
+              empSearch.select();
+            }
+          }
+        });
+      }
+
+      if (empDropdown) {
+        empDropdown.addEventListener('mousedown', (e) => {
+          const btn = e.target.closest('.lbl-emp-option[data-emp-idx]');
+          if (!btn) return;
+          e.preventDefault();
+          const idx = parseInt(btn.getAttribute('data-emp-idx'), 10);
+          const opt = this._empCurrentMatches[idx];
+          if (opt) this.selectEmpacadorOption(opt);
+        });
+      }
+
+      document.addEventListener('click', (e) => {
+        if (this._empDropdownOpen && empCombo && !empCombo.contains(e.target)) {
+          this.closeEmpacadorDropdown(true);
+        }
       });
 
       // Preset de tamaño

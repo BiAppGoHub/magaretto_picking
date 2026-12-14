@@ -7934,6 +7934,115 @@ body.dark-theme .live-scanner-chip.zone-3 {
   margin-bottom: 0.65rem;
 }
 
+.lbl-emp-combo {
+  position: relative;
+}
+
+.lbl-emp-input-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.lbl-emp-search-icon {
+  position: absolute;
+  left: 0.85rem;
+  color: var(--text-muted);
+  font-size: 0.85rem;
+  pointer-events: none;
+}
+
+.lbl-emp-search-input {
+  padding-left: 2.35rem !important;
+  padding-right: 2.35rem !important;
+  font-weight: 600;
+}
+
+.lbl-emp-toggle-btn {
+  position: absolute;
+  right: 0.35rem;
+  width: 30px;
+  height: 30px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.lbl-emp-toggle-btn:hover {
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+}
+
+.lbl-emp-dropdown {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  right: 0;
+  z-index: 80;
+  max-height: 260px;
+  overflow-y: auto;
+  background: var(--bg-card);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-lg);
+}
+
+.lbl-emp-option {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.6rem 0.85rem;
+  border: none;
+  border-bottom: 1px solid var(--border-color);
+  background: transparent;
+  color: var(--text-primary);
+  text-align: left;
+  cursor: pointer;
+  font-size: 0.88rem;
+}
+
+.lbl-emp-option:last-child {
+  border-bottom: none;
+}
+
+.lbl-emp-option:hover,
+.lbl-emp-option.active,
+.lbl-emp-option.selected {
+  background: var(--accent-light-bg);
+}
+
+.lbl-emp-option-name {
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lbl-emp-option-code {
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+  font-weight: 700;
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: var(--bg-secondary);
+  color: var(--accent-primary);
+  flex-shrink: 0;
+}
+
+.lbl-emp-empty {
+  padding: 0.85rem;
+  text-align: center;
+  color: var(--text-muted);
+  font-size: 0.84rem;
+}
+
 .lbl-check-inline {
   display: inline-flex;
   align-items: center;
