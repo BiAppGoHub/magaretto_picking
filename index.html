@@ -27,7 +27,7 @@
     (function() {
       try {
         const isSecureOrLocal = window.location.protocol === 'https:' || window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
-        const TARGET_VERSION = 'v3.37.1';
+        const TARGET_VERSION = 'v3.37.2';
         if (localStorage.getItem('magaretto_ui_version') !== TARGET_VERSION) {
           localStorage.setItem('magaretto_ui_version', TARGET_VERSION);
           localStorage.setItem('magaretto_theme', 'dark');
@@ -98,7 +98,7 @@
   </script>
 
   <!-- Custom Styles -->
-  <link rel="stylesheet" href="styles.css?v=3.32.0">
+  <link rel="stylesheet" href="styles.css?v=3.32.1">
 
   <!-- Estilos embebidos de máxima prioridad: Filtros de Dashboard Finca en una sola línea horizontal -->
   <style id="dash-finca-filters-inline-style">
@@ -464,7 +464,7 @@
 
         <!-- Versión Opcional -->
         <div class="sidebar-version">
-          <span>v3.37.1</span>
+          <span>v3.37.2</span>
         </div>
 
         <!-- Botón de Cerrar Sesión -->

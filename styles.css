@@ -7885,6 +7885,16 @@ body.dark-theme .live-scanner-chip.zone-3 {
   padding: 1.25rem;
 }
 
+#tab-labels .labels-controls-col > .side-card:first-child {
+  position: relative;
+  z-index: 30;
+  overflow: visible;
+}
+
+#tab-labels .labels-controls-col > .side-card:first-child .card-body {
+  overflow: visible;
+}
+
 .labels-controls-col {
   display: flex;
   flex-direction: column;
