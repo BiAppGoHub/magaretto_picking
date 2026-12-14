@@ -4611,8 +4611,24 @@ const MobileCameraScanner = {
     }
 
     try {
+      const supportedFormats = [
+        Html5QrcodeSupportedFormats.CODE_128,
+        Html5QrcodeSupportedFormats.CODE_39,
+        Html5QrcodeSupportedFormats.EAN_13,
+        Html5QrcodeSupportedFormats.EAN_8,
+        Html5QrcodeSupportedFormats.UPC_A,
+        Html5QrcodeSupportedFormats.UPC_E,
+        Html5QrcodeSupportedFormats.QR_CODE
+      ];
       if (!this.html5QrCode) {
-        this.html5QrCode = new Html5Qrcode("cameraVideoViewport");
+        // formatsToSupport y BarcodeDetector nativo deben pasarse al constructor de Html5Qrcode
+        this.html5QrCode = new Html5Qrcode("cameraVideoViewport", {
+          formatsToSupport: supportedFormats,
+          experimentalFeatures: {
+            useBarCodeDetectorIfSupported: true
+          },
+          verbose: false
+        });
       }
 
       // Enumerar cámaras físicas disponibles
@@ -4630,27 +4646,23 @@ const MobileCameraScanner = {
         console.warn('Enumeración de cámaras fallida o bloqueada:', camErr);
       }
 
-      const cameraConfig = this.availableCameras.length > 0
+      const selectedCamId = this.availableCameras.length > 0
         ? this.availableCameras[this.currentCameraIndex].id
-        : { facingMode: "environment" };
+        : null;
+      const cameraConfig = selectedCamId || { facingMode: "environment" };
 
       const scanConfig = {
-        fps: 15,
+        fps: 20,
         qrbox: (viewfinderWidth, viewfinderHeight) => {
-          const w = Math.min(viewfinderWidth * 0.85, 340);
-          const h = Math.min(viewfinderHeight * 0.45, 150);
+          const w = Math.min(viewfinderWidth * 0.92, 420);
+          const h = Math.min(viewfinderHeight * 0.55, 220);
           return { width: Math.floor(w), height: Math.floor(h) };
         },
-        aspectRatio: 1.333333,
-        formatsToSupport: [
-          Html5QrcodeSupportedFormats.CODE_128,
-          Html5QrcodeSupportedFormats.CODE_39,
-          Html5QrcodeSupportedFormats.EAN_13,
-          Html5QrcodeSupportedFormats.EAN_8,
-          Html5QrcodeSupportedFormats.UPC_A,
-          Html5QrcodeSupportedFormats.UPC_E,
-          Html5QrcodeSupportedFormats.QR_CODE
-        ]
+        videoConstraints: {
+          ...(selectedCamId ? { deviceId: { exact: selectedCamId } } : { facingMode: "environment" }),
+          width: { ideal: 1280 },
+          height: { ideal: 720 }
+        }
       };
 
       await this.html5QrCode.start(

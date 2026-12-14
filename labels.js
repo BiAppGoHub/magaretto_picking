@@ -82,8 +82,8 @@
     values.push(checksum % 103);
     values.push(STOP_CODE);
 
-    // Convertir a secuencia de módulos (barras y espacios)
-    const quietModules = 5;
+    // Convertir a secuencia de módulos (barras y espacios) con zona silenciosa ISO 15417 (>= 10X)
+    const quietModules = 10;
     let totalModules = quietModules * 2;
     const bars = [];
     let x = quietModules;
@@ -931,7 +931,7 @@
       });
       const numFontPt = Math.max(9.0, 10.5 * fs).toFixed(1);
       const barcodeHumanText = d.showBarcodeText
-        ? `<div style="text-align:center; font-family:'JetBrains Mono', monospace; font-size:${numFontPt}pt; font-weight:800; letter-spacing:1.6px; color:#000; line-height:1.15; margin-top:0.8mm;">${escapeHtmlSafe(item.barcode)}</div>`
+        ? `<div style="text-align:center; font-family:'JetBrains Mono', monospace; font-size:${numFontPt}pt; font-weight:800; letter-spacing:1.6px; color:#000; line-height:1.15; margin-top:1.1mm;">${escapeHtmlSafe(item.barcode)}</div>`
         : '';
 
       const borderStyle = d.showBorder ? 'border: 1px solid #000;' : (forPrint ? 'border: none;' : 'border: 1px dashed #cbd5e1;');
