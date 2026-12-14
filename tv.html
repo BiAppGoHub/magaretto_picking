@@ -795,31 +795,35 @@
     .tv-line-ind {
       display: flex;
       align-items: center;
-      gap: clamp(10px, 1vw, 18px);
+      gap: clamp(10px, 1.1vw, 18px);
       min-width: 0;
       height: clamp(44px, 6.2vh, 66px);
-      padding: 0 clamp(14px, 1.4vw, 24px);
+      padding: 4px 5px 4px clamp(14px, 1.4vw, 24px);
       border-radius: 12px;
       background: var(--tv-surface);
       border: 1px solid var(--tv-border);
+      overflow: hidden;
       transition: border-color 0.22s ease, box-shadow 0.22s ease, background-color 0.22s ease;
     }
 
     .tv-line-label {
       font-family: var(--font-mono);
-      font-size: clamp(0.95rem, 1.35vw, 1.65rem);
-      font-weight: 800;
-      letter-spacing: 0.06em;
+      font-size: clamp(1.25rem, 1.85vw, 2.3rem);
+      font-weight: 900;
+      letter-spacing: 0.02em;
       color: var(--tv-text-muted);
+      min-width: 1.3ch;
+      text-align: center;
       white-space: nowrap;
+      line-height: 1;
       transition: color 0.18s ease, text-shadow 0.18s ease;
     }
 
     .tv-line-bar {
       flex: 1 1 0;
-      height: clamp(5px, 0.65vh, 8px);
-      border-radius: 999px;
-      background: rgba(148, 163, 184, 0.14);
+      height: 100%;
+      border-radius: 8px;
+      background: rgba(148, 163, 184, 0.08);
       transition: background-color 0.22s ease, box-shadow 0.22s ease;
     }
 
@@ -966,15 +970,15 @@
     <footer class="tv-footer">
       <div class="tv-lines-strip" aria-label="Indicador de actividad por línea de empaque">
         <div class="tv-line-ind" id="tvLineInd3" data-line="3">
-          <span class="tv-line-label">LÍNEA 3</span>
+          <span class="tv-line-label">3</span>
           <span class="tv-line-bar" aria-hidden="true"></span>
         </div>
         <div class="tv-line-ind" id="tvLineInd2" data-line="2">
-          <span class="tv-line-label">LÍNEA 2</span>
+          <span class="tv-line-label">2</span>
           <span class="tv-line-bar" aria-hidden="true"></span>
         </div>
         <div class="tv-line-ind" id="tvLineInd1" data-line="1">
-          <span class="tv-line-label">LÍNEA 1</span>
+          <span class="tv-line-label">1</span>
           <span class="tv-line-bar" aria-hidden="true"></span>
         </div>
       </div>
