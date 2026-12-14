@@ -4989,12 +4989,18 @@ class DatabaseEngine {
         }
       } catch (err) {
         console.error('Error guardando empleado en Supabase:', err);
+        if (err && (err.code === '23505' || String(err.message || '').toLowerCase().includes('duplicate'))) {
+          showToast(`El código ${employeeData.codigo_empleado} ya existe en la base de datos.`, 'error');
+          return false;
+        }
         showToast('Guardado localmente (Supabase error: ' + err.message + ')', 'warning');
       }
     }
 
     // Guardar localmente
-    const existingIndex = AppState.employees.findIndex(e => e.id === employeeData.id || e.codigo_empleado === employeeData.codigo_empleado);
+    const existingIndex = employeeData.id
+      ? AppState.employees.findIndex(e => e.id === employeeData.id)
+      : AppState.employees.findIndex(e => e.codigo_empleado === employeeData.codigo_empleado);
     if (existingIndex >= 0) {
       AppState.employees[existingIndex] = employeeData;
     } else {
@@ -7754,6 +7760,68 @@ function printSingleBarcodeCard(svgId, name, code) {
   printWindow.document.close();
 }
 
+const EMP_SEQ_HIGHWATER_KEY = 'magaretto_emp_seq_highwater_v1';
+
+function normalizeEmployeeCode(rawCode) {
+  const clean = String(rawCode || '').trim().toUpperCase();
+  if (!clean) return '';
+  return /^[0-9]+$/.test(clean) && clean.length < 4 ? clean.padStart(4, '0') : clean;
+}
+
+function getConsecutiveSeriesMax(employeesList = []) {
+  const nums = Array.from(new Set(
+    (employeesList || [])
+      .map(e => String(e?.codigo_empleado || '').trim())
+      .filter(c => /^[0-9]+$/.test(c))
+      .map(c => parseInt(c, 10))
+      .filter(n => n > 0)
+  )).sort((a, b) => a - b);
+
+  let seriesMax = 0;
+  for (const n of nums) {
+    // Seguir la serie consecutiva desde 0001 (tolerando bajas puntuales con brecha < 10)
+    // e ignorar bloques aislados de códigos de ejemplo/prueba (ej. 0101..2010)
+    if (n - seriesMax < 10) {
+      seriesMax = n;
+    } else {
+      break;
+    }
+  }
+  return { seriesMax, usedNums: new Set(nums) };
+}
+
+function getNextEmployeeSequentialCode() {
+  const { seriesMax, usedNums } = getConsecutiveSeriesMax(AppState.employees);
+  let savedHigh = 0;
+  try {
+    const raw = parseInt(localStorage.getItem(EMP_SEQ_HIGHWATER_KEY) || '0', 10);
+    if (!isNaN(raw) && raw > 0 && raw - seriesMax < 10) savedHigh = raw;
+  } catch (_) {}
+
+  let candidate = Math.max(seriesMax, savedHigh) + 1;
+  while (usedNums.has(candidate)) {
+    candidate += 1;
+  }
+  return String(candidate).padStart(4, '0');
+}
+
+function recordEmployeeSequenceAssigned(rawCode) {
+  const clean = String(rawCode || '').trim();
+  if (!/^[0-9]+$/.test(clean)) return;
+  const num = parseInt(clean, 10);
+  if (!num || num <= 0) return;
+  const { seriesMax } = getConsecutiveSeriesMax(AppState.employees);
+  if (num <= seriesMax + 10) {
+    let prev = 0;
+    try {
+      prev = parseInt(localStorage.getItem(EMP_SEQ_HIGHWATER_KEY) || '0', 10) || 0;
+    } catch (_) {}
+    if (num > prev) {
+      try { localStorage.setItem(EMP_SEQ_HIGHWATER_KEY, String(num)); } catch (_) {}
+    }
+  }
+}
+
 function openEditEmployeeModal(empIdOrCode) {
   const emp = AppState.employees.find(e => e.id === empIdOrCode || e.codigo_empleado === empIdOrCode);
   const modal = document.getElementById('modalEmployee');
@@ -7774,9 +7842,8 @@ function openEditEmployeeModal(empIdOrCode) {
     title.innerHTML = '<i class="fa-solid fa-user-plus"></i> Nuevo Empacador';
     document.getElementById('employeeForm').reset();
     document.getElementById('empFormId').value = '';
-    // Sugerir nuevo código secuencial de 4 dígitos (ej: 0105)
-    const nextNum = AppState.employees.length + 101;
-    document.getElementById('empFormCode').value = String(nextNum).padStart(4, '0');
+    // Sugerir el siguiente código consecutivo (+1 desde 0001), editable si se necesita ajustar
+    document.getElementById('empFormCode').value = getNextEmployeeSequentialCode();
   }
 
   modal.classList.add('open');
@@ -16596,10 +16663,19 @@ function initializeApp() {
   if (empForm) {
     empForm.addEventListener('submit', async (e) => {
       e.preventDefault();
-      const code = document.getElementById('empFormCode').value.trim().toUpperCase();
+      const code = normalizeEmployeeCode(document.getElementById('empFormCode').value);
       const name = document.getElementById('empFormName').value.trim();
+      const editingId = document.getElementById('empFormId').value || undefined;
       if (!code || !name) {
         showToast('Código de empleado y nombre completo son obligatorios.', 'error');
+        return;
+      }
+      const dupEmp = (AppState.employees || []).find(emp =>
+        normalizeEmployeeCode(emp.codigo_empleado) === code &&
+        (!editingId || String(emp.id) !== String(editingId))
+      );
+      if (dupEmp) {
+        showToast(`El código ${code} ya pertenece a "${dupEmp.nombre_completo}". Usá otro código.`, 'error');
         return;
       }
       const rawRate = document.getElementById('empFormRate').value.trim();
@@ -16609,7 +16685,7 @@ function initializeApp() {
         return;
       }
       const newEmpData = {
-        id: document.getElementById('empFormId').value || undefined,
+        id: editingId,
         codigo_empleado: code,
         nombre_completo: name,
         dni_rut: document.getElementById('empFormDni').value.trim(),
@@ -16618,7 +16694,11 @@ function initializeApp() {
         activo: document.getElementById('empFormActive').checked
       };
 
-      await DB.saveEmployee(newEmpData);
+      const savedOk = await DB.saveEmployee(newEmpData);
+      if (!savedOk) return;
+      if (!editingId) {
+        recordEmployeeSequenceAssigned(newEmpData.codigo_empleado);
+      }
       if (typeof AsistenciaManager !== 'undefined') {
         AsistenciaManager.onEmployeeSaved(newEmpData);
       }
