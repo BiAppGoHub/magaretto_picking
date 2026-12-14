@@ -3797,6 +3797,16 @@ const MultiZoneScannerManager = {
         this.renderPendingPortsBar();
         if (typeof AudioPlayer !== 'undefined') AudioPlayer.playErrorBeep();
         showToast(`⚠️ Prefijo desconocido "${tok.unknownPrefix}" en Puerto #${session.seq}. Configurá 1L1–3R2 o S1–S12.`, 'warning');
+        if (typeof ObservedScansManager !== 'undefined') {
+          ObservedScansManager.captureRejectedScan({
+            codigo_barra_leido: tok.cleanCode || cleanLine,
+            codigo_raw: cleanLine,
+            motivo_rechazo: 'prefijo_desconocido',
+            detalle_motivo: `Prefijo desconocido "${tok.unknownPrefix}" en Puerto #${session.seq}`,
+            linea_empaque: APP_CONFIG.LINEA_EMPAQUE || 'Zona 1',
+            origen_dispositivo: `Puerto USB #${session.seq} (Prefijo ${tok.unknownPrefix})`
+          });
+        }
         return;
       }
 
@@ -4588,6 +4598,7 @@ const MobileCameraScanner = {
   availableCameras: [],
   currentCameraIndex: 0,
   torchActive: false,
+  mode: 'scan',
 
   isMobile() {
     const ua = navigator.userAgent || '';
@@ -4597,11 +4608,31 @@ const MobileCameraScanner = {
     return isMobileUA || (isTouchScreen && isNarrowScreen);
   },
 
-  async open() {
+  syncModeUI() {
+    const titleEl = document.getElementById('mobileCameraTitle');
+    const tipEl = document.getElementById('mobileCameraTipText');
+    const contWrap = document.getElementById('chkContinuousScan')?.closest('.camera-continuous-toggle');
+    const isLookup = this.mode === 'lookup';
+    if (titleEl) {
+      titleEl.textContent = isLookup ? 'Consulta de Código (Sin Registro)' : 'Lector de Cámara';
+    }
+    if (tipEl) {
+      tipEl.textContent = isLookup
+        ? 'Apunte al código para consultar si ya pasó (no se registrará)'
+        : 'Apunte al código de barra de la caja';
+    }
+    if (contWrap) {
+      contWrap.style.display = isLookup ? 'none' : '';
+    }
+  },
+
+  async open(options = {}) {
     const modal = document.getElementById('mobileCameraModal');
     if (!modal) return;
+    this.mode = (options && options.mode === 'lookup') ? 'lookup' : 'scan';
+    this.syncModeUI();
     modal._openedAt = Date.now();
-  modal.style.display = 'flex';
+    modal.style.display = 'flex';
 
     if (this.isScanning) return;
 
@@ -4714,9 +4745,18 @@ const MobileCameraScanner = {
     const feedbackEl = document.getElementById('cameraScanFeedback');
     const feedbackText = document.getElementById('cameraFeedbackText');
     if (feedbackEl && feedbackText) {
-      feedbackText.innerText = `Leído: ${clean}`;
+      feedbackText.innerText = this.mode === 'lookup' ? `Consultando: ${clean}` : `Leído: ${clean}`;
       feedbackEl.style.display = 'flex';
       setTimeout(() => { if (feedbackEl) feedbackEl.style.display = 'none'; }, 1500);
+    }
+
+    // Modo consulta: NO registrar la caja, solo cerrar cámara y mostrar información
+    if (this.mode === 'lookup') {
+      this.close();
+      if (typeof CodeLookupManager !== 'undefined') {
+        CodeLookupManager.openAndLookup(clean);
+      }
+      return;
     }
 
     // Procesar código leído por cámara
@@ -4742,6 +4782,8 @@ const MobileCameraScanner = {
     }
     this.isScanning = false;
     this.torchActive = false;
+    this.mode = 'scan';
+    this.syncModeUI();
     const btnTorch = document.getElementById('btnToggleTorch');
     if (btnTorch) btnTorch.style.color = '#cbd5e1';
   },
@@ -4764,11 +4806,298 @@ const MobileCameraScanner = {
 
   async switchCamera() {
     if (this.availableCameras.length <= 1 || !this.isScanning) return;
+    const savedMode = this.mode;
     this.currentCameraIndex = (this.currentCameraIndex + 1) % this.availableCameras.length;
     await this.close();
-    await this.open();
+    await this.open({ mode: savedMode });
   }
 };
+
+// ==============================================================================
+// 3C. CONSULTA DE CÓDIGOS POR CÁMARA O MANUAL (SOLO LECTURA, NO REGISTRA)
+// ==============================================================================
+const CodeLookupManager = {
+  initialized: false,
+  _lookupSeq: 0,
+
+  init() {
+    if (this.initialized) return;
+    this.initialized = true;
+
+    const btnTrigger = document.getElementById('btnLookupCodeCamera');
+    const modal = document.getElementById('codeLookupModal');
+    const btnClose = document.getElementById('btnCloseCodeLookupModal');
+    const btnCancel = document.getElementById('btnCancelCodeLookupModal');
+    const btnScanAnother = document.getElementById('btnCodeLookupScanAnother');
+    const btnOpenCam = document.getElementById('btnCodeLookupOpenCam');
+    const form = document.getElementById('codeLookupManualForm');
+    const input = document.getElementById('codeLookupManualInput');
+
+    if (btnTrigger) {
+      btnTrigger.addEventListener('click', () => {
+        MobileCameraScanner.open({ mode: 'lookup' });
+      });
+    }
+
+    const closeModal = () => this.close();
+    if (btnClose) btnClose.addEventListener('click', closeModal);
+    if (btnCancel) btnCancel.addEventListener('click', closeModal);
+    if (modal) {
+      modal.addEventListener('click', (e) => {
+        if (e.target === modal) closeModal();
+      });
+    }
+
+    const reopenCamLookup = () => {
+      this.close();
+      MobileCameraScanner.open({ mode: 'lookup' });
+    };
+    if (btnScanAnother) btnScanAnother.addEventListener('click', reopenCamLookup);
+    if (btnOpenCam) btnOpenCam.addEventListener('click', reopenCamLookup);
+
+    if (form && input) {
+      form.addEventListener('submit', (e) => {
+        e.preventDefault();
+        const code = input.value.trim();
+        if (code) this.lookup(code);
+      });
+    }
+
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && modal && modal.style.display === 'flex') {
+        this.close();
+      }
+    });
+  },
+
+  openModal() {
+    const modal = document.getElementById('codeLookupModal');
+    if (!modal) return;
+    modal.style.display = 'flex';
+  },
+
+  close() {
+    const modal = document.getElementById('codeLookupModal');
+    if (modal) modal.style.display = 'none';
+  },
+
+  async openAndLookup(rawCode) {
+    this.openModal();
+    await this.lookup(rawCode);
+  },
+
+  findLocalMatches(cleanCode, parsed) {
+    const pool = new Map();
+    const sources = [
+      ...(AppState.todayScans || []),
+      ...(AppState.recentScans || []),
+      ...(AppState.historicalScansMeta || [])
+    ];
+    const normCode = String(cleanCode || '').toUpperCase();
+    const normEmp = String(parsed?.empCode || '').replace(/\D/g, '').padStart(4, '0');
+    const normCorr = String(parsed?.correlativo || '').trim().toUpperCase();
+
+    sources.forEach(s => {
+      if (!s) return;
+      const sBarcode = String(s.codigo_barra_leido || '').trim().toUpperCase();
+      const det = (typeof PickingCatalogConfig !== 'undefined') ? PickingCatalogConfig.extractRecordDetails(s) : {};
+      const sEmp = String(det.empCode || s.codigo_empleado_extraido || '').replace(/\D/g, '').padStart(4, '0');
+      const sCorr = String(det.correlativo || s.numero_correlativo || '').trim().toUpperCase();
+
+      const exactMatch = sBarcode && sBarcode === normCode;
+      const corrMatch = normCorr && normEmp && sEmp === normEmp && sCorr === normCorr;
+      if (exactMatch || corrMatch) {
+        const key = s.id || `${sBarcode}_${s.fecha_hora}`;
+        pool.set(key, s);
+      }
+    });
+
+    return Array.from(pool.values()).sort((a, b) => new Date(b.fecha_hora || 0) - new Date(a.fecha_hora || 0));
+  },
+
+  async lookup(rawCode) {
+    const cleanCode = String(rawCode || '').trim().replace(/[^0-9a-zA-Z]/g, '').toUpperCase();
+    if (!cleanCode) return;
+
+    const seq = ++this._lookupSeq;
+    const input = document.getElementById('codeLookupManualInput');
+    if (input) input.value = cleanCode;
+
+    const container = document.getElementById('codeLookupResultContainer');
+    if (container) {
+      container.innerHTML = `
+        <div class="code-lookup-placeholder">
+          <i class="fa-solid fa-spinner fa-spin"></i>
+          <span>Consultando código ${escapeHtml(cleanCode)}...</span>
+        </div>
+      `;
+    }
+
+    const parsed = (typeof parseVeteBarcode === 'function')
+      ? parseVeteBarcode(cleanCode)
+      : { empCode: '', calidadNombre: '-', calibreLabel: '', tipoCajaNombre: '-', correlativo: '' };
+
+    const normEmp = String(parsed.empCode || '').replace(/\D/g, '').padStart(4, '0');
+    const emp = (AppState.employees || []).find(e =>
+      String(e.codigo_empleado || '').replace(/\D/g, '').padStart(4, '0') === normEmp ||
+      String(e.codigo_empleado || '').trim().toUpperCase() === String(parsed.empCode || '').toUpperCase()
+    );
+
+    let matches = this.findLocalMatches(cleanCode, parsed);
+
+    if (AppState.supabaseConnected && AppState.supabaseClient) {
+      try {
+        const { data, error } = await AppState.supabaseClient
+          .from('registros_cajas')
+          .select('*')
+          .eq('codigo_barra_leido', cleanCode)
+          .order('fecha_hora', { ascending: false })
+          .limit(10);
+
+        if (!error && Array.isArray(data) && data.length > 0) {
+          const merged = new Map();
+          matches.forEach(m => merged.set(m.id || `${m.codigo_barra_leido}_${m.fecha_hora}`, m));
+          data.forEach(d => merged.set(d.id || `${d.codigo_barra_leido}_${d.fecha_hora}`, d));
+          matches = Array.from(merged.values()).sort((a, b) => new Date(b.fecha_hora || 0) - new Date(a.fecha_hora || 0));
+        }
+
+        // Si también hay empacador + correlativo, buscar si pasó con ese correlativo en Supabase
+        if (parsed.correlativo && normEmp) {
+          const empCandidates = Array.from(new Set([normEmp, String(parsed.empCode || '').trim()])).filter(Boolean);
+          const { data: corrData } = await AppState.supabaseClient
+            .from('registros_cajas')
+            .select('*')
+            .in('codigo_empleado_extraido', empCandidates)
+            .eq('numero_correlativo', parsed.correlativo)
+            .order('fecha_hora', { ascending: false })
+            .limit(10);
+
+          if (Array.isArray(corrData) && corrData.length > 0) {
+            const merged = new Map();
+            matches.forEach(m => merged.set(m.id || `${m.codigo_barra_leido}_${m.fecha_hora}`, m));
+            corrData.forEach(d => merged.set(d.id || `${d.codigo_barra_leido}_${d.fecha_hora}`, d));
+            matches = Array.from(merged.values()).sort((a, b) => new Date(b.fecha_hora || 0) - new Date(a.fecha_hora || 0));
+          }
+        }
+      } catch (err) {
+        console.warn('Error consultando código en Supabase:', err);
+      }
+    }
+
+    if (seq !== this._lookupSeq) return;
+
+    this.renderResult({
+      cleanCode,
+      parsed,
+      employee: emp || null,
+      matches
+    });
+  },
+
+  renderResult({ cleanCode, parsed, employee, matches }) {
+    const container = document.getElementById('codeLookupResultContainer');
+    if (!container) return;
+
+    const passed = matches.length > 0;
+    const latest = passed ? matches[0] : null;
+    const empName = employee
+      ? employee.nombre_completo
+      : (latest?.empleado_nombre_snapshot || (parsed.empCode ? `Operario ${parsed.empCode}` : 'No identificado'));
+    const empCodeDisplay = employee?.codigo_empleado || parsed.empCode || latest?.codigo_empleado_extraido || '-';
+    const empDniDisplay = employee?.dni_rut || '-';
+
+    const latestDetails = latest && typeof PickingCatalogConfig !== 'undefined'
+      ? PickingCatalogConfig.extractRecordDetails(latest)
+      : null;
+
+    const qualityStr = latestDetails?.qualityName || parsed.calidadNombre || '-';
+    const calibreStr = latestDetails?.calibreLabel || parsed.calibreLabel || (parsed.calibreCode ? `Calibre ${parsed.calibreCode}` : 'Sin calibre');
+    const envaseStr = latestDetails?.boxName || parsed.tipoCajaNombre || latest?.nombre_tipo_caja || '-';
+    const corrStr = latestDetails?.correlativo || parsed.correlativo || '-';
+
+    let statusHtml = '';
+    if (passed) {
+      const dt = new Date(latest.fecha_hora || Date.now());
+      const timeStr = dt.toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+      const dateStr = dt.toLocaleDateString('es-AR', { day: '2-digit', month: '2-digit', year: 'numeric' });
+      statusHtml = `
+        <div class="code-lookup-status-card is-passed">
+          <div class="code-lookup-status-icon"><i class="fa-solid fa-circle-check"></i></div>
+          <div>
+            <div class="code-lookup-status-title">YA PASÓ (${matches.length} ${matches.length === 1 ? 'registro' : 'registros'})</div>
+            <div class="code-lookup-status-desc">
+              Último paso: <strong>${escapeHtml(dateStr)} ${escapeHtml(timeStr)}</strong> ·
+              ${escapeHtml(latest.turno || 'Mañana')} ·
+              ${escapeHtml(latest.linea_empaque || 'Línea 1')} (${escapeHtml(latest.origen_dispositivo || 'Pistola')})
+            </div>
+          </div>
+        </div>
+      `;
+    } else {
+      statusHtml = `
+        <div class="code-lookup-status-card is-not-passed">
+          <div class="code-lookup-status-icon"><i class="fa-solid fa-circle-info"></i></div>
+          <div>
+            <div class="code-lookup-status-title">NO PASÓ TODAVÍA</div>
+            <div class="code-lookup-status-desc">
+              Este código no figura registrado en producción. La consulta no lo registró como pasado.
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    const historyHtml = passed ? `
+      <div class="code-lookup-history-list">
+        <div class="code-lookup-history-header">Registros encontrados (${matches.length})</div>
+        ${matches.slice(0, 5).map(m => {
+          const dt = new Date(m.fecha_hora || Date.now());
+          const t = dt.toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+          const d = dt.toLocaleDateString('es-AR', { day: '2-digit', month: '2-digit', year: 'numeric' });
+          return `
+            <div class="code-lookup-history-row">
+              <span><strong>${escapeHtml(d)} ${escapeHtml(t)}</strong> · ${escapeHtml(m.turno || 'Mañana')}</span>
+              <span>${escapeHtml(m.linea_empaque || 'Línea 1')} · ${escapeHtml(m.origen_dispositivo || 'Pistola')}</span>
+            </div>
+          `;
+        }).join('')}
+      </div>
+    ` : '';
+
+    container.innerHTML = `
+      ${statusHtml}
+      <div class="code-lookup-details-grid">
+        <div class="code-lookup-detail-item">
+          <div class="code-lookup-detail-label">Código de Barra</div>
+          <div class="code-lookup-detail-val mono">${escapeHtml(cleanCode)}</div>
+        </div>
+        <div class="code-lookup-detail-item">
+          <div class="code-lookup-detail-label">Correlativo</div>
+          <div class="code-lookup-detail-val mono">${corrStr !== '-' ? `#${escapeHtml(corrStr)}` : '-'}</div>
+        </div>
+        <div class="code-lookup-detail-item">
+          <div class="code-lookup-detail-label">Empacador</div>
+          <div class="code-lookup-detail-val">${escapeHtml(empName)}</div>
+        </div>
+        <div class="code-lookup-detail-item">
+          <div class="code-lookup-detail-label">Cód. Empacador / DNI</div>
+          <div class="code-lookup-detail-val">${escapeHtml(empCodeDisplay)} · DNI ${escapeHtml(empDniDisplay)}</div>
+        </div>
+        <div class="code-lookup-detail-item">
+          <div class="code-lookup-detail-label">Calidad</div>
+          <div class="code-lookup-detail-val">${escapeHtml(qualityStr)}</div>
+        </div>
+        <div class="code-lookup-detail-item">
+          <div class="code-lookup-detail-label">Calibre / Envase</div>
+          <div class="code-lookup-detail-val">${escapeHtml(calibreStr)} · ${escapeHtml(envaseStr)}</div>
+        </div>
+      </div>
+      ${historyHtml}
+    `;
+  }
+};
+
+window.CodeLookupManager = CodeLookupManager;
 
 // ==============================================================================
 // 4. MOTOR DE BASE DE DATOS SUPABASE & COLA OFFLINE (INDEXEDDB)
@@ -4842,6 +5171,7 @@ class DatabaseEngine {
       await PackingOptions.loadFromSupabase();
       if (typeof OperativeParamsConfig !== 'undefined') await OperativeParamsConfig.loadFromSupabase();
       if (typeof BoxReturnManager !== 'undefined') await BoxReturnManager.loadFromSupabase();
+      if (typeof ObservedScansManager !== 'undefined') await ObservedScansManager.loadFromSupabase();
       if (typeof MultiZoneScannerManager !== 'undefined') {
         await MultiZoneScannerManager.loadFromSupabase();
         const hasLocal = Object.keys(MultiZoneScannerManager.serialConnections || {}).length > 0 ||
@@ -5544,6 +5874,15 @@ class DatabaseEngine {
         )
         .on(
           'postgres_changes',
+          { event: '*', schema: 'public', table: 'escaneos_observados' },
+          () => {
+            if (typeof ObservedScansManager !== 'undefined') {
+              ObservedScansManager.loadFromSupabase({ silent: true });
+            }
+          }
+        )
+        .on(
+          'postgres_changes',
           { event: '*', schema: 'public', table: 'empleados' },
           () => {
             console.log('⚡ Realtime: cambio en empleados detectado');
@@ -5806,6 +6145,18 @@ async function handleBarcodeScanned(barcode, options = {}) {
     AudioPlayer.playErrorBeep();
     triggerHeroFlash('error', barcode, `Prefijo desconocido: ${rawToken.unknownPrefix}`, null, 0, 0, currentDate);
     showToast(`⚠️ Prefijo desconocido "${rawToken.unknownPrefix}". Configurá un prefijo válido (1L1–3R2 o S1–S12).`, 'warning');
+    if (typeof ObservedScansManager !== 'undefined') {
+      ObservedScansManager.captureRejectedScan({
+        codigo_barra_leido: rawToken.cleanCode || String(barcode || '').trim().toUpperCase(),
+        codigo_raw: String(barcode || ''),
+        motivo_rechazo: 'prefijo_desconocido',
+        detalle_motivo: `Prefijo desconocido "${rawToken.unknownPrefix}"`,
+        linea_empaque: APP_CONFIG.LINEA_EMPAQUE || 'Zona 1',
+        origen_dispositivo: options.origenDispositivo || 'Pistola USB',
+        fecha_hora: currentDate.toISOString(),
+        fecha_dia: getLocalDateString(currentDate)
+      });
+    }
     return { status: 'unknown_prefix' };
   }
   const cleanCode = String(rawToken ? rawToken.cleanCode : (barcode || '')).trim().replace(/[^0-9a-zA-Z]/g, '').toUpperCase();
@@ -5860,23 +6211,74 @@ async function handleBarcodeScanned(barcode, options = {}) {
       return { status: 'duplicate', reason: 'sensor_debounce', boxId: cleanCode };
     }
 
+    // Determinar turno actual para registrar trazabilidad incluso si se rechaza
+    const currentHour = currentDate.getHours();
+    let turno = 'Mañana';
+    if (currentHour >= 14 && currentHour < 22) turno = 'Tarde';
+    else if (currentHour >= 22 || currentHour < 6) turno = 'Noche';
+
     // 2B. VALIDAR CALIDAD Y CALIBRE CONFIGURADOS (salvo en Modo Prueba)
     if (!APP_CONFIG.MODO_PRUEBA && !parsed.isValid) {
       AudioPlayer.playErrorBeep();
       if (parsed.invalidQuality) {
-        triggerHeroFlash('error', cleanCode, `Calidad "${parsed.barcodeQualityCode}" no configurada (${resolved.zoneName})`, null, 0, 0, currentDate, parsed, resolved);
+        const msg = `Calidad "${parsed.barcodeQualityCode}" no configurada (${resolved.zoneName})`;
+        triggerHeroFlash('error', cleanCode, msg, null, 0, 0, currentDate, parsed, resolved);
         showToast(`❌ Calidad "${parsed.barcodeQualityCode}" no configurada en el catálogo.`, 'error');
+        if (typeof ObservedScansManager !== 'undefined') {
+          ObservedScansManager.captureRejectedScan({
+            codigo_barra_leido: cleanCode,
+            codigo_raw: String(barcode || cleanCode),
+            motivo_rechazo: 'calidad_invalida',
+            detalle_motivo: msg,
+            parsed,
+            linea_empaque: resolved.zoneName,
+            origen_dispositivo: resolved.deviceLabel,
+            fecha_hora: currentDate.toISOString(),
+            fecha_dia: todayDia,
+            turno
+          });
+        }
         return { status: 'invalid_quality', boxId: cleanCode };
       }
       if (parsed.invalidCalibre) {
         const validCals = PickingCatalogConfig.getActiveCalibres().map(c => c.numeric).join(', ');
-        triggerHeroFlash('error', cleanCode, `Calibre "${parsed.calibreCode}" fuera de catálogo (${resolved.zoneName})`, null, 0, 0, currentDate, parsed, resolved);
+        const msg = `Calibre "${parsed.calibreCode}" fuera de catálogo (${resolved.zoneName})`;
+        triggerHeroFlash('error', cleanCode, msg, null, 0, 0, currentDate, parsed, resolved);
         showToast(`❌ Calibre "${parsed.calibreCode}" no permitido. Habilitados: ${validCals}.`, 'error');
+        if (typeof ObservedScansManager !== 'undefined') {
+          ObservedScansManager.captureRejectedScan({
+            codigo_barra_leido: cleanCode,
+            codigo_raw: String(barcode || cleanCode),
+            motivo_rechazo: 'calibre_invalido',
+            detalle_motivo: msg,
+            parsed,
+            linea_empaque: resolved.zoneName,
+            origen_dispositivo: resolved.deviceLabel,
+            fecha_hora: currentDate.toISOString(),
+            fecha_dia: todayDia,
+            turno
+          });
+        }
         return { status: 'invalid_calibre', boxId: cleanCode };
       }
       const expLen = PickingCatalogConfig.getExpectedLength();
-      triggerHeroFlash('error', cleanCode, `Formato de código inválido (${cleanCode.length}d, esperado ${expLen}d)`, null, 0, 0, currentDate, parsed, resolved);
+      const msg = `Formato de código inválido (${cleanCode.length}d, esperado ${expLen}d)`;
+      triggerHeroFlash('error', cleanCode, msg, null, 0, 0, currentDate, parsed, resolved);
       showToast(`❌ Formato inválido (${cleanCode.length} dígitos). Esperado: ${expLen} dígitos o Modo Prueba.`, 'error');
+      if (typeof ObservedScansManager !== 'undefined') {
+        ObservedScansManager.captureRejectedScan({
+          codigo_barra_leido: cleanCode,
+          codigo_raw: String(barcode || cleanCode),
+          motivo_rechazo: 'formato_invalido',
+          detalle_motivo: msg,
+          parsed,
+          linea_empaque: resolved.zoneName,
+          origen_dispositivo: resolved.deviceLabel,
+          fecha_hora: currentDate.toISOString(),
+          fecha_dia: todayDia,
+          turno
+        });
+      }
       return { status: 'invalid_format', boxId: cleanCode };
     }
 
@@ -5923,16 +6325,46 @@ async function handleBarcodeScanned(barcode, options = {}) {
     // 5. CASO: EMPLEADO DESCONOCIDO
     if (!matchedEmployee) {
       AudioPlayer.playErrorBeep();
-      triggerHeroFlash('error', cleanCode, `Empleado "${parsed.empCode}" no registrado (${resolved.zoneName})`, null, 0, 0, currentDate, parsed, resolved);
-      showToast(`❌ Empleado "${parsed.empCode}" no registrado en ${resolved.zoneName} (Código: ${cleanCode}). Activá el 'Modo Prueba' para aceptar cualquier código.`, 'error');
+      const msg = `Empleado "${parsed.empCode}" no registrado (${resolved.zoneName})`;
+      triggerHeroFlash('error', cleanCode, msg, null, 0, 0, currentDate, parsed, resolved);
+      showToast(`❌ Empleado "${parsed.empCode}" no registrado en ${resolved.zoneName} (Código: ${cleanCode}). Guardado en Observadas.`, 'error');
+      if (typeof ObservedScansManager !== 'undefined') {
+        ObservedScansManager.captureRejectedScan({
+          codigo_barra_leido: cleanCode,
+          codigo_raw: String(barcode || cleanCode),
+          motivo_rechazo: 'empleado_no_registrado',
+          detalle_motivo: msg,
+          parsed,
+          linea_empaque: resolved.zoneName,
+          origen_dispositivo: resolved.deviceLabel,
+          fecha_hora: currentDate.toISOString(),
+          fecha_dia: todayDia,
+          turno
+        });
+      }
       return { status: 'unknown_employee', boxId: cleanCode };
     }
 
     // 6. CASO: EMPLEADO INACTIVO
     if (matchedEmployee.activo === false) {
       AudioPlayer.playErrorBeep();
-      triggerHeroFlash('error', cleanCode, `Empleado inactivo: ${matchedEmployee.nombre_completo}`, matchedEmployee, 0, 0, currentDate, parsed, resolved);
-      showToast(`⚠️ El empleado ${matchedEmployee.nombre_completo} está marcado como INACTIVO.`, 'warning');
+      const msg = `Empleado inactivo: ${matchedEmployee.nombre_completo}`;
+      triggerHeroFlash('error', cleanCode, msg, matchedEmployee, 0, 0, currentDate, parsed, resolved);
+      showToast(`⚠️ El empleado ${matchedEmployee.nombre_completo} está marcado como INACTIVO. Guardado en Observadas.`, 'warning');
+      if (typeof ObservedScansManager !== 'undefined') {
+        ObservedScansManager.captureRejectedScan({
+          codigo_barra_leido: cleanCode,
+          codigo_raw: String(barcode || cleanCode),
+          motivo_rechazo: 'empleado_inactivo',
+          detalle_motivo: msg,
+          parsed,
+          linea_empaque: resolved.zoneName,
+          origen_dispositivo: resolved.deviceLabel,
+          fecha_hora: currentDate.toISOString(),
+          fecha_dia: todayDia,
+          turno
+        });
+      }
       return { status: 'inactive_employee', boxId: cleanCode };
     }
 
@@ -5954,12 +6386,6 @@ async function handleBarcodeScanned(barcode, options = {}) {
     const appliedRate = (matchedEmployee.tarifa_personalizada && matchedEmployee.tarifa_personalizada > 0)
       ? parseFloat(matchedEmployee.tarifa_personalizada)
       : APP_CONFIG.TARIFA_BASE;
-
-    // Determinar turno actual según la hora
-    const currentHour = currentDate.getHours();
-    let turno = 'Mañana';
-    if (currentHour >= 14 && currentHour < 22) turno = 'Tarde';
-    else if (currentHour >= 22 || currentHour < 6) turno = 'Noche';
 
     const newRecord = {
       id: 'scan_' + now + '_' + Math.random().toString(36).substr(2, 5),
@@ -7893,6 +8319,7 @@ function switchTab(targetTabId) {
     'tab-scanner': { title: 'Estación Escáner', subtitle: 'Sistema de Registro de Cajas y Liquidación de Destajo' },
     'tab-waste': { title: 'Control de Descarte', subtitle: 'Registro y auditoría de cajas de descarte manual' },
     'tab-box-history': { title: 'Historial de Cajas', subtitle: 'Listado paginado de cajas registradas con filtros y eliminación (solo administradores)' },
+    'tab-observed': { title: 'Lecturas Observadas', subtitle: 'Lecturas rechazadas resguardadas en Supabase para revisar y reprocesar desde cualquier PC' },
     'tab-dashboard': { title: 'Tablero / Dashboard', subtitle: 'Métricas generales, avances y gráficos de empaque' },
     'tab-employees': { title: 'Padrón de Personal', subtitle: 'Gestión de empacadores y tarifas personalizadas' },
     'tab-labels': { title: 'Etiquetas y Códigos de Barra', subtitle: 'Diseño de etiquetas térmicas por variantes e impresión SCH-TEC' },
@@ -7933,6 +8360,8 @@ function switchTab(targetTabId) {
     if (typeof DescarteManager !== 'undefined') DescarteManager.renderView();
   } else if (targetTabId === 'tab-box-history') {
     if (typeof BoxHistoryManager !== 'undefined') BoxHistoryManager.onTabActivated();
+  } else if (targetTabId === 'tab-observed') {
+    if (typeof ObservedScansManager !== 'undefined') ObservedScansManager.onTabActivated();
   } else if (targetTabId === 'tab-dashboard') {
     DashboardManager.renderView();
   } else if (targetTabId === 'tab-payroll') {
@@ -8393,6 +8822,9 @@ const AuthManager = {
       if (typeof LabelStudio.loadCorrelativosFromSupabase === 'function') {
         LabelStudio.loadCorrelativosFromSupabase();
       }
+    }
+    if (typeof ObservedScansManager !== 'undefined' && AppState.supabaseClient && AppState.supabaseConnected) {
+      ObservedScansManager.loadFromSupabase({ silent: true });
     }
   },
 
@@ -16465,6 +16897,473 @@ const BoxHistoryManager = {
 window.BoxHistoryManager = BoxHistoryManager;
 
 // ==============================================================================
+// 9D. GESTOR DE LECTURAS OBSERVADAS (SUPERVISIÓN DIRECTA EN SUPABASE, SIN OFFLINE)
+// ==============================================================================
+const ObservedScansManager = {
+  items: [],
+  filterStatus: 'pendiente',
+  searchText: '',
+  _inFlightCodes: new Set(),
+  _isLoading: false,
+  _isReprocessingAll: false,
+  initialized: false,
+
+  MOTIVO_LABELS: {
+    empleado_no_registrado: 'Empleado no registrado',
+    empleado_inactivo: 'Empleado inactivo',
+    calidad_invalida: 'Calidad inválida',
+    calibre_invalido: 'Calibre inválido',
+    formato_invalido: 'Formato inválido',
+    prefijo_desconocido: 'Prefijo desconocido',
+    error_registro: 'Error de registro'
+  },
+
+  init() {
+    if (this.initialized) return;
+    this.initialized = true;
+
+    const statusSel = document.getElementById('observedFilterStatus');
+    const searchInput = document.getElementById('observedSearchInput');
+    const btnRefresh = document.getElementById('btnObservedRefresh');
+    const btnReprocessAll = document.getElementById('btnObservedReprocessAll');
+    const tbody = document.getElementById('observedTableBody');
+
+    if (statusSel) {
+      statusSel.value = this.filterStatus;
+      statusSel.addEventListener('change', () => {
+        this.filterStatus = statusSel.value;
+        this.renderTable();
+      });
+    }
+    if (searchInput) {
+      searchInput.addEventListener('input', () => {
+        this.searchText = searchInput.value.trim();
+        this.renderTable();
+      });
+    }
+    if (btnRefresh) {
+      btnRefresh.addEventListener('click', () => this.loadFromSupabase());
+    }
+    if (btnReprocessAll) {
+      btnReprocessAll.addEventListener('click', () => this.reprocessAllPending());
+    }
+    if (tbody && !tbody.dataset.obsDelegated) {
+      tbody.dataset.obsDelegated = '1';
+      tbody.addEventListener('click', (ev) => {
+        const addBtn = ev.target.closest('.btn-obs-add-emp');
+        if (addBtn) {
+          this.openCreateEmployeeForCode(addBtn.dataset.empCode || '');
+          return;
+        }
+        const repBtn = ev.target.closest('.btn-obs-reprocess');
+        if (repBtn) {
+          this.reprocessSingleWithFeedback(repBtn.dataset.obsId);
+          return;
+        }
+        const discBtn = ev.target.closest('.btn-obs-discard');
+        if (discBtn) {
+          this.discardById(discBtn.dataset.obsId);
+        }
+      });
+    }
+  },
+
+  onTabActivated() {
+    this.loadFromSupabase();
+    this.renderTable();
+  },
+
+  canManage() {
+    const rol = AppState.currentUser && AppState.currentUser.rol;
+    return rol === 'Administrador' || rol === 'Admin Escáneres';
+  },
+
+  async captureRejectedScan(details = {}) {
+    const cleanCode = String(details.codigo_barra_leido || '').trim().replace(/[^0-9a-zA-Z]/g, '').toUpperCase();
+    if (!cleanCode) return { inserted: false, reason: 'empty_code' };
+
+    if (!AppState.supabaseConnected || !AppState.supabaseClient) {
+      showToast('Sin conexión a Supabase: no se pudo guardar la lectura observada en la nube.', 'warning');
+      return { inserted: false, reason: 'offline' };
+    }
+
+    if (this._inFlightCodes.has(cleanCode)) {
+      return { inserted: false, reason: 'in_flight' };
+    }
+    this._inFlightCodes.add(cleanCode);
+
+    const parsed = details.parsed || {};
+    const nowDate = details.fecha_hora ? new Date(details.fecha_hora) : new Date();
+    const fechaDia = details.fecha_dia || getLocalDateString(nowDate);
+    let turno = details.turno;
+    if (!turno) {
+      const h = nowDate.getHours();
+      turno = (h >= 6 && h < 14) ? 'Mañana' : (h >= 14 && h < 22 ? 'Tarde' : 'Noche');
+    }
+
+    try {
+      const { data, error } = await AppState.supabaseClient.rpc('registrar_escaneo_observado', {
+        p_codigo_barra_leido: cleanCode,
+        p_codigo_raw: details.codigo_raw || cleanCode,
+        p_motivo_rechazo: details.motivo_rechazo || 'error_validacion',
+        p_detalle_motivo: details.detalle_motivo || '',
+        p_codigo_empleado_extraido: parsed.empCode || details.codigo_empleado_extraido || null,
+        p_codigo_calidad: parsed.barcodeQualityCode || parsed.qualityCode || details.codigo_calidad || null,
+        p_calibre: parsed.calibreCode || details.calibre || null,
+        p_numero_correlativo: parsed.correlativo || details.numero_correlativo || null,
+        p_linea_empaque: details.linea_empaque || APP_CONFIG.LINEA_EMPAQUE || 'Zona 1',
+        p_origen_dispositivo: details.origen_dispositivo || 'Pistola USB',
+        p_fecha_hora: nowDate.toISOString(),
+        p_fecha_dia: fechaDia,
+        p_turno: turno
+      });
+
+      if (error) {
+        console.warn('Error guardando lectura observada en Supabase:', error);
+        return { inserted: false, error };
+      }
+
+      const res = Array.isArray(data) ? data[0] : data;
+      if (res && res.inserted && res.record) {
+        const exists = this.items.some(x => x && x.id === res.record.id);
+        if (!exists) {
+          this.items.unshift(res.record);
+        }
+        this.updatePendingBadge();
+        if (AppState.activeTab === 'tab-observed') {
+          this.renderTable();
+        }
+      }
+      return res || { inserted: false };
+    } catch (err) {
+      console.warn('Excepción guardando lectura observada en Supabase:', err);
+      return { inserted: false, error: err };
+    } finally {
+      this._inFlightCodes.delete(cleanCode);
+    }
+  },
+
+  async loadFromSupabase(options = {}) {
+    if (!AppState.supabaseConnected || !AppState.supabaseClient || this._isLoading) return;
+    this._isLoading = true;
+    try {
+      const { data, error } = await AppState.supabaseClient
+        .from('escaneos_observados')
+        .select('*')
+        .order('fecha_hora', { ascending: false })
+        .limit(500);
+
+      if (error) {
+        if (!options.silent) console.warn('Error cargando escaneos_observados:', error);
+        return;
+      }
+
+      this.items = Array.isArray(data) ? data : [];
+      this.updatePendingBadge();
+      if (AppState.activeTab === 'tab-observed') {
+        this.renderTable();
+      }
+    } finally {
+      this._isLoading = false;
+    }
+  },
+
+  updatePendingBadge() {
+    const pendingCount = (this.items || []).filter(r => r && r.estado === 'pendiente').length;
+    const badge = document.getElementById('navObservedCountBadge');
+    if (badge) {
+      badge.textContent = String(pendingCount);
+      badge.style.display = pendingCount > 0 ? 'inline-flex' : 'none';
+    }
+  },
+
+  openCreateEmployeeForCode(rawEmpCode) {
+    if (!this.canManage()) {
+      showToast('Solo los administradores pueden dar de alta empacadores.', 'error');
+      return;
+    }
+    if (typeof openEditEmployeeModal === 'function') {
+      openEditEmployeeModal(null);
+      const codeInput = document.getElementById('empFormCode');
+      if (codeInput && rawEmpCode) {
+        codeInput.value = normalizeEmployeeCode(rawEmpCode);
+      }
+      const nameInput = document.getElementById('empFormName');
+      if (nameInput) setTimeout(() => nameInput.focus(), 50);
+    }
+  },
+
+  async reprocessSingle(obsId) {
+    if (!AppState.supabaseConnected || !AppState.supabaseClient) {
+      return { ok: false, reason: 'Sin conexión a Supabase' };
+    }
+    const item = (this.items || []).find(r => String(r.id) === String(obsId));
+    if (!item || item.estado !== 'pendiente') {
+      return { ok: false, reason: 'La lectura ya no está pendiente' };
+    }
+
+    const cleanCode = String(item.codigo_barra_leido || '').trim().replace(/[^0-9a-zA-Z]/g, '').toUpperCase();
+    const parsed = parseVeteBarcode(cleanCode);
+    if (!parsed.isValid) {
+      const reason = parsed.invalidQuality
+        ? `Calidad "${parsed.barcodeQualityCode}" sigue sin figurar en el catálogo`
+        : parsed.invalidCalibre
+          ? `Calibre "${parsed.calibreCode}" sigue sin habilitarse`
+          : `Formato inválido (${cleanCode.length} dígitos)`;
+      return { ok: false, reason };
+    }
+
+    const normTarget = normalizeEmployeeCode(parsed.empCode);
+    const matchedEmployee = (AppState.employees || []).find(emp =>
+      normalizeEmployeeCode(emp.codigo_empleado) === normTarget
+    );
+    if (!matchedEmployee) {
+      return { ok: false, reason: `Empacador "${normTarget}" todavía no está registrado` };
+    }
+    if (matchedEmployee.activo === false) {
+      return { ok: false, reason: `Empacador "${matchedEmployee.nombre_completo}" está INACTIVO` };
+    }
+
+    const appliedRate = (matchedEmployee.tarifa_personalizada && matchedEmployee.tarifa_personalizada > 0)
+      ? parseFloat(matchedEmployee.tarifa_personalizada)
+      : APP_CONFIG.TARIFA_BASE;
+
+    const fechaHora = item.fecha_hora || new Date().toISOString();
+    const fechaDia = item.fecha_dia || getLocalDateString(new Date(fechaHora));
+
+    const { data, error } = await AppState.supabaseClient.rpc('registrar_caja_atomica', {
+      p_empleado_id: matchedEmployee.id || null,
+      p_codigo_barra_leido: cleanCode,
+      p_codigo_empleado_extraido: parsed.empCode,
+      p_codigo_calidad: parsed.qualityCode,
+      p_nombre_calidad: parsed.calidadNombre,
+      p_codigo_tipo_caja: parsed.boxTypeCode,
+      p_nombre_tipo_caja: parsed.tipoCajaNombre,
+      p_numero_correlativo: parsed.correlativo || null,
+      p_empleado_nombre_snapshot: matchedEmployee.nombre_completo,
+      p_tarifa_aplicada: appliedRate,
+      p_fecha_hora: fechaHora,
+      p_fecha_dia: fechaDia,
+      p_turno: item.turno || 'Mañana',
+      p_linea_empaque: item.linea_empaque || 'Zona 1',
+      p_origen_dispositivo: item.origen_dispositivo || 'Reprocesado Observadas'
+    });
+
+    if (error) {
+      return { ok: false, reason: error.message || 'Error en Supabase' };
+    }
+
+    const rpcRes = Array.isArray(data) ? data[0] : data;
+    const actor = (AppState.currentUser && AppState.currentUser.username) || 'admin';
+    const nowIso = new Date().toISOString();
+
+    if (rpcRes && rpcRes.inserted) {
+      await AppState.supabaseClient
+        .from('escaneos_observados')
+        .update({
+          estado: 'reprocesada',
+          registro_caja_id: rpcRes.record?.id || null,
+          resuelto_at: nowIso,
+          resuelto_por: actor
+        })
+        .eq('id', item.id);
+      return { ok: true, status: 'reprocesada', record: rpcRes.record };
+    }
+
+    if (rpcRes && rpcRes.reason === 'duplicate_conflict') {
+      await AppState.supabaseClient
+        .from('escaneos_observados')
+        .update({
+          estado: 'descartada',
+          detalle_motivo: `${item.detalle_motivo ? item.detalle_motivo + ' · ' : ''}Ya existía registrada en Historial de Cajas`,
+          resuelto_at: nowIso,
+          resuelto_por: actor
+        })
+        .eq('id', item.id);
+      return { ok: true, status: 'duplicate_existing' };
+    }
+
+    return { ok: false, reason: 'No se pudo insertar en registros_cajas' };
+  },
+
+  async reprocessSingleWithFeedback(obsId) {
+    if (!this.canManage()) {
+      showToast('Solo los administradores pueden reprocesar lecturas.', 'error');
+      return;
+    }
+    const res = await this.reprocessSingle(obsId);
+    if (!res.ok) {
+      showToast(`⚠️ No se pudo reprocesar: ${res.reason}`, 'warning');
+      return;
+    }
+    if (res.status === 'duplicate_existing') {
+      showToast('ℹ️ Esa caja ya estaba registrada en producción; marcada como resuelta.', 'info');
+    } else {
+      showToast('✅ Lectura reprocesada e incorporada al historial de cajas.', 'success');
+    }
+    await DB.loadTodayScans(true);
+    await this.loadFromSupabase();
+  },
+
+  async reprocessAllPending() {
+    if (!this.canManage()) {
+      showToast('Solo los administradores pueden reprocesar lecturas.', 'error');
+      return;
+    }
+    if (this._isReprocessingAll) return;
+    const pending = (this.items || []).filter(r => r && r.estado === 'pendiente');
+    if (pending.length === 0) {
+      showToast('No hay lecturas pendientes para reprocesar.', 'info');
+      return;
+    }
+
+    this._isReprocessingAll = true;
+    let okCount = 0;
+    let dupCount = 0;
+    let failCount = 0;
+    let lastFailReason = '';
+
+    try {
+      for (const item of pending) {
+        const res = await this.reprocessSingle(item.id);
+        if (res.ok && res.status === 'reprocesada') okCount++;
+        else if (res.ok && res.status === 'duplicate_existing') dupCount++;
+        else {
+          failCount++;
+          if (res.reason) lastFailReason = res.reason;
+        }
+      }
+
+      await DB.loadTodayScans(true);
+      await this.loadFromSupabase();
+
+      const parts = [];
+      if (okCount > 0) parts.push(`✅ ${okCount} reprocesada(s)`);
+      if (dupCount > 0) parts.push(`${dupCount} ya registrada(s)`);
+      if (failCount > 0) parts.push(`⚠️ ${failCount} siguen pendientes (${lastFailReason})`);
+      showToast(parts.join(' · ') || 'Sin cambios', okCount > 0 ? 'success' : 'warning');
+    } finally {
+      this._isReprocessingAll = false;
+    }
+  },
+
+  async discardById(obsId) {
+    if (!this.canManage()) {
+      showToast('Solo los administradores pueden descartar lecturas.', 'error');
+      return;
+    }
+    if (!AppState.supabaseConnected || !AppState.supabaseClient) {
+      showToast('Sin conexión a Supabase.', 'error');
+      return;
+    }
+    const actor = (AppState.currentUser && AppState.currentUser.username) || 'admin';
+    const { error } = await AppState.supabaseClient
+      .from('escaneos_observados')
+      .update({
+        estado: 'descartada',
+        resuelto_at: new Date().toISOString(),
+        resuelto_por: actor
+      })
+      .eq('id', obsId);
+
+    if (error) {
+      showToast(`Error descartando lectura: ${error.message}`, 'error');
+      return;
+    }
+    showToast('Lectura observada marcada como descartada.', 'info');
+    await this.loadFromSupabase();
+  },
+
+  renderTable() {
+    const tbody = document.getElementById('observedTableBody');
+    const countEl = document.getElementById('observedTotalCountText');
+    const term = String(this.searchText || '').trim().toLowerCase();
+
+    const filtered = (this.items || []).filter(r => {
+      if (!r) return false;
+      if (this.filterStatus && r.estado !== this.filterStatus) return false;
+      if (term) {
+        const hay = `${r.codigo_barra_leido || ''} ${r.codigo_raw || ''} ${r.codigo_empleado_extraido || ''} ${r.motivo_rechazo || ''} ${r.detalle_motivo || ''} ${r.origen_dispositivo || ''} ${r.linea_empaque || ''}`.toLowerCase();
+        if (!hay.includes(term)) return false;
+      }
+      return true;
+    });
+
+    if (countEl) {
+      countEl.textContent = `${filtered.length} ${filtered.length === 1 ? 'lectura' : 'lecturas'}`;
+    }
+    if (!tbody) return;
+
+    if (filtered.length === 0) {
+      tbody.innerHTML = `
+        <tr>
+          <td colspan="6" class="box-history-empty-cell">
+            <i class="fa-solid fa-circle-check" style="font-size:1.35rem; color:var(--status-success); display:block; margin-bottom:8px;"></i>
+            No hay lecturas observadas para el filtro seleccionado.
+          </td>
+        </tr>
+      `;
+      return;
+    }
+
+    const canEdit = this.canManage();
+    tbody.innerHTML = filtered.map(r => {
+      const dt = r.fecha_hora ? new Date(r.fecha_hora) : null;
+      const dateStr = dt ? dt.toLocaleDateString('es-AR', { day: '2-digit', month: '2-digit', year: '2-digit' }) : (r.fecha_dia || '-');
+      const timeStr = dt ? dt.toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit', second: '2-digit' }) : '';
+      const reasonTitle = this.MOTIVO_LABELS[r.motivo_rechazo] || r.motivo_rechazo || 'Rechazada';
+      const estadoBadge = r.estado === 'pendiente'
+        ? '<span class="ui-badge ui-badge-warning">Pendiente</span>'
+        : r.estado === 'reprocesada'
+          ? '<span class="ui-badge ui-badge-success">Reprocesada</span>'
+          : '<span class="ui-badge ui-badge-neutral">Descartada</span>';
+
+      let actionsHtml = '<span style="color:var(--text-muted); font-size:0.78rem;">—</span>';
+      if (canEdit && r.estado === 'pendiente') {
+        const addEmpBtn = (r.motivo_rechazo === 'empleado_no_registrado' && r.codigo_empleado_extraido)
+          ? `<button type="button" class="btn-secondary btn-sm btn-obs-add-emp" data-emp-code="${escapeHtml(r.codigo_empleado_extraido)}" title="Dar de alta al empacador ${escapeHtml(r.codigo_empleado_extraido)}"><i class="fa-solid fa-user-plus"></i> Alta ${escapeHtml(r.codigo_empleado_extraido)}</button>`
+          : '';
+        actionsHtml = `
+          <div style="display:inline-flex; gap:6px; flex-wrap:wrap; justify-content:flex-end;">
+            ${addEmpBtn}
+            <button type="button" class="btn-primary btn-sm btn-obs-reprocess" data-obs-id="${escapeHtml(r.id)}" title="Reprocesar y enviar al historial de cajas"><i class="fa-solid fa-arrows-rotate"></i> Reprocesar</button>
+            <button type="button" class="btn-action-sm btn-delete-user btn-obs-discard" data-obs-id="${escapeHtml(r.id)}" title="Descartar lectura"><i class="fa-solid fa-xmark"></i></button>
+          </div>
+        `;
+      }
+
+      return `
+        <tr>
+          <td>
+            <div style="font-weight:700;">${escapeHtml(dateStr)}</div>
+            <div style="font-size:0.78rem; color:var(--text-muted); font-family:var(--font-mono);">${escapeHtml(timeStr)}</div>
+          </td>
+          <td>
+            <div style="font-family:var(--font-mono); font-weight:800; color:var(--accent-primary);">${escapeHtml(r.codigo_barra_leido || '-')}</div>
+            <div style="font-size:0.76rem; color:var(--text-muted);">
+              ${r.codigo_empleado_extraido ? `Emp: ${escapeHtml(r.codigo_empleado_extraido)}` : ''}
+              ${r.numero_correlativo ? ` · #${escapeHtml(r.numero_correlativo)}` : ''}
+            </div>
+          </td>
+          <td>
+            <div style="font-weight:700; color:#fbbf24;">${escapeHtml(reasonTitle)}</div>
+            <div style="font-size:0.76rem; color:var(--text-muted);">${escapeHtml(r.detalle_motivo || '')}</div>
+          </td>
+          <td>
+            <div style="font-weight:600;">${escapeHtml(r.linea_empaque || '-')} · ${escapeHtml(r.turno || '-')}</div>
+            <div style="font-size:0.76rem; color:var(--text-muted);">${escapeHtml(r.origen_dispositivo || '-')}</div>
+          </td>
+          <td>${estadoBadge}</td>
+          <td class="text-right">${actionsHtml}</td>
+        </tr>
+      `;
+    }).join('');
+  }
+};
+
+window.ObservedScansManager = ObservedScansManager;
+
+// ==============================================================================
 // 10. INICIALIZACIÓN DE EVENTOS Y FORMULARIOS
 // ==============================================================================
 function initializeApp() {
@@ -16530,8 +17429,13 @@ function initializeApp() {
   const btnOpenCam = document.getElementById('btnOpenMobileCamera');
   if (btnOpenCam) {
     btnOpenCam.addEventListener('click', () => {
-      MobileCameraScanner.open();
+      MobileCameraScanner.open({ mode: 'scan' });
     });
+  }
+
+  // Botón de consulta de código con cámara (solo lectura, no registra)
+  if (typeof CodeLookupManager !== 'undefined') {
+    CodeLookupManager.init();
   }
 
   // Controles del modal de cámara
@@ -16966,6 +17870,11 @@ function initializeApp() {
   // 12C-1. Inicializar Historial de Cajas (Solo Administradores, paginado de 12 en 12)
   if (typeof BoxHistoryManager !== 'undefined') {
     BoxHistoryManager.init();
+  }
+
+  // 12C-1B. Inicializar Bandeja de Lecturas Observadas (Supabase directo, sin offline)
+  if (typeof ObservedScansManager !== 'undefined') {
+    ObservedScansManager.init();
   }
 
   // 12C-2. Inicializar Diseñador de Etiquetas e Impresión Térmica

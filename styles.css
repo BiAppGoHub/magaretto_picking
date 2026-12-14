@@ -8724,3 +8724,179 @@ body.dark-theme .live-scanner-chip.zone-3 {
     justify-content: center;
   }
 }
+
+/* ==============================================================================
+   CONSULTA DE CÓDIGO POR CÁMARA (SOLO LECTURA)
+   ============================================================================== */
+.btn-lookup-code-compact {
+  background: var(--status-info-bg);
+  color: var(--status-info);
+  border-color: rgba(37, 99, 235, 0.35);
+}
+
+.btn-lookup-code-compact:hover {
+  background: var(--status-info);
+  color: #FFFFFF;
+}
+
+.code-lookup-dialog {
+  max-width: 560px;
+  width: 94vw;
+}
+
+.code-lookup-body {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.code-lookup-manual-form {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.code-lookup-manual-form .form-control {
+  flex: 1 1 200px;
+  height: 38px;
+  font-family: var(--font-mono);
+  font-weight: 600;
+}
+
+.code-lookup-placeholder {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 28px 16px;
+  border-radius: var(--radius-md);
+  border: 1px dashed var(--border-color);
+  color: var(--text-muted);
+  text-align: center;
+  font-size: 0.9rem;
+}
+
+.code-lookup-placeholder i {
+  font-size: 1.8rem;
+  opacity: 0.65;
+}
+
+.code-lookup-status-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 14px 16px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-color);
+}
+
+.code-lookup-status-card.is-passed {
+  background: var(--status-success-bg);
+  border-color: rgba(5, 150, 105, 0.35);
+}
+
+.code-lookup-status-card.is-not-passed {
+  background: var(--status-info-bg);
+  border-color: rgba(37, 99, 235, 0.3);
+}
+
+.code-lookup-status-icon {
+  font-size: 1.5rem;
+  line-height: 1;
+  margin-top: 2px;
+}
+
+.code-lookup-status-card.is-passed .code-lookup-status-icon {
+  color: var(--status-success);
+}
+
+.code-lookup-status-card.is-not-passed .code-lookup-status-icon {
+  color: var(--status-info);
+}
+
+.code-lookup-status-title {
+  font-weight: 700;
+  font-size: 1rem;
+  color: var(--text-primary);
+}
+
+.code-lookup-status-desc {
+  font-size: 0.85rem;
+  color: var(--text-secondary);
+  margin-top: 3px;
+}
+
+.code-lookup-details-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.code-lookup-detail-item {
+  background: var(--bg-secondary);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  padding: 10px 12px;
+}
+
+.code-lookup-detail-label {
+  font-size: 0.72rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-muted);
+}
+
+.code-lookup-detail-val {
+  font-size: 0.92rem;
+  font-weight: 600;
+  color: var(--text-primary);
+  margin-top: 2px;
+  word-break: break-word;
+}
+
+.code-lookup-detail-val.mono {
+  font-family: var(--font-mono);
+  color: var(--accent-primary);
+}
+
+.code-lookup-history-list {
+  margin-top: 12px;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+}
+
+.code-lookup-history-header {
+  padding: 8px 12px;
+  background: var(--bg-secondary);
+  font-size: 0.78rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-secondary);
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.code-lookup-history-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 12px;
+  font-size: 0.83rem;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.code-lookup-history-row:last-child {
+  border-bottom: none;
+}
+
+@media (max-width: 520px) {
+  .code-lookup-details-grid {
+    grid-template-columns: 1fr;
+  }
+}

@@ -317,6 +317,117 @@ $$;
 
 GRANT EXECUTE ON FUNCTION public.reservar_correlativos_etiqueta(TEXT, INTEGER) TO anon, authenticated;
 
+-- 8C. BANDEJA EN SUPABASE PARA LECTURAS RECHAZADAS / OBSERVADAS (SIN OFFLINE)
+CREATE TABLE IF NOT EXISTS public.escaneos_observados (
+  id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+  codigo_barra_leido VARCHAR(64) NOT NULL,
+  codigo_raw TEXT,
+  motivo_rechazo TEXT NOT NULL,
+  detalle_motivo TEXT,
+  codigo_empleado_extraido VARCHAR(12),
+  codigo_calidad VARCHAR(20),
+  calibre VARCHAR(12),
+  numero_correlativo VARCHAR(12),
+  linea_empaque TEXT DEFAULT 'Zona 1',
+  origen_dispositivo TEXT DEFAULT 'Pistola USB',
+  fecha_hora TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  fecha_dia DATE NOT NULL DEFAULT CURRENT_DATE,
+  turno TEXT DEFAULT 'Mañana',
+  estado TEXT NOT NULL DEFAULT 'pendiente' CHECK (estado IN ('pendiente', 'reprocesada', 'descartada')),
+  registro_caja_id UUID REFERENCES public.registros_cajas(id) ON DELETE SET NULL,
+  resuelto_at TIMESTAMPTZ,
+  resuelto_por TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS uq_escaneos_observados_pendiente_code
+ON public.escaneos_observados (codigo_barra_leido)
+WHERE estado = 'pendiente';
+
+CREATE INDEX IF NOT EXISTS idx_escaneos_observados_estado_fecha
+ON public.escaneos_observados (estado, fecha_hora DESC);
+
+ALTER TABLE public.escaneos_observados ENABLE ROW LEVEL SECURITY;
+
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_policies
+    WHERE schemaname = 'public' AND tablename = 'escaneos_observados' AND policyname = 'escaneos_observados_all'
+  ) THEN
+    CREATE POLICY escaneos_observados_all
+      ON public.escaneos_observados
+      FOR ALL
+      TO anon, authenticated
+      USING (TRUE)
+      WITH CHECK (TRUE);
+  END IF;
+END $$;
+
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.escaneos_observados TO anon, authenticated;
+
+CREATE OR REPLACE FUNCTION public.registrar_escaneo_observado(
+  p_codigo_barra_leido TEXT,
+  p_codigo_raw TEXT DEFAULT NULL,
+  p_motivo_rechazo TEXT DEFAULT 'error_validacion',
+  p_detalle_motivo TEXT DEFAULT NULL,
+  p_codigo_empleado_extraido TEXT DEFAULT NULL,
+  p_codigo_calidad TEXT DEFAULT NULL,
+  p_calibre TEXT DEFAULT NULL,
+  p_numero_correlativo TEXT DEFAULT NULL,
+  p_linea_empaque TEXT DEFAULT 'Zona 1',
+  p_origen_dispositivo TEXT DEFAULT 'Pistola USB',
+  p_fecha_hora TIMESTAMPTZ DEFAULT NOW(),
+  p_fecha_dia DATE DEFAULT CURRENT_DATE,
+  p_turno TEXT DEFAULT 'Mañana'
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_code VARCHAR(64);
+  v_row public.escaneos_observados%ROWTYPE;
+BEGIN
+  v_code := LEFT(UPPER(TRIM(COALESCE(p_codigo_barra_leido, ''))), 64);
+  IF v_code = '' THEN
+    RETURN jsonb_build_object('inserted', FALSE, 'reason', 'empty_code', 'record', NULL);
+  END IF;
+
+  INSERT INTO public.escaneos_observados (
+    codigo_barra_leido, codigo_raw, motivo_rechazo, detalle_motivo,
+    codigo_empleado_extraido, codigo_calidad, calibre, numero_correlativo,
+    linea_empaque, origen_dispositivo, fecha_hora, fecha_dia, turno, estado
+  )
+  VALUES (
+    v_code, COALESCE(p_codigo_raw, v_code),
+    COALESCE(NULLIF(TRIM(p_motivo_rechazo), ''), 'error_validacion'), p_detalle_motivo,
+    LEFT(NULLIF(TRIM(COALESCE(p_codigo_empleado_extraido, '')), ''), 12),
+    LEFT(NULLIF(TRIM(COALESCE(p_codigo_calidad, '')), ''), 20),
+    LEFT(NULLIF(TRIM(COALESCE(p_calibre, '')), ''), 12),
+    LEFT(NULLIF(TRIM(COALESCE(p_numero_correlativo, '')), ''), 12),
+    COALESCE(NULLIF(TRIM(COALESCE(p_linea_empaque, '')), ''), 'Zona 1'),
+    COALESCE(NULLIF(TRIM(COALESCE(p_origen_dispositivo, '')), ''), 'Pistola USB'),
+    COALESCE(p_fecha_hora, NOW()), COALESCE(p_fecha_dia, CURRENT_DATE),
+    COALESCE(NULLIF(TRIM(COALESCE(p_turno, '')), ''), 'Mañana'), 'pendiente'
+  )
+  ON CONFLICT (codigo_barra_leido)
+  WHERE estado = 'pendiente'
+  DO NOTHING
+  RETURNING * INTO v_row;
+
+  IF v_row.id IS NOT NULL THEN
+    RETURN jsonb_build_object('inserted', TRUE, 'reason', 'inserted', 'record', to_jsonb(v_row));
+  END IF;
+  RETURN jsonb_build_object('inserted', FALSE, 'reason', 'already_pending', 'record', NULL);
+END;
+$$;
+
+GRANT EXECUTE ON FUNCTION public.registrar_escaneo_observado(
+  TEXT, TEXT, TEXT, TEXT, TEXT, TEXT, TEXT, TEXT, TEXT, TEXT, TIMESTAMPTZ, DATE, TEXT
+) TO anon, authenticated;
+
 -- 9. VISTAS ANALÍTICAS PARA RECURSOS HUMANOS Y PRODUCCIÓN
 CREATE OR REPLACE VIEW public.v_resumen_hoy AS
 SELECT 

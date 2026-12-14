@@ -27,7 +27,7 @@
     (function() {
       try {
         const isSecureOrLocal = window.location.protocol === 'https:' || window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
-        const TARGET_VERSION = 'v3.38.0';
+        const TARGET_VERSION = 'v3.39.0';
         if (localStorage.getItem('magaretto_ui_version') !== TARGET_VERSION) {
           localStorage.setItem('magaretto_ui_version', TARGET_VERSION);
           localStorage.setItem('magaretto_theme', 'dark');
@@ -300,6 +300,15 @@
               <span class="nav-tab-badge" id="navBoxHistoryBadge" style="display:none;">0</span>
             </span>
           </button>
+          <button class="nav-tab" data-tab="tab-observed" data-roles="Administrador,Admin Escáneres,RRHH,Ejecutivo" role="tab" title="Lecturas Observadas">
+            <span class="nav-tab-main">
+              <i class="fa-solid fa-triangle-exclamation"></i>
+              <span class="nav-tab-label">Observadas</span>
+            </span>
+            <span class="nav-tab-side">
+              <span class="nav-tab-badge" id="navObservedCountBadge" style="display:none; background:rgba(245,158,11,0.18); color:#f59e0b; border-color:rgba(245,158,11,0.35);">0</span>
+            </span>
+          </button>
         </div>
 
         <div class="sidebar-group" data-sidebar-group="analisis">
@@ -464,7 +473,7 @@
 
         <!-- Versión Opcional -->
         <div class="sidebar-version">
-          <span>v3.38.0</span>
+          <span>v3.39.0</span>
         </div>
 
         <!-- Botón de Cerrar Sesión -->
@@ -615,6 +624,9 @@
                 >
                 <button type="button" class="btn-camera-scan-compact" id="btnOpenMobileCamera" title="Abrir cámara del celular para escanear código">
                   <i class="fa-solid fa-camera"></i> <span class="btn-cam-text">Cámara</span>
+                </button>
+                <button type="button" class="btn-camera-scan-compact btn-lookup-code-compact" id="btnLookupCodeCamera" title="Consultar código con la cámara (verifica si ya pasó sin registrarlo)">
+                  <i class="fa-solid fa-magnifying-glass"></i> <span class="btn-cam-text">Consultar</span>
                 </button>
                 <button type="button" class="btn-manual-scan-compact" id="btnManualRegisterModal" title="Colocar caja manualmente si la etiqueta está rota">
                   <i class="fa-solid fa-hand"></i> Colocar manualmente
@@ -1226,6 +1238,77 @@
             </div>
           </div>
 
+        </div>
+
+        <!-- ====================================================================
+             TAB LECTURAS OBSERVADAS (SUPERVISIÓN EN SUPABASE SIN OFFLINE)
+             ==================================================================== -->
+        <div class="tab-content" id="tab-observed" style="display:none;">
+          <div class="section-actions-bar">
+            <div class="section-title-group">
+              <h2 class="section-heading">Lecturas Observadas (Sin Registrar)</h2>
+              <p class="section-subheading">Códigos leídos por los escáneres que fueron rechazados por validación y resguardados directamente en Supabase para revisar desde cualquier dispositivo.</p>
+            </div>
+            <div class="section-action-buttons">
+              <button type="button" class="btn-secondary" id="btnObservedRefresh">
+                <i class="fa-solid fa-rotate"></i> Actualizar
+              </button>
+              <button type="button" class="btn-primary" id="btnObservedReprocessAll" data-roles-action="Administrador,Admin Escáneres">
+                <i class="fa-solid fa-arrows-rotate"></i> Reprocesar Pendientes
+              </button>
+            </div>
+          </div>
+
+          <div class="box-history-filters-card">
+            <div class="box-history-search-row">
+              <div class="box-history-search-input-wrap">
+                <i class="fa-solid fa-magnifying-glass"></i>
+                <input
+                  type="text"
+                  id="observedSearchInput"
+                  class="box-history-search-input"
+                  placeholder="Buscar por código de barra, empacador, motivo o escáner..."
+                  autocomplete="off"
+                >
+              </div>
+              <div style="display:flex; align-items:center; gap:0.65rem; flex-wrap:wrap;">
+                <select id="observedFilterStatus" class="filter-select" style="min-width:165px;">
+                  <option value="pendiente">Solo Pendientes</option>
+                  <option value="reprocesada">Reprocesadas</option>
+                  <option value="descartada">Descartadas</option>
+                  <option value="">Todas</option>
+                </select>
+                <div class="box-history-meta-pill">
+                  <i class="fa-solid fa-cloud"></i>
+                  <span id="observedTotalCountText">0 lecturas</span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="side-card side-card-auto box-history-table-card">
+            <div class="table-responsive">
+              <table class="data-table box-history-table" id="observedTable">
+                <thead>
+                  <tr>
+                    <th>Fecha y Hora</th>
+                    <th>Código Leído</th>
+                    <th>Motivo del Rechazo</th>
+                    <th>Línea / Escáner</th>
+                    <th>Estado</th>
+                    <th class="text-right">Acciones</th>
+                  </tr>
+                </thead>
+                <tbody id="observedTableBody">
+                  <tr>
+                    <td colspan="6" class="box-history-empty-cell">
+                      Cargando lecturas observadas desde Supabase...
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
         </div>
 
         <!-- ====================================================================
@@ -4066,8 +4149,8 @@
     <div class="camera-scanner-dialog">
       <div class="camera-scanner-header">
         <div class="camera-header-left">
-          <div class="card-icon-badge"><i class="fa-solid fa-camera"></i></div>
-          <span>Lector de Cámara</span>
+          <div class="card-icon-badge" id="mobileCameraHeaderIcon"><i class="fa-solid fa-camera"></i></div>
+          <span id="mobileCameraTitle">Lector de Cámara</span>
         </div>
         <div class="camera-header-actions">
           <button type="button" class="btn-camera-ctrl" id="btnToggleTorch" title="Linterna" style="display:none;">
@@ -4101,7 +4184,7 @@
       <div class="camera-scanner-footer">
         <div class="camera-tip">
           <i class="fa-solid fa-barcode"></i>
-          <span>Apunte al código de barra de la caja</span>
+          <span id="mobileCameraTipText">Apunte al código de barra de la caja</span>
         </div>
         <div class="camera-footer-controls">
           <label class="camera-continuous-toggle" title="Permite escanear varias cajas seguidas sin cerrar la cámara">
@@ -4112,6 +4195,58 @@
             Cerrar
           </button>
         </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ========================================================================
+       MODAL DE CONSULTA DE CÓDIGO (SOLO LECTURA, NO REGISTRA)
+       ======================================================================== -->
+  <div class="modal-backdrop" id="codeLookupModal" style="display:none;" role="dialog" aria-modal="true" aria-labelledby="codeLookupModalTitle">
+    <div class="modal-dialog code-lookup-dialog">
+      <div class="modal-header">
+        <div class="modal-title-group">
+          <div class="card-icon-badge badge-info"><i class="fa-solid fa-magnifying-glass"></i></div>
+          <div>
+            <h3 id="codeLookupModalTitle">Consulta de Código</h3>
+            <p class="modal-subtitle">Solo lectura: verifica estado e información sin registrar la caja.</p>
+          </div>
+        </div>
+        <button type="button" class="modal-close-btn" id="btnCloseCodeLookupModal" title="Cerrar">
+          <i class="fa-solid fa-xmark"></i>
+        </button>
+      </div>
+
+      <div class="modal-body code-lookup-body">
+        <form id="codeLookupManualForm" class="code-lookup-manual-form" onsubmit="return false;">
+          <input
+            type="text"
+            id="codeLookupManualInput"
+            class="form-control"
+            placeholder="Código de barra leído o ingrese uno manualmente..."
+            autocomplete="off"
+          >
+          <button type="submit" class="btn-secondary btn-sm" id="btnCodeLookupManualSearch" title="Buscar código">
+            <i class="fa-solid fa-search"></i> Buscar
+          </button>
+          <button type="button" class="btn-primary btn-sm" id="btnCodeLookupOpenCam" title="Escanear otro código con la cámara">
+            <i class="fa-solid fa-camera"></i> Cámara
+          </button>
+        </form>
+
+        <div id="codeLookupResultContainer" class="code-lookup-result">
+          <div class="code-lookup-placeholder">
+            <i class="fa-solid fa-barcode"></i>
+            <span>Apunte la cámara o ingrese un código para consultar su estado.</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="modal-footer">
+        <button type="button" class="btn-secondary" id="btnCancelCodeLookupModal">Cerrar</button>
+        <button type="button" class="btn-primary" id="btnCodeLookupScanAnother">
+          <i class="fa-solid fa-camera"></i> Consultar otro con cámara
+        </button>
       </div>
     </div>
   </div>
@@ -4915,6 +5050,6 @@
 
   <!-- Script de la Aplicación -->
   <script src="labels.js?v=1.0.13"></script>
-  <script src="app.js?v=3.39.0"></script>
+  <script src="app.js?v=3.40.0"></script>
 </body>
 </html>
