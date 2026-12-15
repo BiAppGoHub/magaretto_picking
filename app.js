@@ -5105,9 +5105,24 @@ window.CodeLookupManager = CodeLookupManager;
 class DatabaseEngine {
   constructor() {
     this._pendingCloudScans = new Map();
+    this._empLookupPromises = new Map();
+    this._missingEmpCache = new Map();
+    this._lastEmployeesFingerprint = '';
+    this._realtimeChannel = null;
+    this._realtimeRetryTimer = null;
     this.initSupabaseClient();
     this.initIndexedDb();
     this.startSyncWorker();
+    if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+      window.addEventListener('online', () => {
+        if (!AppState.supabaseConnected) {
+          this.testConnection();
+        } else {
+          this.loadLocalEmployees({ onlyIfChanged: true });
+          this.setupRealtimeSubscriptions();
+        }
+      });
+    }
   }
 
   initSupabaseClient() {
@@ -5241,18 +5256,67 @@ class DatabaseEngine {
     };
   }
 
-  async loadLocalEmployees() {
+  buildEmployeesFingerprint(list) {
+    if (!Array.isArray(list)) return '';
+    return list.map(e =>
+      `${e?.id || ''}:${e?.codigo_empleado || ''}:${e?.activo !== false ? 1 : 0}:${e?.nombre_completo || ''}:${e?.tarifa_personalizada ?? ''}`
+    ).join('|');
+  }
+
+  matchEmployeeInList(list, targetEmpCode, cleanCode = '', isConfigurableFormat = true) {
+    if (!Array.isArray(list) || list.length === 0) return null;
+    const targetNorm = String(targetEmpCode || '').trim().toUpperCase();
+    const targetDigits = targetNorm.replace(/\D/g, '');
+
+    let matched = list.find(emp => {
+      if (!emp) return false;
+      const empCodeNorm = String(emp.codigo_empleado || '').trim().toUpperCase();
+      const empDigits = empCodeNorm.replace(/\D/g, '');
+      return empCodeNorm === targetNorm ||
+             empCodeNorm === `BAC-${targetNorm}` ||
+             (empDigits && targetDigits && empDigits.padStart(4, '0') === targetDigits.padStart(4, '0')) ||
+             (emp.nombre_completo && targetNorm && emp.nombre_completo.toUpperCase().includes(targetNorm));
+    });
+
+    if (!matched && !isConfigurableFormat && cleanCode && targetNorm) {
+      const upperClean = String(cleanCode).toUpperCase();
+      matched = list.find(emp =>
+        emp && (
+          upperClean.startsWith(String(emp.codigo_empleado || '').toUpperCase()) ||
+          String(emp.codigo_empleado || '').toUpperCase().startsWith(targetNorm)
+        )
+      ) || null;
+    }
+    return matched || null;
+  }
+
+  async loadLocalEmployees(options = {}) {
     // Intentar primero desde Supabase
-    if (AppState.supabaseConnected && AppState.supabaseClient) {
+    if (AppState.supabaseClient && (AppState.supabaseConnected || options.forceCloud)) {
       try {
         const { data, error } = await AppState.supabaseClient
           .from('empleados')
           .select('*')
           .order('nombre_completo', { ascending: true });
 
-        if (!error && data && data.length > 0) {
+        if (!error && Array.isArray(data) && data.length > 0) {
+          AppState.supabaseConnected = true;
+          const nextFp = this.buildEmployeesFingerprint(data);
           AppState.employees = data;
           this.saveEmployeesToLocalStorage(data);
+
+          if (this._missingEmpCache && this._missingEmpCache.size > 0) {
+            data.forEach(emp => {
+              const norm = normalizeEmployeeCode(emp.codigo_empleado);
+              if (norm) this._missingEmpCache.delete(norm);
+            });
+          }
+
+          if (options.onlyIfChanged && nextFp === this._lastEmployeesFingerprint) {
+            return false;
+          }
+          this._lastEmployeesFingerprint = nextFp;
+
           renderEmployeesTable();
           populateEmployeeSelects();
           renderEmployeeAccumulatedList();
@@ -5262,12 +5326,16 @@ class DatabaseEngine {
             LabelStudio.refreshVariantSelectors();
             LabelStudio.generateBatch();
           }
-          return;
+          return true;
         }
       } catch (e) {
-        console.warn('Error cargando empleados desde Supabase, usando respaldo local:', e);
+        if (!options.onlyIfChanged) {
+          console.warn('Error cargando empleados desde Supabase, usando respaldo local:', e);
+        }
       }
     }
+
+    if (options.onlyIfChanged) return false;
 
     // Respaldo desde LocalStorage / Fallback
     const cached = localStorage.getItem('vete_cached_employees');
@@ -5281,6 +5349,7 @@ class DatabaseEngine {
       AppState.employees = INITIAL_FALLBACK_EMPLOYEES;
       this.saveEmployeesToLocalStorage(INITIAL_FALLBACK_EMPLOYEES);
     }
+    this._lastEmployeesFingerprint = this.buildEmployeesFingerprint(AppState.employees);
     renderEmployeesTable();
     populateEmployeeSelects();
     renderEmployeeAccumulatedList();
@@ -5290,69 +5359,131 @@ class DatabaseEngine {
       LabelStudio.refreshVariantSelectors();
       LabelStudio.generateBatch();
     }
+    return false;
+  }
+
+  async findOrFetchEmployeeByCode(rawEmpCode, cleanCode = '', isConfigurableFormat = true) {
+    const syncHit = this.matchEmployeeInList(AppState.employees, rawEmpCode, cleanCode, isConfigurableFormat);
+    if (syncHit) return syncHit;
+
+    if (!AppState.supabaseClient || (!AppState.supabaseConnected && typeof navigator !== 'undefined' && navigator.onLine === false)) {
+      return null;
+    }
+
+    const normKey = normalizeEmployeeCode(rawEmpCode);
+    if (!normKey) return null;
+
+    const lastMissTs = this._missingEmpCache.get(normKey);
+    if (lastMissTs && (Date.now() - lastMissTs) < 8000) {
+      return null;
+    }
+
+    if (!this._empLookupPromises.has(normKey)) {
+      const lookupPromise = (async () => {
+        try {
+          await this.loadLocalEmployees({ forceCloud: true, onlyIfChanged: true });
+          const refreshedHit = this.matchEmployeeInList(AppState.employees, rawEmpCode, cleanCode, isConfigurableFormat);
+          if (refreshedHit) {
+            this._missingEmpCache.delete(normKey);
+            return refreshedHit;
+          }
+          this._missingEmpCache.set(normKey, Date.now());
+          return null;
+        } catch (err) {
+          console.warn('Error consultando empacador en Supabase:', err);
+          return null;
+        } finally {
+          this._empLookupPromises.delete(normKey);
+        }
+      })();
+      this._empLookupPromises.set(normKey, lookupPromise);
+    }
+
+    return this._empLookupPromises.get(normKey);
   }
 
   saveEmployeesToLocalStorage(emps) {
-    localStorage.setItem('vete_cached_employees', JSON.stringify(emps));
+    const cleanList = Array.isArray(emps)
+      ? emps.filter(e => e && e.id && !String(e.id).startsWith('local_'))
+      : [];
+    localStorage.setItem('vete_cached_employees', JSON.stringify(cleanList));
   }
 
   async saveEmployee(employeeData) {
-    // Si tiene ID, es actualización, si no, es inserción
-    if (AppState.supabaseConnected && AppState.supabaseClient) {
-      try {
-        if (employeeData.id) {
-          const { error } = await AppState.supabaseClient
-            .from('empleados')
-            .update({
-              codigo_empleado: employeeData.codigo_empleado,
-              nombre_completo: employeeData.nombre_completo,
-              dni_rut: employeeData.dni_rut,
-              telefono: employeeData.telefono,
-              tarifa_personalizada: employeeData.tarifa_personalizada,
-              activo: employeeData.activo,
-              updated_at: new Date().toISOString()
-            })
-            .eq('id', employeeData.id);
-          if (error) throw error;
-        } else {
-          const { data, error } = await AppState.supabaseClient
-            .from('empleados')
-            .insert([{
-              codigo_empleado: employeeData.codigo_empleado,
-              nombre_completo: employeeData.nombre_completo,
-              dni_rut: employeeData.dni_rut,
-              telefono: employeeData.telefono,
-              tarifa_personalizada: employeeData.tarifa_personalizada,
-              activo: employeeData.activo
-            }])
-            .select();
-          if (error) throw error;
-          if (data && data[0]) employeeData.id = data[0].id;
-        }
-      } catch (err) {
-        console.error('Error guardando empleado en Supabase:', err);
-        if (err && (err.code === '23505' || String(err.message || '').toLowerCase().includes('duplicate'))) {
-          showToast(`El código ${employeeData.codigo_empleado} ya existe en la base de datos.`, 'error');
-          return false;
-        }
-        showToast('Guardado localmente (Supabase error: ' + err.message + ')', 'warning');
-      }
+    if (!AppState.supabaseClient) {
+      showToast('❌ No hay conexión con Supabase: no se guardó el empacador. Verificá tu red y reintentá.', 'error');
+      return false;
     }
 
-    // Guardar localmente
-    const existingIndex = employeeData.id
-      ? AppState.employees.findIndex(e => e.id === employeeData.id)
-      : AppState.employees.findIndex(e => e.codigo_empleado === employeeData.codigo_empleado);
-    if (existingIndex >= 0) {
-      AppState.employees[existingIndex] = employeeData;
-    } else {
-      if (!employeeData.id) employeeData.id = 'local_' + Date.now();
-      AppState.employees.push(employeeData);
+    const normalizedCode = normalizeEmployeeCode(employeeData.codigo_empleado);
+    employeeData.codigo_empleado = normalizedCode;
+    const isExistingCloudId = Boolean(employeeData.id && !String(employeeData.id).startsWith('local_'));
+
+    try {
+      if (isExistingCloudId) {
+        const { error } = await AppState.supabaseClient
+          .from('empleados')
+          .update({
+            codigo_empleado: normalizedCode,
+            nombre_completo: employeeData.nombre_completo,
+            dni_rut: employeeData.dni_rut,
+            telefono: employeeData.telefono,
+            tarifa_personalizada: employeeData.tarifa_personalizada,
+            activo: employeeData.activo,
+            updated_at: new Date().toISOString()
+          })
+          .eq('id', employeeData.id);
+        if (error) throw error;
+      } else {
+        const { data, error } = await AppState.supabaseClient
+          .from('empleados')
+          .insert([{
+            codigo_empleado: normalizedCode,
+            nombre_completo: employeeData.nombre_completo,
+            dni_rut: employeeData.dni_rut,
+            telefono: employeeData.telefono,
+            tarifa_personalizada: employeeData.tarifa_personalizada,
+            activo: employeeData.activo
+          }])
+          .select();
+        if (error) throw error;
+        if (!data || !data[0] || !data[0].id) {
+          throw new Error('Supabase no devolvió el registro creado');
+        }
+        employeeData.id = data[0].id;
+      }
+      AppState.supabaseConnected = true;
+    } catch (err) {
+      console.error('Error guardando empleado en Supabase:', err);
+      if (err && (err.code === '23505' || String(err.message || '').toLowerCase().includes('duplicate'))) {
+        showToast(`El código ${normalizedCode} ya existe en la base de datos.`, 'error');
+        return false;
+      }
+      showToast(`❌ No se guardó en la nube (error Supabase: ${err.message || 'sin conexión'}). Reintentá para no perder el alta.`, 'error');
+      return false;
     }
+
+    // Actualizar memoria y caché local únicamente tras confirmación real en Supabase
+    this._missingEmpCache.delete(normalizedCode);
+    const cleanEmployees = (AppState.employees || []).filter(e => e && !String(e.id || '').startsWith('local_'));
+    const existingIndex = cleanEmployees.findIndex(e => String(e.id) === String(employeeData.id) || normalizeEmployeeCode(e.codigo_empleado) === normalizedCode);
+    if (existingIndex >= 0) {
+      cleanEmployees[existingIndex] = employeeData;
+    } else {
+      cleanEmployees.push(employeeData);
+    }
+    AppState.employees = cleanEmployees;
+    this._lastEmployeesFingerprint = this.buildEmployeesFingerprint(AppState.employees);
 
     this.saveEmployeesToLocalStorage(AppState.employees);
     renderEmployeesTable();
     populateEmployeeSelects();
+    if (typeof DescarteManager !== 'undefined') DescarteManager.populateEmployees();
+    if (typeof DashboardManager !== 'undefined') DashboardManager.populateEmployeeFilter();
+    if (typeof LabelStudio !== 'undefined' && LabelStudio.initialized) {
+      LabelStudio.refreshVariantSelectors();
+      LabelStudio.generateBatch();
+    }
     return true;
   }
 
@@ -5731,8 +5862,9 @@ class DatabaseEngine {
         await this.loadTodayScans(false);
         // 3. Sincronizar el envase activo de la jornada si fue cambiado en otro dispositivo
         await PackingOptions.loadFromSupabase();
-        // 4. Cada ~9 segundos refrescar estado de escáneres y parámetros operativos desde Supabase
+        // 4. Cada ~9 segundos refrescar padrón de empacadores (si cambió), estado de escáneres y parámetros
         if (this._syncTickCount % 3 === 0) {
+          await this.loadLocalEmployees({ onlyIfChanged: true });
           if (typeof MultiZoneScannerManager !== 'undefined') {
             await MultiZoneScannerManager.loadFromSupabase();
           }
@@ -5924,8 +6056,26 @@ class DatabaseEngine {
         )
         .subscribe((status) => {
           console.log('📡 Supabase Realtime Channel Status:', status);
+          if (status === 'SUBSCRIBED') {
+            this.loadLocalEmployees({ onlyIfChanged: true });
+            if (typeof ObservedScansManager !== 'undefined') {
+              ObservedScansManager.loadFromSupabase({ silent: true });
+            }
+          } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') {
+            this._realtimeSubscribed = false;
+            if (this._realtimeChannel && AppState.supabaseClient && typeof AppState.supabaseClient.removeChannel === 'function') {
+              try { AppState.supabaseClient.removeChannel(this._realtimeChannel); } catch (_) {}
+            }
+            this._realtimeChannel = null;
+            if (this._realtimeRetryTimer) clearTimeout(this._realtimeRetryTimer);
+            this._realtimeRetryTimer = setTimeout(() => {
+              this.setupRealtimeSubscriptions();
+            }, 5000);
+          }
         });
+      this._realtimeChannel = channel;
     } catch (e) {
+      this._realtimeSubscribed = false;
       console.warn('Realtime subscription error:', e);
     }
   }
@@ -6306,25 +6456,28 @@ async function handleBarcodeScanned(barcode, options = {}) {
       return { status: 'invalid_format', boxId: cleanCode };
     }
 
-    // 3. IDENTIFICAR AL EMPLEADO ASOCIADO (4 dígitos configurables)
-    let matchedEmployee = AppState.employees.find(emp => {
-      const empCodeNorm = String(emp.codigo_empleado || '').trim().toUpperCase();
-      const targetNorm = String(parsed.empCode || '').trim().toUpperCase();
-      const targetDigits = targetNorm.replace(/\D/g, '');
-      const empDigits = empCodeNorm.replace(/\D/g, '');
-      return empCodeNorm === targetNorm || 
-             empCodeNorm === `BAC-${targetNorm}` ||
-             (empDigits && targetDigits && empDigits.padStart(4, '0') === targetDigits.padStart(4, '0')) ||
-             (emp.nombre_completo && emp.nombre_completo.toUpperCase().includes(targetNorm));
-    });
-
-    // Fallback de búsqueda amplia solo si no tiene formato estructurado exacto
-    if (!matchedEmployee && !parsed.isConfigurableFormat) {
-      matchedEmployee = AppState.employees.find(emp => 
-        cleanCode.toUpperCase().startsWith(String(emp.codigo_empleado).toUpperCase()) ||
-        String(emp.codigo_empleado).toUpperCase().startsWith(parsed.empCode.toUpperCase())
-      );
-    }
+    // 3. IDENTIFICAR AL EMPLEADO ASOCIADO (4 dígitos configurables; si falta en caché local, verificar en Supabase)
+    let matchedEmployee = (typeof DB !== 'undefined' && typeof DB.findOrFetchEmployeeByCode === 'function')
+      ? await DB.findOrFetchEmployeeByCode(parsed.empCode, cleanCode, parsed.isConfigurableFormat)
+      : (() => {
+          let hit = AppState.employees.find(emp => {
+            const empCodeNorm = String(emp.codigo_empleado || '').trim().toUpperCase();
+            const targetNorm = String(parsed.empCode || '').trim().toUpperCase();
+            const targetDigits = targetNorm.replace(/\D/g, '');
+            const empDigits = empCodeNorm.replace(/\D/g, '');
+            return empCodeNorm === targetNorm ||
+                   empCodeNorm === `BAC-${targetNorm}` ||
+                   (empDigits && targetDigits && empDigits.padStart(4, '0') === targetDigits.padStart(4, '0')) ||
+                   (emp.nombre_completo && emp.nombre_completo.toUpperCase().includes(targetNorm));
+          });
+          if (!hit && !parsed.isConfigurableFormat) {
+            hit = AppState.employees.find(emp =>
+              cleanCode.toUpperCase().startsWith(String(emp.codigo_empleado).toUpperCase()) ||
+              String(emp.codigo_empleado).toUpperCase().startsWith(parsed.empCode.toUpperCase())
+            );
+          }
+          return hit || null;
+        })();
 
     // 4. MODO DE PRUEBA: Si no coincide ningún empleado, auto-asignar para aceptar CUALQUIER código
     if (!matchedEmployee && APP_CONFIG.MODO_PRUEBA) {
