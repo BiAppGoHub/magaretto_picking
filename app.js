@@ -61,7 +61,8 @@ const AppState = window.AppState = {
   testMode: localStorage.getItem('magaretto_modo_prueba') === 'true',
   currentUser: null, // Usuario autenticado { username, nombre_completo, rol, activo }
   users: [], // Lista de usuarios del sistema
-  employees: [], // Lista en caché de empleados
+  employees: [], // Lista en caché de empacadores (con código)
+  jornaleros: [], // Lista en caché de jornaleros (sin código)
   todayScans: [], // Escaneos del día de hoy
   recentScans: [], // Últimos escaneos para el stream en vivo y anti-duplicados
   historicalScansMeta: [], // Metadatos ligeros históricos para búsqueda y control de correlativo duplicado
@@ -93,6 +94,14 @@ const AppState = window.AppState = {
 
 function isAdminLikeRole(role) {
   return role === 'Administrador' || role === 'Admin Escáneres';
+}
+
+function isJornalizadoEmployee(emp) {
+  return String(emp?.tipo_personal || 'empacador').trim().toLowerCase() === 'jornalizado';
+}
+
+function getEmployeeTypeLabel(emp) {
+  return isJornalizadoEmployee(emp) ? 'Jornalizado' : 'Empacador';
 }
 
 function canManageScannersRole(role) {
@@ -3190,34 +3199,36 @@ const MultiZoneScannerManager = {
     };
   },
 
+  getPrimaryGalponStation() {
+    const stations = this.remoteStations || {};
+    const now = Date.now();
+    let best = null;
+    Object.values(stations).forEach(st => {
+      if (!st || typeof st !== 'object') return;
+      const connected = Array.isArray(st.connectedIds) ? st.connectedIds.map(Number) : [];
+      const pendingCount = Number(st.pendingCount) || 0;
+      const updatedAt = Number(st.updatedAt) || 0;
+      const ageMs = now - updatedAt;
+      if (ageMs > this.REMOTE_LIVE_TTL_MS) return;
+      if (connected.length === 0 && pendingCount === 0) return;
+
+      const isGalponUser = String(st.userName || '').toLowerCase() === 'galpon';
+      const bestIsGalpon = best ? (String(best.userName || '').toLowerCase() === 'galpon') : false;
+      if (!best || (isGalponUser && !bestIsGalpon) || (isGalponUser === bestIsGalpon && updatedAt > best.updatedAt)) {
+        best = { ...st, connectedIds: connected, pendingCount, updatedAt, ageMs };
+      }
+    });
+    return best;
+  },
+
   getRemoteScannerState(scannerId) {
     const sid = Number(scannerId);
     const myId = this.getStationId();
-    const stations = this.remoteStations || {};
-    const now = Date.now();
-    let bestOnline = null;
-    let bestSaved = null;
-
-    Object.values(stations).forEach(st => {
-      if (!st || st.stationId === myId) return;
-      const connected = Array.isArray(st.connectedIds) ? st.connectedIds.map(Number) : [];
-      const saved = Array.isArray(st.savedIds) ? st.savedIds.map(Number) : [];
-      const updatedAt = Number(st.updatedAt) || 0;
-      const ageMs = now - updatedAt;
-
-      if (connected.includes(sid) && ageMs <= this.REMOTE_LIVE_TTL_MS) {
-        if (!bestOnline || updatedAt > (bestOnline.updatedAt || 0)) {
-          bestOnline = { ...st, updatedAt, ageMs };
-        }
-      } else if (saved.includes(sid) || connected.includes(sid)) {
-        if (!bestSaved || updatedAt > (bestSaved.updatedAt || 0)) {
-          bestSaved = { ...st, updatedAt, ageMs, wasConnected: connected.includes(sid) };
-        }
-      }
-    });
-
-    if (bestOnline) return { state: 'online', station: bestOnline };
-    if (bestSaved) return { state: 'saved', station: bestSaved };
+    const st = this.getPrimaryGalponStation();
+    if (!st || st.stationId === myId) return null;
+    if (st.connectedIds.includes(sid)) {
+      return { state: 'online', station: st };
+    }
     return null;
   },
 
@@ -3238,42 +3249,32 @@ const MultiZoneScannerManager = {
     const chip = document.getElementById('multiZoneRemoteChip');
 
     const myId = this.getStationId();
-    const now = Date.now();
+    const isManager = this.canManageScanners();
     const localConnectedIds = Object.keys(this.serialConnections || {}).map(Number).filter(n => n > 0).sort((a, b) => a - b);
     const localPendingCount = Array.from(this.portSessions.values()).filter(s => !s.closing && !s.identifiedScannerId).length;
-    const localSavedIds = Object.keys(this.config.serialAssignments || {}).map(Number).filter(n => n > 0).sort((a, b) => a - b);
+    const galponStation = this.getPrimaryGalponStation();
     const idToCode = (id) => {
       const def = this.getScannerDef(id);
       return def ? def.code : `E${id}`;
     };
 
-    const otherStations = Object.values(this.remoteStations || {}).filter(st => {
-      if (!st || st.stationId === myId) return false;
-      const cLen = Array.isArray(st.connectedIds) ? st.connectedIds.length : 0;
-      const sLen = Array.isArray(st.savedIds) ? st.savedIds.length : 0;
-      const pLen = Number(st.pendingCount) || 0;
-      return cLen > 0 || sLen > 0 || pLen > 0;
-    }).sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
-
-    let remoteOnlineCount = 0;
-    otherStations.forEach(st => {
-      const c = Array.isArray(st.connectedIds) ? st.connectedIds : [];
-      if (c.length > 0 && (now - (Number(st.updatedAt) || 0)) <= this.REMOTE_LIVE_TTL_MS) {
-        remoteOnlineCount += c.length;
-      }
-    });
-
     if (chip) {
-      const totalDisconnected = Math.max(0, this.TOTAL_SCANNERS - localConnectedIds.length);
-      if (localConnectedIds.length > 0 || localPendingCount > 0) {
-        const remoteBit = remoteOnlineCount > 0 ? ` · ☁️ ${remoteOnlineCount} Otra PC` : '';
-        chip.textContent = `🟢 ${localConnectedIds.length}/12 · 🟡 ${localPendingCount} pend. · 🔴 ${totalDisconnected}${remoteBit}`;
-        chip.classList.add('has-active');
-      } else if (remoteOnlineCount > 0) {
-        chip.textContent = `☁️ ${remoteOnlineCount}/12 conectados (Otra PC)`;
+      if (isManager || localConnectedIds.length > 0 || localPendingCount > 0) {
+        const totalDisconnected = Math.max(0, this.TOTAL_SCANNERS - localConnectedIds.length);
+        if (localConnectedIds.length > 0 || localPendingCount > 0) {
+          const pendBit = localPendingCount > 0 ? ` · 🟡 ${localPendingCount} sin sincr.` : '';
+          chip.textContent = `🟢 ${localConnectedIds.length}/12 en línea${pendBit} · 🔴 ${totalDisconnected}`;
+          chip.classList.add('has-active');
+        } else {
+          chip.textContent = '🔴 0/12 conectados';
+          chip.classList.remove('has-active');
+        }
+      } else if (galponStation) {
+        const pendBit = galponStation.pendingCount > 0 ? ` · 🟡 ${galponStation.pendingCount} sin sincr.` : '';
+        chip.textContent = `🟢 Galpón: ${galponStation.connectedIds.length}/12 en línea${pendBit}`;
         chip.classList.add('has-active');
       } else {
-        chip.textContent = `🔴 0/12 identificados`;
+        chip.textContent = '🔴 Galpón: 0/12 conectados';
         chip.classList.remove('has-active');
       }
     }
@@ -3281,58 +3282,35 @@ const MultiZoneScannerManager = {
     if (!banner || !textEl) return;
 
     const lines = [];
-    if (localConnectedIds.length > 0 || localPendingCount > 0) {
-      const parts = [];
-      if (localConnectedIds.length > 0) {
-        parts.push(`<strong>🟢 ${localConnectedIds.length} identificado(s):</strong> ${localConnectedIds.map(idToCode).join(', ')}`);
+    if (isManager) {
+      if (localConnectedIds.length > 0 || localPendingCount > 0) {
+        const parts = [];
+        parts.push(`<strong>🟢 ${localConnectedIds.length}/12 sincronizados a su línea</strong>${localConnectedIds.length > 0 ? ': ' + localConnectedIds.map(idToCode).join(', ') : ''}`);
+        if (localPendingCount > 0) {
+          parts.push(`<strong>⚠️ ${localPendingCount} puerto(s) USB conectado(s) sin sincronizar a línea</strong> (dispará una caja o elegí su línea abajo)`);
+        }
+        lines.push(`<div class="remote-station-line"><span class="remote-station-badge local-badge">🖥️ PC Galpón</span> ${parts.join(' · ')}</div>`);
+      } else {
+        lines.push('<div class="remote-station-line"><span class="remote-station-badge local-badge">🖥️ PC Galpón</span> <span>🔴 Sin lectores USB conectados en este momento. Hacé clic en <strong>Autorizar USB</strong> o <strong>Reconectar Todos</strong>.</span></div>');
       }
-      if (localPendingCount > 0) {
-        parts.push(`<strong>🟡 ${localPendingCount} pendiente(s) de 1ª lectura</strong>`);
-      }
-      lines.push(
-        `<div class="remote-station-line"><span class="remote-station-badge local-badge">Este equipo</span> ${parts.join(' · ')}</div>`
-      );
-    } else if (localSavedIds.length > 0) {
-      lines.push(
-        `<div class="remote-station-line"><span class="remote-station-badge local-badge">Este equipo</span> ` +
-        `<span>${localSavedIds.length} lector(es) registrados sin conectar (${localSavedIds.map(idToCode).join(', ')})</span></div>`
-      );
+    } else if (galponStation) {
+      const ageTxt = this.formatAgeLabel(galponStation.ageMs);
+      const syncTxt = galponStation.connectedIds.length > 0
+        ? `<strong>🟢 ${galponStation.connectedIds.length}/12 sincronizados (${ageTxt}):</strong> ${galponStation.connectedIds.map(idToCode).join(', ')}`
+        : `<strong>🟡 0/12 sincronizados (${ageTxt})</strong>`;
+      const pendTxt = galponStation.pendingCount > 0
+        ? ` · <strong>⚠️ ${galponStation.pendingCount} puerto(s) USB conectado(s) en el Galpón sin sincronizar a línea</strong>`
+        : '';
+      lines.push(`<div class="remote-station-line"><span class="remote-station-badge">🖥️ Galpón</span> ${syncTxt}${pendTxt}</div>`);
+    } else {
+      lines.push('<div class="remote-station-line"><span class="remote-station-badge">🖥️ Galpón</span> <span>🔴 Sin lectores activos reportados en los últimos minutos.</span></div>');
     }
 
-    let hasRemoteOnline = false;
-    otherStations.forEach(st => {
-      const connected = Array.isArray(st.connectedIds) ? st.connectedIds.map(Number).sort((a, b) => a - b) : [];
-      const saved = Array.isArray(st.savedIds) ? st.savedIds.map(Number).sort((a, b) => a - b) : [];
-      const ageMs = now - (Number(st.updatedAt) || 0);
-      const isLive = connected.length > 0 && ageMs <= this.REMOTE_LIVE_TTL_MS;
-      if (isLive) hasRemoteOnline = true;
-      const ageTxt = this.formatAgeLabel(ageMs);
-      const safeLabel = String(st.stationLabel || 'Otra PC').replace(/[<>&"]/g, '');
-      if (isLive) {
-        lines.push(
-          `<div class="remote-station-line"><span class="remote-station-badge">🖥️ ${safeLabel}</span> ` +
-          `<strong>${connected.length} conectado(s) (${ageTxt}):</strong> ${connected.map(idToCode).join(', ')}</div>`
-        );
-      } else if (saved.length > 0 || connected.length > 0) {
-        const list = connected.length > 0 ? connected : saved;
-        lines.push(
-          `<div class="remote-station-line"><span class="remote-station-badge">🖥️ ${safeLabel}</span> ` +
-          `<span>Último registro (${ageTxt}): ${list.map(idToCode).join(', ')} (guardado/inactivo)</span></div>`
-        );
-      }
-    });
-
-    if (lines.length === 0) {
-      lines.push('<span>☁️ Sincronización con Supabase activa · Todavía no hay escáneres COM vinculados en ningún equipo.</span>');
-    }
-    if (!this.canManageScanners()) {
-      lines.push('<div class="remote-station-line"><span class="remote-station-badge">🔒 Solo lectura</span> <span>Podés ver los escáneres conectados en tiempo real. Solo el rol <strong>Admin Escáneres</strong> puede conectar o desconectar puertos.</span></div>');
-    }
-
+    const activeOnline = isManager ? (localConnectedIds.length > 0 || localPendingCount > 0) : Boolean(galponStation && galponStation.stationId !== myId);
     textEl.innerHTML = lines.join('');
-    banner.classList.toggle('has-remote-online', hasRemoteOnline);
+    banner.classList.toggle('has-remote-online', !isManager && Boolean(galponStation));
     if (dot) {
-      dot.className = 'remote-scanners-status-dot ' + (localConnectedIds.length > 0 ? 'online' : (hasRemoteOnline ? 'remote' : ''));
+      dot.className = 'remote-scanners-status-dot ' + (isManager ? (activeOnline ? 'online' : '') : (galponStation ? 'remote' : ''));
     }
   },
 
@@ -3432,27 +3410,28 @@ const MultiZoneScannerManager = {
 
       const now = Date.now();
       const mergedStations = {};
+      const mySnap = this.canManageScanners() ? this.buildLocalStationSnapshot() : null;
+      const myUserLower = mySnap ? String(mySnap.userName || '').toLowerCase() : '';
       const sourceStations = (existingDoc && existingDoc.stations && typeof existingDoc.stations === 'object')
         ? existingDoc.stations
         : (this.remoteStations || {});
 
+      // Conservar solo estaciones activas recientes y limpiar sesiones viejas duplicadas del Galpón
       Object.entries(sourceStations).forEach(([k, st]) => {
         if (!st || typeof st !== 'object') return;
         const ageMs = now - (Number(st.updatedAt) || 0);
-        const hasAny = (Array.isArray(st.connectedIds) && st.connectedIds.length > 0) ||
-          (Array.isArray(st.savedIds) && st.savedIds.length > 0);
-        // Descartar registros vacíos o con más de 48h sin actividad
-        if (hasAny && ageMs <= 48 * 60 * 60 * 1000) {
+        const stUserLower = String(st.userName || '').toLowerCase();
+        if (mySnap && (k === mySnap.stationId || (myUserLower && stUserLower === myUserLower))) {
+          return;
+        }
+        if (ageMs <= this.REMOTE_LIVE_TTL_MS && ((Array.isArray(st.connectedIds) && st.connectedIds.length > 0) || (Number(st.pendingCount) || 0) > 0)) {
           mergedStations[k] = st;
         }
       });
 
-      if (this.canManageScanners()) {
-        const localSnap = this.buildLocalStationSnapshot();
-        if (localSnap.connectedIds.length > 0 || localSnap.savedIds.length > 0) {
-          mergedStations[localSnap.stationId] = localSnap;
-        } else {
-          delete mergedStations[localSnap.stationId];
+      if (mySnap) {
+        if (mySnap.connectedIds.length > 0 || mySnap.pendingCount > 0 || mySnap.savedIds.length > 0) {
+          mergedStations[mySnap.stationId] = mySnap;
         }
       }
 
@@ -3584,8 +3563,12 @@ const MultiZoneScannerManager = {
   },
 
   renderPendingPortsBar() {
-    const bar = document.getElementById('pendingSerialPortsBar');
-    if (!bar) return;
+    const bars = [
+      document.getElementById('pendingSerialPortsBar'),
+      document.getElementById('pendingSerialPortsBarCfg')
+    ].filter(Boolean);
+    if (bars.length === 0) return;
+
     const pending = [];
     const errors = [];
     this.portSessions.forEach(session => {
@@ -3598,30 +3581,138 @@ const MultiZoneScannerManager = {
     });
 
     if (pending.length === 0 && errors.length === 0) {
-      bar.style.display = 'none';
-      bar.innerHTML = '';
-      bar.classList.remove('has-error');
+      bars.forEach(bar => {
+        bar.style.display = 'none';
+        bar.innerHTML = '';
+        bar.classList.remove('has-error');
+      });
       return;
     }
 
     const fmtPortDesc = (s) => {
       const vid = s.usbVendorId ? `0x${s.usbVendorId.toString(16).toUpperCase()}` : 'USB';
       const pid = s.usbProductId ? `0x${s.usbProductId.toString(16).toUpperCase()}` : 'CDC';
-      const hint = s.tentativeScannerId ? ` → ${this.getScannerDef(s.tentativeScannerId)?.code || s.tentativeScannerId}` : '';
-      return `Puerto #${s.seq} (${vid}:${pid})${hint}`;
+      return `Puerto #${s.seq} (${vid}:${pid})`;
     };
 
+    const buildSlotOptionsHtml = () => {
+      const groups = [
+        { label: 'Línea 1', ids: [1, 2, 3, 4] },
+        { label: 'Línea 2', ids: [5, 6, 7, 8] },
+        { label: 'Línea 3', ids: [9, 10, 11, 12] }
+      ];
+      return '<option value="">— Asignar a línea —</option>' + groups.map(g => {
+        const opts = g.ids.map(id => {
+          const def = this.getScannerDef(id);
+          const busy = Boolean(this.serialConnections[id]);
+          return `<option value="${id}">${escapeHtml(def ? `${def.code} · ${def.shortLoc}` : `E${id}`)}${busy ? ' (🟢 en uso)' : ''}</option>`;
+        }).join('');
+        return `<optgroup label="${escapeHtml(g.label)}">${opts}</optgroup>`;
+      }).join('');
+    };
+
+    const now = Date.now();
+    const canManage = this.canManageScanners();
+    const optionsHtml = buildSlotOptionsHtml();
     const chips = [];
+
     pending.forEach(s => {
-      chips.push(`<span class="pending-serial-chip">🟡 ${escapeHtml(fmtPortDesc(s))} · Esperando prefijo (1L1–3R2)</span>`);
-    });
-    errors.forEach(s => {
-      chips.push(`<span class="pending-serial-chip is-error">⚠️ ${escapeHtml(fmtPortDesc(s))}: ${escapeHtml(s.lastError)}</span>`);
+      const recentlyRead = s.lastReadAt && (now - s.lastReadAt) < 7000;
+      const lastReadHtml = s.lastRawRead
+        ? `<span class="pending-last-read-tag">Últ: <code>${escapeHtml(String(s.lastRawRead).slice(-14))}</code></span>`
+        : '';
+      const selectHtml = canManage
+        ? `<select class="pending-assign-select" data-port-seq="${s.seq}" title="Asignar este puerto USB sin prefijo a su línea">${optionsHtml}</select>`
+        : '';
+      chips.push(
+        `<div class="pending-serial-chip${recentlyRead ? ' is-just-read' : ''}">` +
+          `<span>🟡 <strong>${escapeHtml(fmtPortDesc(s))}</strong> · Sin sincronizar</span>` +
+          `${lastReadHtml}` +
+          `${selectHtml}` +
+        `</div>`
+      );
     });
 
-    bar.classList.toggle('has-error', errors.length > 0);
-    bar.innerHTML = `<span><strong>Puertos USB-COM activos:</strong></span> ${chips.join('')}`;
-    bar.style.display = 'flex';
+    errors.forEach(s => {
+      chips.push(`<div class="pending-serial-chip is-error">⚠️ ${escapeHtml(fmtPortDesc(s))}: ${escapeHtml(s.lastError)}</div>`);
+    });
+
+    const html = `
+      <div class="pending-serial-bar-title">
+        <strong>${pending.length} puerto(s) USB conectado(s) sin sincronizar a línea:</strong>
+        <span style="font-weight:400; color:var(--text-muted); font-size:0.78em;">Dispará una caja para ver cuál puerto parpadea o elegí su línea (ej. 3L1–3R2)</span>
+      </div>
+      <div class="pending-serial-chips-wrap">${chips.join('')}</div>
+    `;
+
+    bars.forEach(bar => {
+      bar.classList.toggle('has-error', errors.length > 0);
+      bar.innerHTML = html;
+      bar.style.display = 'flex';
+    });
+  },
+
+  assignPortToScanner(portSeq, targetScannerId) {
+    if (!this.canManageScanners()) {
+      showToast('🔒 Solo el rol "Admin Escáneres" puede sincronizar puertos.', 'warning');
+      return false;
+    }
+    const seq = Number(portSeq);
+    const targetId = Number(targetScannerId);
+    if (!seq || !targetId || targetId < 1 || targetId > this.TOTAL_SCANNERS) return false;
+
+    let session = null;
+    for (const s of this.portSessions.values()) {
+      if (!s.closing && s.seq === seq) {
+        session = s;
+        break;
+      }
+    }
+    if (!session) {
+      showToast(`No se encontró activo el Puerto #${seq}.`, 'warning');
+      this.renderPendingPortsBar();
+      return false;
+    }
+
+    const def = this.getScannerDef(targetId);
+    const prevOwner = this.findIdentifiedSession(targetId, session);
+    if (prevOwner) {
+      prevOwner.identifiedScannerId = null;
+      prevOwner.tentativeScannerId = null;
+      prevOwner.manualBound = false;
+      prevOwner.status = 'pending';
+    }
+
+    const prevScannerOfSession = session.identifiedScannerId;
+    session.identifiedScannerId = targetId;
+    session.tentativeScannerId = null;
+    session.manualBound = true;
+    session.status = 'identified';
+    session.lastError = '';
+    this.syncSerialMapsFromSessions();
+
+    if (!this.config.serialAssignments) this.config.serialAssignments = {};
+    this.config.serialAssignments[targetId] = {
+      portIndex: Math.max(0, session.seq - 1),
+      usbVendorId: session.usbVendorId || 0,
+      usbProductId: session.usbProductId || 0,
+      scannerCode: def ? def.code : `E${targetId}`,
+      manualBound: true,
+      pairedAt: Date.now()
+    };
+    try {
+      localStorage.setItem(this.storageKey, JSON.stringify(this.config));
+    } catch (_) {}
+
+    if (prevScannerOfSession && prevScannerOfSession !== targetId) {
+      this.updateSerialUI(prevScannerOfSession, false, !!(this.config.serialAssignments && this.config.serialAssignments[prevScannerOfSession]));
+    }
+    this.updateSerialUI(targetId, true, true);
+    this.renderPendingPortsBar();
+    this.renderRemoteStationsBanner();
+    this.scheduleCloudSync(200);
+    showToast(`🟢 Puerto #${seq} sincronizado a ${def ? `${def.code} (${def.location})` : `Escáner ${targetId}`}.`, 'success');
+    return true;
   },
 
   async autoConnectSerialPorts(options = {}) {
@@ -3701,9 +3792,13 @@ const MultiZoneScannerManager = {
     if (this.portSessions.has(port)) {
       const existing = this.portSessions.get(port);
       if (tentativeScannerId && !existing.identifiedScannerId) {
-        existing.tentativeScannerId = Number(tentativeScannerId);
-        this.updateSerialUI(tentativeScannerId, false, true);
-        this.renderPendingPortsBar();
+        if (opts.bindManual) {
+          this.assignPortToScanner(existing.seq, tentativeScannerId);
+        } else {
+          existing.tentativeScannerId = Number(tentativeScannerId);
+          this.updateSerialUI(tentativeScannerId, false, true);
+          this.renderPendingPortsBar();
+        }
       }
       return true;
     }
@@ -3905,6 +4000,7 @@ const MultiZoneScannerManager = {
           origenDispositivo: `Escáner ${def ? def.code : boundId} COM (${def ? def.location : zone.name})`
         });
       } else {
+        this.renderPendingPortsBar();
         handleBarcodeScanned(tok.cleanCode, {
           _fromBurst: true,
           _parsedToken: tok,
@@ -4047,32 +4143,23 @@ const MultiZoneScannerManager = {
           ? `<i class="fa-solid fa-link-slash"></i> 🟢 ${scannerCode}`
           : `<i class="fa-solid fa-circle-check"></i> 🟢 ${scannerCode}`;
         btn.title = canManage
-          ? `${scannerCode} (${scannerLoc}) conectado e identificado. Clic para desconectar.`
-          : `${scannerCode} conectado e identificado (solo lectura).`;
+          ? `${scannerCode} (${scannerLoc}) conectado y sincronizado. Clic para desconectar.`
+          : `${scannerCode} conectado en Galpón (solo lectura).`;
       } else if (pendingSession) {
         btn.classList.add('pairing');
         btn.innerHTML = `<i class="fa-solid fa-hourglass-half"></i> 🟡 ${scannerCode}`;
-        btn.title = `${scannerCode} conectado pendiente de identificación (escaneá 1 código para confirmar).`;
+        btn.title = `${scannerCode} conectado pendiente de sincronización.`;
       } else if (remote && remote.state === 'online') {
         btn.classList.add('remote-paired');
-        btn.innerHTML = `<i class="fa-solid fa-wifi"></i> ${scannerCode} · En Línea`;
+        btn.innerHTML = `<i class="fa-solid fa-circle-check"></i> 🟢 ${scannerCode} · Conectado`;
         btn.title = canManage
-          ? `${scannerCode} conectado en ${remote.station.stationLabel} (${this.formatAgeLabel(remote.station.ageMs)}). Clic para vincular en este equipo.`
-          : `${scannerCode} conectado en ${remote.station.stationLabel} (${this.formatAgeLabel(remote.station.ageMs)} · solo lectura).`;
-      } else if (isSaved) {
+          ? `${scannerCode} conectado en Galpón (${this.formatAgeLabel(remote.station.ageMs)}). Clic para vincular aquí.`
+          : `${scannerCode} conectado y sincronizado en Galpón (${this.formatAgeLabel(remote.station.ageMs)}).`;
+      } else {
         btn.innerHTML = `<i class="fa-solid fa-plug"></i> 🔴 ${scannerCode}`;
         btn.title = canManage
-          ? `${scannerCode} (${scannerLoc}) desconectado. Clic para reconectar o autorizar puerto.`
-          : `${scannerCode} desconectado (solo Admin Escáneres puede conectar).`;
-      } else if (remote && remote.state === 'saved') {
-        btn.classList.add('remote-saved');
-        btn.innerHTML = `<i class="fa-solid fa-cloud"></i> ${scannerCode} · Otra PC`;
-        btn.title = `${scannerCode} registrado en ${remote.station.stationLabel} (${this.formatAgeLabel(remote.station.ageMs)}).`;
-      } else {
-        btn.innerHTML = `<i class="fa-solid fa-plug"></i> ${scannerCode}`;
-        btn.title = canManage
-          ? `Autorizar o reconectar lector ${scannerCode} (${scannerLoc})`
-          : `${scannerCode} desconectado (solo Admin Escáneres puede vincular).`;
+          ? `${scannerCode} (${scannerLoc}) desconectado. Clic para conectar o asignar puerto.`
+          : `${scannerCode} desconectado en Galpón.`;
       }
     }
 
@@ -4096,26 +4183,22 @@ const MultiZoneScannerManager = {
         card.classList.add('state-connected', 'serial-connected');
         if (statusEl) statusEl.textContent = '🟢 Conectado';
         card.title = canManage
-          ? `🟢 ${scannerCode} · ${scannerLoc} — Conectado e identificado${lastReadSuffix}. Clic para desconectar.`
-          : `🟢 ${scannerCode} · ${scannerLoc} — Conectado e identificado${lastReadSuffix} (solo lectura).`;
+          ? `🟢 ${scannerCode} · ${scannerLoc} — Conectado y sincronizado${lastReadSuffix}. Clic para desconectar.`
+          : `🟢 ${scannerCode} · ${scannerLoc} — Conectado en Galpón${lastReadSuffix}.`;
       } else if (pendingSession) {
         card.classList.add('state-pending', 'serial-pending');
-        if (statusEl) statusEl.textContent = '🟡 Pendiente ID';
-        card.title = `🟡 ${scannerCode} · Puerto conectado pendiente de identificación por prefijo.`;
+        if (statusEl) statusEl.textContent = '🟡 Pendiente';
+        card.title = `🟡 ${scannerCode} · Puerto conectado pendiente de sincronización.`;
       } else if (remote && remote.state === 'online') {
-        card.classList.add('state-remote', 'remote-connected');
-        if (statusEl) statusEl.textContent = '☁️ En Línea';
-        card.title = `☁️ ${scannerCode} conectado en ${remote.station.stationLabel} (${this.formatAgeLabel(remote.station.ageMs)})${lastReadSuffix}.`;
-      } else if (remote && remote.state === 'saved') {
-        card.classList.add('state-disconnected', 'remote-saved');
-        if (statusEl) statusEl.textContent = '🔴 Desconectado';
-        card.title = `🔴 ${scannerCode} · ${scannerLoc} — Último registro en ${remote.station.stationLabel} (${this.formatAgeLabel(remote.station.ageMs)})${lastReadSuffix}.`;
+        card.classList.add('state-connected', 'serial-connected');
+        if (statusEl) statusEl.textContent = '🟢 Conectado';
+        card.title = `🟢 ${scannerCode} · ${scannerLoc} — Conectado en Galpón (${this.formatAgeLabel(remote.station.ageMs)})${lastReadSuffix}.`;
       } else {
         card.classList.add('state-disconnected');
         if (statusEl) statusEl.textContent = '🔴 Desconectado';
         card.title = canManage
-          ? `🔴 ${scannerCode} · ${scannerLoc} (Prefijos: ${scannerCode} / ${gadnicPfx})${lastReadSuffix} — Clic para reconectar o autorizar.`
-          : `🔴 ${scannerCode} · ${scannerLoc}${lastReadSuffix} — Desconectado.`;
+          ? `🔴 ${scannerCode} · ${scannerLoc} — Desconectado${lastReadSuffix}. Clic para conectar.`
+          : `🔴 ${scannerCode} · ${scannerLoc} — Desconectado${lastReadSuffix}.`;
       }
     }
 
@@ -4241,19 +4324,16 @@ const MultiZoneScannerManager = {
     this.autoReconnectPaused = false;
     try {
       const port = await navigator.serial.requestPort();
-      const ok = await this.tryOpenSession(port, optionalScannerId, { maxAttempts: 2, silent: false });
+      const ok = await this.tryOpenSession(port, optionalScannerId, {
+        maxAttempts: 2,
+        silent: false,
+        bindManual: Boolean(optionalScannerId)
+      });
       if (ok && optionalScannerId) {
-        const info = (port.getInfo && typeof port.getInfo === 'function') ? port.getInfo() : {};
-        if (!this.config.serialAssignments) this.config.serialAssignments = {};
-        const def = this.getScannerDef(optionalScannerId);
-        this.config.serialAssignments[optionalScannerId] = {
-          portIndex: Math.max(0, Number(optionalScannerId) - 1),
-          usbVendorId: info.usbVendorId || 0,
-          usbProductId: info.usbProductId || 0,
-          scannerCode: def ? def.code : `E${optionalScannerId}`,
-          pairedAt: Date.now()
-        };
-        this.saveConfig({ serialAssignments: this.config.serialAssignments });
+        const session = this.portSessions.get(port);
+        if (session && !session.identifiedScannerId) {
+          this.assignPortToScanner(session.seq, optionalScannerId);
+        }
       }
       this.scheduleCloudSync(250);
     } catch (err) {
@@ -4455,6 +4535,17 @@ const MultiZoneScannerManager = {
     if (btnSim) {
       btnSim.addEventListener('click', () => this.runSimultaneousTest());
     }
+
+    ['pendingSerialPortsBar', 'pendingSerialPortsBarCfg'].forEach(barId => {
+      const bar = document.getElementById(barId);
+      if (bar) {
+        bar.addEventListener('change', (e) => {
+          const sel = e.target.closest('.pending-assign-select[data-port-seq]');
+          if (!sel || !sel.value) return;
+          this.assignPortToScanner(sel.dataset.portSeq, sel.value);
+        });
+      }
+    });
   }
 };
 
@@ -5118,8 +5209,26 @@ class DatabaseEngine {
         if (!AppState.supabaseConnected) {
           this.testConnection();
         } else {
+          this.loadTodayScans(false);
           this.loadLocalEmployees({ onlyIfChanged: true });
-          this.setupRealtimeSubscriptions();
+          this.ensureRealtimeConnected();
+          if (typeof AsistenciaManager !== 'undefined' && typeof AsistenciaManager.setupRealtime === 'function') {
+            AsistenciaManager.setupRealtime(true);
+          }
+          if (typeof FincaManager !== 'undefined' && typeof FincaManager.setupRealtime === 'function') {
+            FincaManager.setupRealtime(true);
+          }
+        }
+      });
+    }
+    if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible' && AppState.supabaseClient) {
+          if (!AppState.supabaseConnected) {
+            this.testConnection();
+          } else {
+            this.ensureRealtimeConnected();
+          }
         }
       });
     }
@@ -5176,6 +5285,7 @@ class DatabaseEngine {
       AppState.supabaseConnected = true;
       this.updateConnectionStatus(true, 'Base de Datos En Línea');
       await this.loadLocalEmployees();
+      await this.loadJornaleros();
       await PickingCatalogConfig.loadFromSupabase();
       if (typeof LabelStudio !== 'undefined') {
         await LabelStudio.loadTemplatesFromSupabase();
@@ -5253,39 +5363,63 @@ class DatabaseEngine {
         };
       } catch (e) {}
       this.loadLocalEmployees();
+      this.loadJornaleros();
     };
   }
 
   buildEmployeesFingerprint(list) {
     if (!Array.isArray(list)) return '';
     return list.map(e =>
-      `${e?.id || ''}:${e?.codigo_empleado || ''}:${e?.activo !== false ? 1 : 0}:${e?.nombre_completo || ''}:${e?.tarifa_personalizada ?? ''}`
+      `${e?.id || ''}:${e?.codigo_empleado || ''}:${e?.tipo_personal || 'empacador'}:${e?.activo !== false ? 1 : 0}:${e?.nombre_completo || ''}:${e?.domicilio || ''}:${e?.tarifa_personalizada ?? ''}`
+    ).join('|');
+  }
+
+  buildJornalerosFingerprint(list) {
+    if (!Array.isArray(list)) return '';
+    return list.map(j =>
+      `${j?.id || ''}:${j?.activo !== false ? 1 : 0}:${j?.nombre_completo || ''}:${j?.dni_rut || ''}:${j?.telefono || ''}:${j?.domicilio || ''}`
     ).join('|');
   }
 
   matchEmployeeInList(list, targetEmpCode, cleanCode = '', isConfigurableFormat = true) {
     if (!Array.isArray(list) || list.length === 0) return null;
     const targetNorm = String(targetEmpCode || '').trim().toUpperCase();
-    const targetDigits = targetNorm.replace(/\D/g, '');
+    if (!targetNorm) return null;
+    const isTargetPureDigits = /^[0-9]+$/.test(targetNorm);
+    const targetDigits = isTargetPureDigits ? targetNorm.padStart(4, '0') : '';
 
+    // 1. Coincidencia exacta primero (evita colisiones tipo J011 vs 0011)
     let matched = list.find(emp => {
       if (!emp) return false;
       const empCodeNorm = String(emp.codigo_empleado || '').trim().toUpperCase();
-      const empDigits = empCodeNorm.replace(/\D/g, '');
-      return empCodeNorm === targetNorm ||
-             empCodeNorm === `BAC-${targetNorm}` ||
-             (empDigits && targetDigits && empDigits.padStart(4, '0') === targetDigits.padStart(4, '0')) ||
-             (emp.nombre_completo && targetNorm && emp.nombre_completo.toUpperCase().includes(targetNorm));
+      return empCodeNorm === targetNorm || empCodeNorm === `BAC-${targetNorm}`;
     });
+
+    // 2. Coincidencia numérica con ceros a la izquierda solo si AMBOS códigos son puramente numéricos
+    if (!matched && isTargetPureDigits) {
+      matched = list.find(emp => {
+        if (!emp) return false;
+        const empCodeNorm = String(emp.codigo_empleado || '').trim().toUpperCase();
+        if (!/^[0-9]+$/.test(empCodeNorm)) return false;
+        return empCodeNorm.padStart(4, '0') === targetDigits;
+      });
+    }
+
+    // 3. Coincidencia por nombre solo si el código buscado no es numérico puro
+    if (!matched && !isTargetPureDigits && targetNorm.length >= 3) {
+      matched = list.find(emp =>
+        emp && emp.nombre_completo && emp.nombre_completo.toUpperCase().includes(targetNorm)
+      );
+    }
 
     if (!matched && !isConfigurableFormat && cleanCode && targetNorm) {
       const upperClean = String(cleanCode).toUpperCase();
-      matched = list.find(emp =>
-        emp && (
-          upperClean.startsWith(String(emp.codigo_empleado || '').toUpperCase()) ||
-          String(emp.codigo_empleado || '').toUpperCase().startsWith(targetNorm)
-        )
-      ) || null;
+      matched = list.find(emp => {
+        if (!emp || !emp.codigo_empleado) return false;
+        const empCodeNorm = String(emp.codigo_empleado).trim().toUpperCase();
+        if (isTargetPureDigits && !/^[0-9]+$/.test(empCodeNorm)) return false;
+        return upperClean.startsWith(empCodeNorm) || empCodeNorm.startsWith(targetNorm);
+      }) || null;
     }
     return matched || null;
   }
@@ -5420,6 +5554,8 @@ class DatabaseEngine {
     const isExistingCloudId = Boolean(employeeData.id && !String(employeeData.id).startsWith('local_'));
 
     try {
+      const tipoPersonal = (String(employeeData?.tipo_personal || 'empacador').trim().toLowerCase() === 'jornalizado') ? 'jornalizado' : 'empacador';
+      const domicilioVal = (employeeData.domicilio || '').trim() || null;
       if (isExistingCloudId) {
         const { error } = await AppState.supabaseClient
           .from('empleados')
@@ -5428,6 +5564,8 @@ class DatabaseEngine {
             nombre_completo: employeeData.nombre_completo,
             dni_rut: employeeData.dni_rut,
             telefono: employeeData.telefono,
+            domicilio: domicilioVal,
+            tipo_personal: tipoPersonal,
             tarifa_personalizada: employeeData.tarifa_personalizada,
             activo: employeeData.activo,
             updated_at: new Date().toISOString()
@@ -5442,6 +5580,8 @@ class DatabaseEngine {
             nombre_completo: employeeData.nombre_completo,
             dni_rut: employeeData.dni_rut,
             telefono: employeeData.telefono,
+            domicilio: domicilioVal,
+            tipo_personal: tipoPersonal,
             tarifa_personalizada: employeeData.tarifa_personalizada,
             activo: employeeData.activo
           }])
@@ -5452,6 +5592,8 @@ class DatabaseEngine {
         }
         employeeData.id = data[0].id;
       }
+      employeeData.tipo_personal = tipoPersonal;
+      employeeData.domicilio = domicilioVal;
       AppState.supabaseConnected = true;
     } catch (err) {
       console.error('Error guardando empleado en Supabase:', err);
@@ -5485,6 +5627,85 @@ class DatabaseEngine {
       LabelStudio.generateBatch();
     }
     return true;
+  }
+
+  async loadJornaleros(options = {}) {
+    if (AppState.supabaseClient && (AppState.supabaseConnected || options.forceCloud)) {
+      try {
+        const { data, error } = await AppState.supabaseClient
+          .from('jornaleros')
+          .select('*')
+          .order('nombre_completo', { ascending: true });
+
+        if (!error && Array.isArray(data)) {
+          const nextFp = this.buildJornalerosFingerprint(data);
+          AppState.jornaleros = data;
+          try { localStorage.setItem('magaretto_cached_jornaleros', JSON.stringify(data)); } catch (_) {}
+
+          if (options.onlyIfChanged && nextFp === this._lastJornalerosFingerprint) {
+            return false;
+          }
+          this._lastJornalerosFingerprint = nextFp;
+          renderJornalerosTable();
+          if (typeof AsistenciaManager !== 'undefined') AsistenciaManager.renderEmployeeOptions();
+          return true;
+        }
+      } catch (e) {
+        if (!options.onlyIfChanged) {
+          console.warn('Error cargando jornaleros desde Supabase:', e);
+        }
+      }
+    }
+
+    if (options.onlyIfChanged) return false;
+    try {
+      const cached = localStorage.getItem('magaretto_cached_jornaleros');
+      AppState.jornaleros = cached ? JSON.parse(cached) : [];
+    } catch (_) {
+      AppState.jornaleros = [];
+    }
+    this._lastJornalerosFingerprint = this.buildJornalerosFingerprint(AppState.jornaleros);
+    renderJornalerosTable();
+    if (typeof AsistenciaManager !== 'undefined') AsistenciaManager.renderEmployeeOptions();
+    return false;
+  }
+
+  async saveJornalero(jorData) {
+    if (!AppState.supabaseClient) {
+      showToast('❌ No hay conexión con Supabase: no se guardó el jornalero.', 'error');
+      return false;
+    }
+    const payload = {
+      nombre_completo: String(jorData.nombre_completo || '').trim(),
+      dni_rut: (jorData.dni_rut || '').trim() || null,
+      telefono: (jorData.telefono || '').trim() || null,
+      domicilio: (jorData.domicilio || '').trim() || null,
+      activo: jorData.activo !== false,
+      updated_at: new Date().toISOString()
+    };
+
+    try {
+      if (jorData.id) {
+        const { error } = await AppState.supabaseClient
+          .from('jornaleros')
+          .update(payload)
+          .eq('id', jorData.id);
+        if (error) throw error;
+      } else {
+        const { data, error } = await AppState.supabaseClient
+          .from('jornaleros')
+          .insert([payload])
+          .select();
+        if (error) throw error;
+        if (data && data[0] && data[0].id) jorData.id = data[0].id;
+      }
+      await this.loadJornaleros({ forceCloud: true });
+      return true;
+    } catch (err) {
+      console.error('Error guardando jornalero en Supabase:', err);
+      showToast(`❌ Error guardando jornalero: ${err.message || 'sin conexión'}`, 'error');
+      return false;
+    }
   }
 
   // --- GESTIÓN DE USUARIOS DEL SISTEMA (RBAC) ---
@@ -5864,7 +6085,9 @@ class DatabaseEngine {
         await PackingOptions.loadFromSupabase();
         // 4. Cada ~9 segundos refrescar padrón de empacadores (si cambió), estado de escáneres y parámetros
         if (this._syncTickCount % 3 === 0) {
+          this.ensureRealtimeConnected();
           await this.loadLocalEmployees({ onlyIfChanged: true });
+          await this.loadJornaleros({ onlyIfChanged: true });
           if (typeof MultiZoneScannerManager !== 'undefined') {
             await MultiZoneScannerManager.loadFromSupabase();
           }
@@ -5947,6 +6170,30 @@ class DatabaseEngine {
     } catch (e) {
       console.warn('Sync flush error:', e);
       this._isFlushing = false;
+    }
+  }
+
+  ensureRealtimeConnected() {
+    if (!AppState.supabaseClient || !AppState.supabaseConnected) return;
+    const chState = this._realtimeChannel && this._realtimeChannel.state;
+    const isHealthy = Boolean(
+      this._realtimeSubscribed &&
+      this._realtimeChannel &&
+      (chState === 'joined' || chState === 'joining')
+    );
+    if (!isHealthy) {
+      if (this._realtimeChannel && typeof AppState.supabaseClient.removeChannel === 'function') {
+        try { AppState.supabaseClient.removeChannel(this._realtimeChannel); } catch (_) {}
+      }
+      this._realtimeChannel = null;
+      this._realtimeSubscribed = false;
+      this.setupRealtimeSubscriptions();
+    }
+    if (typeof AsistenciaManager !== 'undefined' && typeof AsistenciaManager.setupRealtime === 'function') {
+      AsistenciaManager.setupRealtime();
+    }
+    if (typeof FincaManager !== 'undefined' && typeof FincaManager.setupRealtime === 'function') {
+      FincaManager.setupRealtime();
     }
   }
 
@@ -6047,6 +6294,14 @@ class DatabaseEngine {
         )
         .on(
           'postgres_changes',
+          { event: '*', schema: 'public', table: 'jornaleros' },
+          () => {
+            console.log('⚡ Realtime: cambio en jornaleros detectado');
+            this.loadJornaleros({ forceCloud: true });
+          }
+        )
+        .on(
+          'postgres_changes',
           { event: '*', schema: 'public', table: 'usuarios_sistema' },
           () => {
             if (AppState.currentUser && isAdminLikeRole(AppState.currentUser.rol)) {
@@ -6057,7 +6312,11 @@ class DatabaseEngine {
         .subscribe((status) => {
           console.log('📡 Supabase Realtime Channel Status:', status);
           if (status === 'SUBSCRIBED') {
+            this.loadTodayScans(false);
             this.loadLocalEmployees({ onlyIfChanged: true });
+            if (typeof PackingOptions !== 'undefined') PackingOptions.loadFromSupabase();
+            if (typeof OperativeParamsConfig !== 'undefined') OperativeParamsConfig.loadFromSupabase();
+            if (typeof MultiZoneScannerManager !== 'undefined') MultiZoneScannerManager.loadFromSupabase();
             if (typeof ObservedScansManager !== 'undefined') {
               ObservedScansManager.loadFromSupabase({ silent: true });
             }
@@ -7685,17 +7944,19 @@ function renderExecutiveDashboard(totalBoxes, activeCount, ritmoHora, leaderName
   const totalBadge = document.getElementById('execTotalEmployeesBadge');
   if (!container) return;
 
-  if (totalBadge) {
-    totalBadge.innerText = `${activeCount} activos hoy • ${AppState.employees.length} registrados`;
-  }
+  const empStats = AppState.employees
+    .map(emp => {
+      const scans = getEmployeeScansToday(emp);
+      return {
+        ...emp,
+        boxes: scans.length
+      };
+    })
+    .filter(emp => !isJornalizadoEmployee(emp) || emp.boxes > 0);
 
-  const empStats = AppState.employees.map(emp => {
-    const scans = getEmployeeScansToday(emp);
-    return {
-      ...emp,
-      boxes: scans.length
-    };
-  });
+  if (totalBadge) {
+    totalBadge.innerText = `${activeCount} activos hoy • ${empStats.length} empacadores`;
+  }
 
   // Ordenar: primero los que tienen más cajas acumuladas hoy
   empStats.sort((a, b) => b.boxes - a.boxes || a.nombre_completo.localeCompare(b.nombre_completo));
@@ -7894,15 +8155,112 @@ async function renderProductionCharts() {
 // ==============================================================================
 // 7. GESTIÓN DE EMPLEADOS Y ETIQUETAS DE CÓDIGO DE BARRAS
 // ==============================================================================
+function switchPersonalSubtab(target = 'empacadores') {
+  const isJor = target === 'jornaleros';
+  const btnPackers = document.getElementById('empSubtabPackers');
+  const btnJor = document.getElementById('empSubtabJornaleros');
+  const pnlPackers = document.getElementById('empacadoresPanel');
+  const pnlJor = document.getElementById('jornalerosPanel');
+
+  if (btnPackers) btnPackers.classList.toggle('active', !isJor);
+  if (btnJor) btnJor.classList.toggle('active', isJor);
+  if (pnlPackers) pnlPackers.style.display = isJor ? 'none' : '';
+  if (pnlJor) pnlJor.style.display = isJor ? '' : 'none';
+
+  if (isJor) {
+    renderJornalerosTable();
+  } else {
+    renderEmployeesTable();
+  }
+}
+
+function renderJornalerosTable() {
+  const tbody = document.getElementById('jornalerosTableBody');
+  if (!tbody) return;
+
+  const searchTerm = (document.getElementById('jornaleroSearchInput')?.value || '').toLowerCase();
+  const btnFilterActive = document.getElementById('btnFilterActiveJornaleros');
+  const onlyActive = btnFilterActive?.dataset.activeOnly === 'true';
+
+  const filtered = (AppState.jornaleros || []).filter(j => {
+    if (onlyActive && j.activo === false) return false;
+    if (!searchTerm) return true;
+    return (
+      (j.nombre_completo || '').toLowerCase().includes(searchTerm) ||
+      (j.dni_rut || '').toLowerCase().includes(searchTerm) ||
+      (j.telefono || '').toLowerCase().includes(searchTerm) ||
+      (j.domicilio || '').toLowerCase().includes(searchTerm)
+    );
+  });
+
+  if (filtered.length === 0) {
+    tbody.innerHTML = `
+      <tr>
+        <td colspan="6" style="text-align:center; padding:2rem; color:var(--text-muted);">
+          No se encontraron jornaleros con el criterio de búsqueda.
+        </td>
+      </tr>`;
+    return;
+  }
+
+  tbody.innerHTML = filtered.map(j => {
+    const statusBadge = j.activo !== false
+      ? '<span class="badge-active"><i class="fa-solid fa-check"></i> Activo</span>'
+      : '<span class="badge-inactive"><i class="fa-solid fa-ban"></i> Inactivo</span>';
+
+    return `
+      <tr>
+        <td style="font-weight:700; color:var(--text-primary);">${escapeHtml(j.nombre_completo)}</td>
+        <td>${escapeHtml(j.dni_rut || '-')}</td>
+        <td>${escapeHtml(j.telefono || '-')}</td>
+        <td style="color:var(--text-secondary); font-size:0.88rem;">${escapeHtml(j.domicilio || '-')}</td>
+        <td>${statusBadge}</td>
+        <td style="text-align:right;">
+          <button class="btn-secondary" style="padding:0.3rem 0.6rem; font-size:0.8rem; display:inline-flex;" onclick="openEditJornaleroModal('${escapeHtml(j.id)}')">
+            <i class="fa-solid fa-pen"></i> Editar
+          </button>
+        </td>
+      </tr>
+    `;
+  }).join('');
+}
+
+function openEditJornaleroModal(jorId) {
+  const jor = jorId ? (AppState.jornaleros || []).find(j => String(j.id) === String(jorId)) : null;
+  const modal = document.getElementById('modalJornalero');
+  const title = document.getElementById('modalJornaleroTitle');
+  if (!modal) return;
+
+  if (jor) {
+    if (title) title.innerHTML = '<i class="fa-solid fa-user-pen"></i> Editar Jornalero';
+    document.getElementById('jorFormId').value = jor.id || '';
+    document.getElementById('jorFormName').value = jor.nombre_completo || '';
+    document.getElementById('jorFormDni').value = jor.dni_rut || '';
+    document.getElementById('jorFormPhone').value = jor.telefono || '';
+    document.getElementById('jorFormAddress').value = jor.domicilio || '';
+    document.getElementById('jorFormActive').checked = jor.activo !== false;
+  } else {
+    if (title) title.innerHTML = '<i class="fa-solid fa-people-carry-box"></i> Nuevo Jornalero';
+    document.getElementById('jornaleroForm').reset();
+    document.getElementById('jorFormId').value = '';
+    document.getElementById('jorFormActive').checked = true;
+  }
+  modal.classList.add('open');
+}
+
 function renderEmployeesTable() {
   const tbody = document.getElementById('employeesTableBody');
   if (!tbody) return;
 
   const searchTerm = (document.getElementById('employeeSearchInput')?.value || '').toLowerCase();
+  const btnFilterActive = document.getElementById('btnFilterActiveEmployees');
+  const onlyActive = btnFilterActive?.dataset.activeOnly === 'true';
 
   const filtered = AppState.employees.filter(emp => {
-    const matchName = emp.nombre_completo.toLowerCase().includes(searchTerm);
-    const matchCode = emp.codigo_empleado.toLowerCase().includes(searchTerm);
+    if (isJornalizadoEmployee(emp)) return false;
+    if (onlyActive && emp.activo === false) return false;
+    const matchName = (emp.nombre_completo || '').toLowerCase().includes(searchTerm);
+    const matchCode = (emp.codigo_empleado || '').toLowerCase().includes(searchTerm);
     const matchDni = (emp.dni_rut || '').toLowerCase().includes(searchTerm);
     return matchName || matchCode || matchDni;
   });
@@ -7953,7 +8311,7 @@ function populateEmployeeSelects() {
   if (select) {
     select.innerHTML = '<option value="">-- Seleccionar Empacador --</option>' + 
       AppState.employees
-        .filter(e => e.activo !== false)
+        .filter(e => e.activo !== false && !isJornalizadoEmployee(e))
         .map(e => `<option value="${e.id || e.codigo_empleado}">${escapeHtml(e.codigo_empleado)} - ${escapeHtml(e.nombre_completo)}</option>`)
         .join('');
   }
@@ -8107,6 +8465,7 @@ async function calculatePayroll(periodType = 'este_mes') {
   const rowsHtml = [];
 
   Object.values(payrollByEmployee)
+    .filter(item => !isJornalizadoEmployee(item.employee) || item.boxes > 0)
     .sort((a, b) => b.boxes - a.boxes)
     .forEach(item => {
       grandTotalBoxes += item.boxes;
@@ -12280,12 +12639,19 @@ const FincaManager = window.FincaManager = {
     }
   },
 
-  // Configuración de Realtime para Finca (suscripción única)
-  setupRealtime() {
-    if (this._realtimeSubscribed || !AppState.supabaseClient || !AppState.supabaseConnected) return;
+  // Configuración de Realtime para Finca (suscripción única con autoreconexión)
+  setupRealtime(forceReset = false) {
+    if (!AppState.supabaseClient || !AppState.supabaseConnected) return;
+    if (forceReset && this._realtimeChannel && typeof AppState.supabaseClient.removeChannel === 'function') {
+      try { AppState.supabaseClient.removeChannel(this._realtimeChannel); } catch (_) {}
+      this._realtimeChannel = null;
+      this._realtimeSubscribed = false;
+    }
+    const chState = this._realtimeChannel && this._realtimeChannel.state;
+    if (this._realtimeSubscribed && this._realtimeChannel && (chState === 'joined' || chState === 'joining')) return;
     this._realtimeSubscribed = true;
     try {
-      AppState.supabaseClient
+      this._realtimeChannel = AppState.supabaseClient
         .channel('finca-realtime-channel')
         .on(
           'postgres_changes',
@@ -12309,7 +12675,17 @@ const FincaManager = window.FincaManager = {
             }
           }
         )
-        .subscribe();
+        .subscribe((status) => {
+          if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') {
+            this._realtimeSubscribed = false;
+            if (this._realtimeChannel && AppState.supabaseClient && typeof AppState.supabaseClient.removeChannel === 'function') {
+              try { AppState.supabaseClient.removeChannel(this._realtimeChannel); } catch (_) {}
+            }
+            this._realtimeChannel = null;
+            if (this._realtimeRetryTimer) clearTimeout(this._realtimeRetryTimer);
+            this._realtimeRetryTimer = setTimeout(() => this.setupRealtime(), 5000);
+          }
+        });
     } catch (e) {
       this._realtimeSubscribed = false;
     }
@@ -15659,16 +16035,35 @@ const AsistenciaManager = {
     }
   },
 
-  setupRealtime() {
-    if (!AppState.supabaseClient || this._realtimeSub) return;
+  setupRealtime(forceReset = false) {
+    if (!AppState.supabaseClient || !AppState.supabaseConnected) return;
+    if (forceReset && this._realtimeSub && typeof AppState.supabaseClient.removeChannel === 'function') {
+      try { AppState.supabaseClient.removeChannel(this._realtimeSub); } catch (_) {}
+      this._realtimeSub = null;
+    }
+    const chState = this._realtimeSub && this._realtimeSub.state;
+    if (this._realtimeSub && (chState === 'joined' || chState === 'joining')) return;
     try {
       this._realtimeSub = AppState.supabaseClient
         .channel('asistencia-personal-changes')
         .on('postgres_changes', { event: '*', schema: 'public', table: 'asistencia_personal' }, () => {
           this.loadFromSupabase();
         })
-        .subscribe();
-    } catch (_) {}
+        .subscribe((status) => {
+          if (status === 'SUBSCRIBED') {
+            this.loadFromSupabase();
+          } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') {
+            if (this._realtimeSub && AppState.supabaseClient && typeof AppState.supabaseClient.removeChannel === 'function') {
+              try { AppState.supabaseClient.removeChannel(this._realtimeSub); } catch (_) {}
+            }
+            this._realtimeSub = null;
+            if (this._realtimeRetryTimer) clearTimeout(this._realtimeRetryTimer);
+            this._realtimeRetryTimer = setTimeout(() => this.setupRealtime(), 5000);
+          }
+        });
+    } catch (_) {
+      this._realtimeSub = null;
+    }
   },
 
   bindEvents() {
@@ -15794,30 +16189,61 @@ const AsistenciaManager = {
     }
   },
 
+  getAllAttendancePeople() {
+    const packers = (AppState.employees || [])
+      .filter(e => e && e.activo !== false && !isJornalizadoEmployee(e))
+      .map(e => ({
+        key: `emp:${e.id || e.codigo_empleado}`,
+        rawId: e.id || null,
+        isJornalero: false,
+        codigo_empleado: e.codigo_empleado || '',
+        nombre_completo: e.nombre_completo || '',
+        dni_rut: e.dni_rut || ''
+      }));
+    const jornaleros = (AppState.jornaleros || [])
+      .filter(j => j && j.activo !== false)
+      .map(j => ({
+        key: `jor:${j.id}`,
+        rawId: j.id || null,
+        isJornalero: true,
+        codigo_empleado: '',
+        nombre_completo: j.nombre_completo || '',
+        dni_rut: j.dni_rut || ''
+      }));
+    return [...packers, ...jornaleros].sort((a, b) => (a.nombre_completo || '').localeCompare(b.nombre_completo || ''));
+  },
+
+  findAttendancePerson(empKey) {
+    if (!empKey) return null;
+    const all = this.getAllAttendancePeople();
+    return all.find(p =>
+      p.key === empKey ||
+      (p.rawId && String(p.rawId) === String(empKey)) ||
+      (p.codigo_empleado && p.codigo_empleado === empKey)
+    ) || null;
+  },
+
   renderEmployeeOptions(filterText = '') {
     const listEl = document.getElementById('asistenciaEmpList');
     if (!listEl) return;
 
     const q = (filterText || '').trim().toLowerCase();
     const selectedId = document.getElementById('asistenciaEmpleadoId')?.value || '';
-    const employees = (AppState.employees || [])
-      .filter(e => e.activo !== false)
-      .filter(e => {
-        if (!q) return true;
-        return (
-          (e.nombre_completo || '').toLowerCase().includes(q) ||
-          (e.codigo_empleado || '').toLowerCase().includes(q) ||
-          (e.dni_rut || '').toLowerCase().includes(q)
-        );
-      })
-      .sort((a, b) => (a.nombre_completo || '').localeCompare(b.nombre_completo || ''));
+    const people = this.getAllAttendancePeople().filter(p => {
+      if (!q) return true;
+      return (
+        (p.nombre_completo || '').toLowerCase().includes(q) ||
+        (p.codigo_empleado || '').toLowerCase().includes(q) ||
+        (p.dni_rut || '').toLowerCase().includes(q)
+      );
+    });
 
-    if (employees.length === 0) {
+    if (people.length === 0) {
       listEl.innerHTML = `
         <div class="asistencia-combo-empty">
-          <div>No se encontraron empleados para "${escapeHtml(filterText)}".</div>
+          <div>No se encontraron personas para "${escapeHtml(filterText)}".</div>
           <button type="button" class="btn-primary" id="btnAsistenciaComboQuickAdd" style="margin-top:0.6rem; padding:0.45rem 0.85rem; font-size:0.84rem; display:inline-flex;">
-            <i class="fa-solid fa-user-plus"></i> Dar de alta nuevo empleado
+            <i class="fa-solid fa-user-plus"></i> Dar de alta nuevo jornalero
           </button>
         </div>
       `;
@@ -15828,22 +16254,22 @@ const AsistenciaManager = {
           const dropdown = document.getElementById('asistenciaEmpDropdown');
           if (dropdown) dropdown.style.display = 'none';
           this._awaitingNewEmployee = true;
-          if (typeof openEditEmployeeModal === 'function') openEditEmployeeModal(null);
+          if (typeof openEditJornaleroModal === 'function') openEditJornaleroModal(null);
         });
       }
       return;
     }
 
-    listEl.innerHTML = employees.map(emp => {
-      const empKey = emp.id || emp.codigo_empleado;
-      const isSelected = selectedId === empKey;
+    listEl.innerHTML = people.map(p => {
+      const isSelected = selectedId === p.key;
       return `
-        <button type="button" class="asistencia-combo-item ${isSelected ? 'selected' : ''}" data-emp-key="${escapeHtml(empKey)}">
+        <button type="button" class="asistencia-combo-item ${isSelected ? 'selected' : ''}" data-emp-key="${escapeHtml(p.key)}">
           <span>
-            <strong>${escapeHtml(emp.nombre_completo)}</strong>
-            ${emp.dni_rut ? `<small style="color:var(--text-muted); margin-left:0.35rem;">DNI ${escapeHtml(emp.dni_rut)}</small>` : ''}
+            <strong>${escapeHtml(p.nombre_completo)}</strong>
+            ${p.dni_rut ? `<small style="color:var(--text-muted); margin-left:0.35rem;">DNI ${escapeHtml(p.dni_rut)}</small>` : ''}
+            <small class="ui-badge ${p.isJornalero ? 'ui-badge-warning' : 'ui-badge-info'}" style="margin-left:0.35rem; font-size:0.7rem;">${p.isJornalero ? 'Jornalero' : 'Empacador'}</small>
           </span>
-          <span class="ui-badge ui-badge-info" style="font-family:var(--font-mono);">${escapeHtml(emp.codigo_empleado || '-')}</span>
+          <span class="ui-badge ui-badge-info" style="font-family:var(--font-mono);">${escapeHtml(p.isJornalero ? 'Sin código' : (p.codigo_empleado || '-'))}</span>
         </button>
       `;
     }).join('');
@@ -15857,13 +16283,13 @@ const AsistenciaManager = {
   },
 
   selectEmployee(empKey) {
-    const emp = (AppState.employees || []).find(e => (e.id || e.codigo_empleado) === empKey || e.codigo_empleado === empKey);
+    const person = this.findAttendancePerson(empKey);
     const hiddenId = document.getElementById('asistenciaEmpleadoId');
     const lbl = document.getElementById('lblAsistenciaEmpSelected');
     const dropdown = document.getElementById('asistenciaEmpDropdown');
     const trigger = document.getElementById('btnAsistenciaEmpTrigger');
 
-    if (!emp) {
+    if (!person) {
       if (hiddenId) hiddenId.value = '';
       if (lbl) {
         lbl.textContent = '-- Toca para buscar y elegir empleado --';
@@ -15873,46 +16299,58 @@ const AsistenciaManager = {
       return;
     }
 
-    if (hiddenId) hiddenId.value = emp.id || emp.codigo_empleado;
+    if (hiddenId) hiddenId.value = person.key;
     if (lbl) {
-      lbl.textContent = `${emp.nombre_completo} (${emp.codigo_empleado || '-'})`;
+      lbl.textContent = person.isJornalero
+        ? `${person.nombre_completo} (Jornalero)`
+        : `${person.nombre_completo} (${person.codigo_empleado || '-'})`;
       lbl.classList.remove('placeholder');
     }
     if (dropdown) dropdown.style.display = 'none';
     if (trigger) trigger.setAttribute('aria-expanded', 'false');
 
-    this.updateEmployeeStatusBanner(emp);
+    this.updateEmployeeStatusBanner(person);
   },
 
   onEmployeeSaved(newEmpData) {
     this.renderEmployeeOptions();
     if (!this._awaitingNewEmployee || !newEmpData) return;
     this._awaitingNewEmployee = false;
-    const matched = (AppState.employees || []).find(e =>
-      (newEmpData.id && e.id === newEmpData.id) ||
-      (newEmpData.codigo_empleado && e.codigo_empleado === newEmpData.codigo_empleado)
+    const matched = this.getAllAttendancePeople().find(p =>
+      (newEmpData.id && p.rawId === newEmpData.id) ||
+      (newEmpData.codigo_empleado && p.codigo_empleado === newEmpData.codigo_empleado)
     );
     if (matched) {
-      this.selectEmployee(matched.id || matched.codigo_empleado);
+      this.selectEmployee(matched.key);
     }
   },
 
-  updateEmployeeStatusBanner(emp) {
+  matchesRecordPerson(r, person) {
+    if (!r || !person) return false;
+    if (person.isJornalero) {
+      return (person.rawId && r.jornalero_id === person.rawId) ||
+        ((r.nombre_empleado || '').toLowerCase() === (person.nombre_completo || '').toLowerCase());
+    }
+    return (person.rawId && r.empleado_id === person.rawId) ||
+      (person.codigo_empleado && r.codigo_empleado === person.codigo_empleado);
+  },
+
+  updateEmployeeStatusBanner(person) {
     const banner = document.getElementById('asistenciaEmpStatusBanner');
     if (!banner) return;
-    if (!emp) {
+    if (!person) {
       banner.style.display = 'none';
       return;
     }
 
     const today = this.getLocalDateStr();
     const todayRecs = (AppState.asistencia.registros || [])
-      .filter(r => r.fecha === today && (r.empleado_id === emp.id || r.codigo_empleado === emp.codigo_empleado))
+      .filter(r => r.fecha === today && this.matchesRecordPerson(r, person))
       .sort((a, b) => new Date(a.timestamp_iso) - new Date(b.timestamp_iso));
 
     banner.style.display = 'block';
     if (todayRecs.length === 0) {
-      banner.innerHTML = `<i class="fa-solid fa-circle-info" style="color:var(--accent-primary);"></i> Sin marcaciones registradas hoy para <strong>${escapeHtml(emp.nombre_completo)}</strong>.`;
+      banner.innerHTML = `<i class="fa-solid fa-circle-info" style="color:var(--accent-primary);"></i> Sin marcaciones registradas hoy para <strong>${escapeHtml(person.nombre_completo)}</strong>.`;
       return;
     }
 
@@ -15930,13 +16368,13 @@ const AsistenciaManager = {
     const empKey = document.getElementById('asistenciaEmpleadoId')?.value;
 
     if (!empKey) {
-      showToast('Selecciona primero un empleado de la lista.', 'warning');
+      showToast('Selecciona primero una persona de la lista.', 'warning');
       return;
     }
 
-    const emp = (AppState.employees || []).find(e => (e.id || e.codigo_empleado) === empKey || e.codigo_empleado === empKey);
-    if (!emp) {
-      showToast('El empleado seleccionado no es válido.', 'error');
+    const person = this.findAttendancePerson(empKey);
+    if (!person) {
+      showToast('La persona seleccionada no es válida.', 'error');
       return;
     }
 
@@ -15948,12 +16386,12 @@ const AsistenciaManager = {
 
     // Evitar doble toque accidental en menos de 10 segundos
     const recentDup = (AppState.asistencia.registros || []).find(r =>
-      (r.empleado_id === emp.id || r.codigo_empleado === emp.codigo_empleado) &&
+      this.matchesRecordPerson(r, person) &&
       r.tipo === tipo &&
       Math.abs(now.getTime() - new Date(r.timestamp_iso).getTime()) < 10000
     );
     if (recentDup) {
-      showToast(`Marcación de ${tipo} ya registrada hace unos segundos para ${emp.nombre_completo}.`, 'info');
+      showToast(`Marcación de ${tipo} ya registrada hace unos segundos para ${person.nombre_completo}.`, 'info');
       return;
     }
 
@@ -15973,9 +16411,10 @@ const AsistenciaManager = {
         hora,
         timestamp_iso: timestampIso,
         tipo,
-        empleado_id: isUUID(emp.id) ? emp.id : null,
-        codigo_empleado: emp.codigo_empleado || '',
-        nombre_empleado: emp.nombre_completo || '',
+        empleado_id: (!person.isJornalero && isUUID(person.rawId)) ? person.rawId : null,
+        jornalero_id: (person.isJornalero && isUUID(person.rawId)) ? person.rawId : null,
+        codigo_empleado: person.isJornalero ? 'JORNALERO' : (person.codigo_empleado || ''),
+        nombre_empleado: person.nombre_completo || '',
         registrado_por: AppState.currentUser?.nombre_completo || AppState.currentUser?.username || 'operador',
         created_at: timestampIso
       };
@@ -15985,7 +16424,7 @@ const AsistenciaManager = {
       this.renderTodayTable();
       this.renderDashboard();
       this.updateBadge();
-      this.updateEmployeeStatusBanner(emp);
+      this.updateEmployeeStatusBanner(person);
 
       if (typeof AudioPlayer !== 'undefined') AudioPlayer.playSuccessBeep();
 
@@ -16005,7 +16444,7 @@ const AsistenciaManager = {
         this.saveToLocalStorage();
       }
 
-      showToast(`${tipo} registrada: ${emp.nombre_completo} (${hora})`, 'success');
+      showToast(`${tipo} registrada: ${person.nombre_completo} (${hora})`, 'success');
 
       // Limpiar selección para la siguiente persona
       this.selectEmployee(null);
@@ -16174,13 +16613,14 @@ const AsistenciaManager = {
     const ordered = [...filtered].sort((a, b) => new Date(a.timestamp_iso) - new Date(b.timestamp_iso));
 
     ordered.forEach(r => {
-      const key = r.codigo_empleado || r.empleado_id || r.nombre_empleado;
+      const key = r.jornalero_id || r.empleado_id || r.codigo_empleado || r.nombre_empleado;
       if (!empMap.has(key)) {
         const empRef = (AppState.employees || []).find(e => (e.codigo_empleado && e.codigo_empleado === r.codigo_empleado) || (e.id && e.id === r.empleado_id));
+        const jorRef = !empRef ? (AppState.jornaleros || []).find(j => (r.jornalero_id && j.id === r.jornalero_id) || (j.nombre_completo && j.nombre_completo === r.nombre_empleado)) : null;
         empMap.set(key, {
-          codigo: r.codigo_empleado || '-',
+          codigo: r.codigo_empleado || (jorRef ? 'JORNALERO' : '-'),
           nombre: r.nombre_empleado || 'Sin nombre',
-          dni: empRef?.dni_rut || '-',
+          dni: empRef?.dni_rut || jorRef?.dni_rut || '-',
           diasSet: new Set(),
           entradas: 0,
           salidas: 0,
@@ -17763,7 +18203,7 @@ function initializeApp() {
       const name = document.getElementById('empFormName').value.trim();
       const editingId = document.getElementById('empFormId').value || undefined;
       if (!code || !name) {
-        showToast('Código de empleado y nombre completo son obligatorios.', 'error');
+        showToast('Código de empacador y nombre completo son obligatorios.', 'error');
         return;
       }
       const dupEmp = (AppState.employees || []).find(emp =>
@@ -17786,6 +18226,7 @@ function initializeApp() {
         nombre_completo: name,
         dni_rut: document.getElementById('empFormDni').value.trim(),
         telefono: document.getElementById('empFormPhone').value.trim(),
+        tipo_personal: 'empacador',
         tarifa_personalizada: parsedRate,
         activo: document.getElementById('empFormActive').checked
       };
@@ -17800,6 +18241,44 @@ function initializeApp() {
       }
       modalEmp.classList.remove('open');
       showToast(`Empacador ${newEmpData.nombre_completo} guardado.`, 'success');
+    });
+  }
+
+  // 4B. Modal de Jornalero (sin código)
+  const btnNewJornalero = document.getElementById('btnNewJornaleroModal');
+  if (btnNewJornalero) {
+    btnNewJornalero.addEventListener('click', () => openEditJornaleroModal(null));
+  }
+  const btnCloseJorModal = document.getElementById('btnCloseJornaleroModal');
+  const btnCancelJorModal = document.getElementById('btnCancelJornaleroModal');
+  const modalJor = document.getElementById('modalJornalero');
+  [btnCloseJorModal, btnCancelJorModal].forEach(b => {
+    if (b && modalJor) b.addEventListener('click', () => modalJor.classList.remove('open'));
+  });
+  const jorForm = document.getElementById('jornaleroForm');
+  if (jorForm) {
+    jorForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const name = document.getElementById('jorFormName').value.trim();
+      if (!name) {
+        showToast('El nombre y apellido del jornalero es obligatorio.', 'error');
+        return;
+      }
+      const jorData = {
+        id: document.getElementById('jorFormId').value || undefined,
+        nombre_completo: name,
+        dni_rut: document.getElementById('jorFormDni').value.trim(),
+        telefono: document.getElementById('jorFormPhone').value.trim(),
+        domicilio: (document.getElementById('jorFormAddress')?.value || '').trim(),
+        activo: document.getElementById('jorFormActive').checked
+      };
+      const savedOk = await DB.saveJornalero(jorData);
+      if (!savedOk) return;
+      if (typeof AsistenciaManager !== 'undefined') {
+        AsistenciaManager.onEmployeeSaved(jorData);
+      }
+      if (modalJor) modalJor.classList.remove('open');
+      showToast(`Jornalero ${jorData.nombre_completo} guardado.`, 'success');
     });
   }
 
@@ -17909,10 +18388,32 @@ function initializeApp() {
     if (el) el.addEventListener('change', () => renderProductionCharts());
   });
 
-  // 8. Búsqueda de Empleados
+  // 8. Búsqueda y Filtros de Personal (Empacadores y Jornaleros)
   const searchInput = document.getElementById('employeeSearchInput');
   if (searchInput) {
     searchInput.addEventListener('input', renderEmployeesTable);
+  }
+  const btnFilterActiveEmployees = document.getElementById('btnFilterActiveEmployees');
+  if (btnFilterActiveEmployees) {
+    btnFilterActiveEmployees.addEventListener('click', () => {
+      const next = btnFilterActiveEmployees.dataset.activeOnly !== 'true';
+      btnFilterActiveEmployees.dataset.activeOnly = next ? 'true' : 'false';
+      btnFilterActiveEmployees.classList.toggle('active', next);
+      renderEmployeesTable();
+    });
+  }
+  const jorSearchInput = document.getElementById('jornaleroSearchInput');
+  if (jorSearchInput) {
+    jorSearchInput.addEventListener('input', renderJornalerosTable);
+  }
+  const btnFilterActiveJornaleros = document.getElementById('btnFilterActiveJornaleros');
+  if (btnFilterActiveJornaleros) {
+    btnFilterActiveJornaleros.addEventListener('click', () => {
+      const next = btnFilterActiveJornaleros.dataset.activeOnly !== 'true';
+      btnFilterActiveJornaleros.dataset.activeOnly = next ? 'true' : 'false';
+      btnFilterActiveJornaleros.classList.toggle('active', next);
+      renderJornalerosTable();
+    });
   }
 
   // 9. Configuración de Parámetros (Local + Supabase)

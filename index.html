@@ -27,7 +27,7 @@
     (function() {
       try {
         const isSecureOrLocal = window.location.protocol === 'https:' || window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
-        const TARGET_VERSION = 'v3.41.0';
+        const TARGET_VERSION = 'v3.43.0';
         if (localStorage.getItem('magaretto_ui_version') !== TARGET_VERSION) {
           localStorage.setItem('magaretto_ui_version', TARGET_VERSION);
           localStorage.setItem('magaretto_theme', 'dark');
@@ -98,7 +98,7 @@
   </script>
 
   <!-- Custom Styles -->
-  <link rel="stylesheet" href="styles.css?v=3.41.0">
+  <link rel="stylesheet" href="styles.css?v=3.42.0">
 
   <!-- Estilos embebidos de máxima prioridad: Filtros de Dashboard Finca en una sola línea horizontal -->
   <style id="dash-finca-filters-inline-style">
@@ -473,7 +473,7 @@
 
         <!-- Versión Opcional -->
         <div class="sidebar-version">
-          <span>v3.41.0</span>
+          <span>v3.42.0</span>
         </div>
 
         <!-- Botón de Cerrar Sesión -->
@@ -1794,46 +1794,98 @@
              ==================================================================== -->
         <div class="tab-content" id="tab-employees">
 
-          <div class="section-actions-bar">
-            <div class="section-title-group">
-              <div class="card-icon-badge"><i class="fa-solid fa-users"></i></div>
-              <span class="section-heading-text">Nómina de Empacadores</span>
+          <div class="finca-subtabs" style="margin-bottom: 1rem;">
+            <button type="button" class="finca-subtab-btn active" id="empSubtabPackers" onclick="switchPersonalSubtab('empacadores')">
+              <i class="fa-solid fa-boxes-packing"></i> Empacadores (con Código)
+            </button>
+            <button type="button" class="finca-subtab-btn" id="empSubtabJornaleros" onclick="switchPersonalSubtab('jornaleros')">
+              <i class="fa-solid fa-people-carry-box"></i> Jornaleros (sin Código)
+            </button>
+          </div>
+
+          <div id="empacadoresPanel">
+            <div class="section-actions-bar">
+              <div class="section-title-group">
+                <div class="card-icon-badge"><i class="fa-solid fa-users"></i></div>
+                <span class="section-heading-text">Nómina de Empacadores</span>
+              </div>
+
+              <div class="section-controls-group">
+                <div class="search-input-wrapper">
+                  <i class="fa-solid fa-magnifying-glass search-icon"></i>
+                  <input type="text" id="employeeSearchInput" class="search-input" placeholder="Buscar por nombre, código o DNI...">
+                </div>
+                <button type="button" class="btn-secondary" id="btnFilterActiveEmployees" data-active-only="false">
+                  <i class="fa-solid fa-filter"></i> Solo Activos
+                </button>
+                <button type="button" class="btn-primary" id="btnNewEmployeeModal">
+                  <i class="fa-solid fa-user-plus"></i> Nuevo Empacador
+                </button>
+              </div>
             </div>
 
-            <div class="section-controls-group">
-              <div class="search-input-wrapper">
-                <i class="fa-solid fa-magnifying-glass search-icon"></i>
-                <input type="text" id="employeeSearchInput" class="search-input" placeholder="Buscar por nombre, código o DNI...">
-              </div>
-              <button type="button" class="btn-secondary" id="btnFilterActiveEmployees">
-                <i class="fa-solid fa-filter"></i> Solo Activos
-              </button>
-              <button type="button" class="btn-primary" id="btnNewEmployeeModal">
-                <i class="fa-solid fa-user-plus"></i> Nuevo Empacador
-              </button>
+            <!-- Tabla de Empacadores -->
+            <div class="table-responsive">
+              <table class="data-table" id="employeesTable">
+                <thead>
+                  <tr>
+                    <th>Código</th>
+                    <th>Nombre Completo</th>
+                    <th>DNI</th>
+                    <th>Teléfono</th>
+                    <th>Tarifa / Caja</th>
+                    <th>Estado</th>
+                    <th>Cajas Hoy</th>
+                    <th>Total Histórico</th>
+                    <th class="text-right">Acciones</th>
+                  </tr>
+                </thead>
+                <tbody id="employeesTableBody">
+                  <!-- Filas dinámicas -->
+                </tbody>
+              </table>
             </div>
           </div>
 
-          <!-- Tabla de Empleados -->
-          <div class="table-responsive">
-            <table class="data-table" id="employeesTable">
-              <thead>
-                <tr>
-                  <th>Código</th>
-                  <th>Nombre Completo</th>
-                  <th>DNI</th>
-                  <th>Teléfono</th>
-                  <th>Tarifa / Caja</th>
-                  <th>Estado</th>
-                  <th>Cajas Hoy</th>
-                  <th>Total Histórico</th>
-                  <th class="text-right">Acciones</th>
-                </tr>
-              </thead>
-              <tbody id="employeesTableBody">
-                <!-- Filas dinámicas -->
-              </tbody>
-            </table>
+          <div id="jornalerosPanel" style="display:none;">
+            <div class="section-actions-bar">
+              <div class="section-title-group">
+                <div class="card-icon-badge"><i class="fa-solid fa-people-carry-box"></i></div>
+                <span class="section-heading-text">Nómina de Jornaleros (sin Código ni Etiquetas)</span>
+              </div>
+
+              <div class="section-controls-group">
+                <div class="search-input-wrapper">
+                  <i class="fa-solid fa-magnifying-glass search-icon"></i>
+                  <input type="text" id="jornaleroSearchInput" class="search-input" placeholder="Buscar jornalero por nombre, DNI o domicilio...">
+                </div>
+                <button type="button" class="btn-secondary" id="btnFilterActiveJornaleros" data-active-only="false">
+                  <i class="fa-solid fa-filter"></i> Solo Activos
+                </button>
+                <button type="button" class="btn-primary" id="btnNewJornaleroModal">
+                  <i class="fa-solid fa-user-plus"></i> Nuevo Jornalero
+                </button>
+              </div>
+            </div>
+
+            <!-- Tabla de Jornaleros -->
+            <div class="table-responsive">
+              <table class="data-table" id="jornalerosTable">
+                <thead>
+                  <tr>
+                    <th>Nombre Completo</th>
+                    <th>DNI</th>
+                    <th>Teléfono</th>
+                    <th>Domicilio</th>
+                    <th>Estado</th>
+                    <th class="text-right">Acciones</th>
+                  </tr>
+                </thead>
+                <tbody id="jornalerosTableBody">
+                  <!-- Filas dinámicas -->
+                </tbody>
+              </table>
+            </div>
           </div>
 
         </div>
@@ -2758,6 +2810,8 @@
                   </button>
                 </div>
               </div>
+
+              <div class="pending-serial-bar" id="pendingSerialPortsBarCfg" style="display:none; margin-bottom: 1rem;"></div>
 
               <div class="zones-config-grid">
                 <!-- Zona 1 (Escáneres 1 al 4) -->
@@ -4033,8 +4087,8 @@
         <div class="modal-body">
           <div class="form-group">
             <label class="form-label" for="empFormCode">Código de Empacador (4 Dígitos)</label>
-            <input type="text" id="empFormCode" class="form-control input-mono-strong" placeholder="Ej: 0121" maxlength="10" required>
-            <div class="form-hint">Primeros 4 dígitos del código de barra de 8 dígitos (ej: 0121).</div>
+            <input type="text" id="empFormCode" class="form-control input-mono-strong" placeholder="Ej: 0059" maxlength="10" required>
+            <div class="form-hint">Primeros 4 dígitos del código de barra de 8 dígitos (ej: 0059).</div>
           </div>
 
           <div class="form-group">
@@ -4059,12 +4113,60 @@
 
           <div class="form-group form-check-row">
             <input type="checkbox" id="empFormActive" class="ui-checkbox" checked>
-            <label for="empFormActive" class="form-check-label">Empleado Activo en Planta</label>
+            <label for="empFormActive" class="form-check-label">Empacador Activo en Planta</label>
           </div>
         </div>
         <div class="modal-footer">
           <button type="button" class="btn-secondary" id="btnCancelEmployeeModal">Cancelar</button>
-          <button type="submit" class="btn-primary"><i class="fa-solid fa-save"></i> Guardar Empleado</button>
+          <button type="submit" class="btn-primary"><i class="fa-solid fa-save"></i> Guardar Empacador</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ========================================================================
+       MODAL: NUEVO / EDITAR JORNALERO (SIN CÓDIGO)
+       ======================================================================== -->
+  <div class="modal-backdrop" id="modalJornalero">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3 id="modalJornaleroTitle" class="modal-title-group">
+          <span class="card-icon-badge"><i class="fa-solid fa-people-carry-box"></i></span>
+          <span>Nuevo Jornalero</span>
+        </h3>
+        <button type="button" class="btn-close-modal" id="btnCloseJornaleroModal" aria-label="Cerrar modal">&times;</button>
+      </div>
+      <form id="jornaleroForm">
+        <input type="hidden" id="jorFormId">
+        <div class="modal-body">
+          <div class="form-group">
+            <label class="form-label" for="jorFormName">Nombre y Apellido</label>
+            <input type="text" id="jorFormName" class="form-control" placeholder="Ej: Cruzate Guzmán Melanie" required>
+          </div>
+
+          <div class="form-group">
+            <label class="form-label" for="jorFormDni">DNI</label>
+            <input type="text" id="jorFormDni" class="form-control" placeholder="Ej: 46399502">
+          </div>
+
+          <div class="form-group">
+            <label class="form-label" for="jorFormPhone">Teléfono de Contacto</label>
+            <input type="text" id="jorFormPhone" class="form-control" placeholder="Ej: 2622-272917">
+          </div>
+
+          <div class="form-group">
+            <label class="form-label" for="jorFormAddress">Domicilio</label>
+            <input type="text" id="jorFormAddress" class="form-control" placeholder="Ej: Calle Belgrano 137">
+          </div>
+
+          <div class="form-group form-check-row">
+            <input type="checkbox" id="jorFormActive" class="ui-checkbox" checked>
+            <label for="jorFormActive" class="form-check-label">Jornalero Activo en Planta</label>
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn-secondary" id="btnCancelJornaleroModal">Cancelar</button>
+          <button type="submit" class="btn-primary"><i class="fa-solid fa-save"></i> Guardar Jornalero</button>
         </div>
       </form>
     </div>
@@ -5227,7 +5329,7 @@
   <div class="toast-container" id="toastContainer"></div>
 
   <!-- Script de la Aplicación -->
-  <script src="labels.js?v=1.0.15"></script>
-  <script src="app.js?v=3.42.0"></script>
+  <script src="labels.js?v=1.0.16"></script>
+  <script src="app.js?v=3.44.0"></script>
 </body>
 </html>

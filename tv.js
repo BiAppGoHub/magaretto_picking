@@ -503,8 +503,14 @@
     renderRanking(ranking, totalBoxes);
   }
 
-  function setupRealtime() {
-    if (!state.client || state.realtimeChannel) return;
+  function setupRealtime(forceReset = false) {
+    if (!state.client) return;
+    if (forceReset && state.realtimeChannel && typeof state.client.removeChannel === 'function') {
+      try { state.client.removeChannel(state.realtimeChannel); } catch (_) {}
+      state.realtimeChannel = null;
+    }
+    const chState = state.realtimeChannel && state.realtimeChannel.state;
+    if (state.realtimeChannel && (chState === 'joined' || chState === 'joining')) return;
     try {
       state.realtimeChannel = state.client
         .channel('magaretto-tv-live')
@@ -532,9 +538,19 @@
         .subscribe((status) => {
           if (status === 'SUBSCRIBED') {
             setConnectionPill(true, 'EN VIVO');
+            fetchTodayScans();
+          } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') {
+            setConnectionPill(false, 'RECONECTANDO...');
+            if (state.realtimeChannel && typeof state.client.removeChannel === 'function') {
+              try { state.client.removeChannel(state.realtimeChannel); } catch (_) {}
+            }
+            state.realtimeChannel = null;
+            if (state.realtimeRetryTimer) clearTimeout(state.realtimeRetryTimer);
+            state.realtimeRetryTimer = setTimeout(() => setupRealtime(), 5000);
           }
         });
     } catch (e) {
+      state.realtimeChannel = null;
       console.warn('Error en Realtime Vista TV:', e);
     }
   }
@@ -625,8 +641,22 @@
     setupRealtime();
 
     setInterval(() => {
+      setupRealtime();
       fetchTodayScans();
     }, POLL_MS);
+
+    window.addEventListener('online', () => {
+      setupRealtime(true);
+      fetchEmployees();
+      fetchTodayScans();
+    });
+
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') {
+        setupRealtime();
+        fetchTodayScans();
+      }
+    });
 
     setInterval(() => {
       fetchEmployees();

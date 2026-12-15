@@ -62,14 +62,29 @@ VALUES
     ('BOLSA20', 'BOLSA 20 KG', 20.00, 'Bolsa de 20 Kilogramos para segunda / granel')
 ON CONFLICT (codigo) DO UPDATE SET nombre = EXCLUDED.nombre, capacidad_kg = EXCLUDED.capacidad_kg;
 
--- 5. TABLA DE EMPLEADOS / EMPACADORES
+-- 5. TABLA DE EMPLEADOS / EMPACADORES (CON CÓDIGO DE BARRAS)
 CREATE TABLE IF NOT EXISTS public.empleados (
     id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
     codigo_empleado VARCHAR(10) UNIQUE NOT NULL,
     nombre_completo TEXT NOT NULL,
     dni_rut TEXT,
     telefono TEXT,
+    domicilio TEXT,
+    tipo_personal TEXT NOT NULL DEFAULT 'empacador' CHECK (tipo_personal IN ('empacador', 'jornalizado')),
     tarifa_personalizada NUMERIC(10, 2),
+    activo BOOLEAN DEFAULT TRUE,
+    notas TEXT,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
+    updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
+);
+
+-- 5B. TABLA SEPARADA DE JORNALEROS (SIN CÓDIGO DE EMPACADOR / SIN IMPRESIÓN DE ETIQUETAS)
+CREATE TABLE IF NOT EXISTS public.jornaleros (
+    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    nombre_completo TEXT NOT NULL,
+    dni_rut TEXT,
+    telefono TEXT,
+    domicilio TEXT,
     activo BOOLEAN DEFAULT TRUE,
     notas TEXT,
     created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),

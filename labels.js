@@ -604,7 +604,7 @@
     getActiveEmployeesSorted() {
       const employees = (global.AppState && Array.isArray(global.AppState.employees)) ? global.AppState.employees : [];
       return employees
-        .filter(e => e && e.activo !== false)
+        .filter(e => e && e.activo !== false && String(e.tipo_personal || 'empacador').toLowerCase() !== 'jornalizado')
         .slice()
         .sort((a, b) => String(a.codigo_empleado || '').localeCompare(String(b.codigo_empleado || ''), undefined, { numeric: true }));
     },
@@ -1542,14 +1542,20 @@
 
         if (!histRes.error && Array.isArray(histRes.data)) {
           this.auditLotes = histRes.data;
-        } else if (histRes.error && !options.silent) {
+        } else if (histRes.error) {
           console.warn('Error cargando historial de impresión:', histRes.error);
+          if (!options.silent && typeof global.showToast === 'function') {
+            global.showToast('No se pudo cargar el historial de etiquetas: ' + (histRes.error.message || 'error'), 'warning');
+          }
         }
 
         if (!concRes.error && Array.isArray(concRes.data)) {
           this.auditReconciliation = concRes.data;
-        } else if (concRes.error && !options.silent) {
+        } else if (concRes.error) {
           console.warn('Error cargando conciliación de etiquetas:', concRes.error);
+          if (!options.silent && typeof global.showToast === 'function') {
+            global.showToast('No se pudo cargar la comparativa de etiquetas: ' + (concRes.error.message || 'error'), 'warning');
+          }
         }
 
         this.renderAuditKPIs();
