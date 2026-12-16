@@ -539,6 +539,67 @@
       white-space: nowrap;
     }
 
+    .tv-producer-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      background: rgba(16, 185, 129, 0.14);
+      border-color: rgba(16, 185, 129, 0.42);
+      color: var(--tv-text);
+      max-width: min(40vw, 560px);
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .tv-producer-pill i {
+      color: #34d399;
+      flex-shrink: 0;
+    }
+
+    .tv-producer-pill strong {
+      color: #6ee7b7;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .tv-producer-pill.is-empty {
+      background: var(--tv-surface-2);
+      border-color: var(--tv-border);
+      color: var(--tv-text-sec);
+      opacity: 0.78;
+    }
+
+    .tv-producer-pill.is-empty i,
+    .tv-producer-pill.is-empty strong {
+      color: var(--tv-text-sec);
+    }
+
+    [data-theme="light"] .tv-producer-pill {
+      background: rgba(16, 185, 129, 0.12);
+      border-color: rgba(16, 185, 129, 0.36);
+      color: #064e3b;
+    }
+
+    [data-theme="light"] .tv-producer-pill i {
+      color: #059669;
+    }
+
+    [data-theme="light"] .tv-producer-pill strong {
+      color: #047857;
+    }
+
+    [data-theme="light"] .tv-producer-pill.is-empty {
+      background: var(--tv-surface-2);
+      border-color: var(--tv-border);
+      color: var(--tv-text-sec);
+    }
+
+    [data-theme="light"] .tv-producer-pill.is-empty i,
+    [data-theme="light"] .tv-producer-pill.is-empty strong {
+      color: var(--tv-text-sec);
+    }
+
     .tv-podium-grid {
       display: grid;
       grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -951,6 +1012,10 @@
             <span>Ranking de Empacadores · Día Corriente</span>
           </h2>
           <div class="tv-ranking-meta">
+            <span class="tv-page-pill tv-producer-pill is-empty" id="tvActiveProducerPill" title="Productor en proceso actual">
+              <i class="fa-solid fa-seedling"></i>
+              <span>Productor: <strong id="tvActiveProducerName">Sin asignar</strong></span>
+            </span>
             <span class="tv-page-pill tv-total-pill" id="tvTotalBoxesPill"><strong id="tvTotalBoxes">0</strong> cajas hoy</span>
             <span class="tv-page-pill" id="tvRankingCount">0 empacadores</span>
             <span class="tv-page-pill" id="tvPageIndicator" style="display:none;">Pág. 1 / 1</span>
@@ -986,6 +1051,6 @@
     </footer>
   </div>
 
-  <script src="tv.js?v=1.0.7"></script>
+  <script src="tv.js?v=1.0.8"></script>
 </body>
 </html>

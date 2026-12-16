@@ -5294,6 +5294,7 @@ class DatabaseEngine {
         }
       }
       await PackingOptions.loadFromSupabase();
+      if (typeof ProducerModule !== 'undefined') await ProducerModule.loadActiveFromSupabase();
       if (typeof OperativeParamsConfig !== 'undefined') await OperativeParamsConfig.loadFromSupabase();
       if (typeof BoxReturnManager !== 'undefined') await BoxReturnManager.loadFromSupabase();
       if (typeof ObservedScansManager !== 'undefined') await ObservedScansManager.loadFromSupabase();
@@ -5307,6 +5308,7 @@ class DatabaseEngine {
       if (typeof window !== 'undefined' && window.FincaManager) {
         await window.FincaManager.loadAllFromSupabase();
       }
+      if (typeof ProducerModule !== 'undefined') ProducerModule.renderAll();
       this.setupRealtimeSubscriptions();
       this.startSyncWorker();
       return true;
@@ -5905,6 +5907,13 @@ class DatabaseEngine {
     if (scanRecord.calibre) {
       payload.calibre = String(scanRecord.calibre).substring(0, 12);
     }
+    const isUUID = (v) => typeof v === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v);
+    if (scanRecord.productor_id && isUUID(String(scanRecord.productor_id))) {
+      payload.productor_id = String(scanRecord.productor_id);
+    }
+    if (scanRecord.productor_nombre) {
+      payload.productor_nombre = String(scanRecord.productor_nombre).trim().substring(0, 160);
+    }
     return payload;
   }
 
@@ -5958,7 +5967,9 @@ class DatabaseEngine {
       p_fecha_dia: payload.fecha_dia || getLocalDateString(),
       p_turno: payload.turno || 'Mañana',
       p_linea_empaque: payload.linea_empaque || 'Línea 1',
-      p_origen_dispositivo: payload.origen_dispositivo || 'Pistola USB'
+      p_origen_dispositivo: payload.origen_dispositivo || 'Pistola USB',
+      p_productor_id: payload.productor_id || null,
+      p_productor_nombre: payload.productor_nombre || null
     };
   }
 
@@ -6093,6 +6104,9 @@ class DatabaseEngine {
           }
           if (typeof OperativeParamsConfig !== 'undefined') {
             await OperativeParamsConfig.loadFromSupabase();
+          }
+          if (typeof ProducerModule !== 'undefined') {
+            await ProducerModule.loadActiveFromSupabase();
           }
         }
       }
@@ -6230,6 +6244,8 @@ class DatabaseEngine {
             console.log('⚡ Realtime: cambio en configuracion detectado:', payload);
             if (payload.new && payload.new.id === 'envase_jornada') {
               PackingOptions.handleRemoteUpdate(payload.new.nombre_empresa);
+            } else if (payload.new && payload.new.id === 'productor_jornada') {
+              if (typeof ProducerModule !== 'undefined') ProducerModule.handleRemoteActiveUpdate(payload.new.nombre_empresa);
             } else if (payload.new && payload.new.id === 'picking_catalog') {
               PickingCatalogConfig.handleRemoteUpdate(payload.new.nombre_empresa);
             } else if (payload.new && payload.new.id === 'label_templates_v1') {
@@ -6302,6 +6318,16 @@ class DatabaseEngine {
         )
         .on(
           'postgres_changes',
+          { event: '*', schema: 'public', table: 'finca_productores' },
+          async () => {
+            if (typeof FincaManager !== 'undefined' && typeof FincaManager.loadProductoresFromSupabase === 'function') {
+              await FincaManager.loadProductoresFromSupabase();
+            }
+            if (typeof ProducerModule !== 'undefined') ProducerModule.renderAll();
+          }
+        )
+        .on(
+          'postgres_changes',
           { event: '*', schema: 'public', table: 'usuarios_sistema' },
           () => {
             if (AppState.currentUser && isAdminLikeRole(AppState.currentUser.rol)) {
@@ -6315,6 +6341,7 @@ class DatabaseEngine {
             this.loadTodayScans(false);
             this.loadLocalEmployees({ onlyIfChanged: true });
             if (typeof PackingOptions !== 'undefined') PackingOptions.loadFromSupabase();
+            if (typeof ProducerModule !== 'undefined') ProducerModule.loadActiveFromSupabase();
             if (typeof OperativeParamsConfig !== 'undefined') OperativeParamsConfig.loadFromSupabase();
             if (typeof MultiZoneScannerManager !== 'undefined') MultiZoneScannerManager.loadFromSupabase();
             if (typeof ObservedScansManager !== 'undefined') {
@@ -6409,6 +6436,9 @@ class DatabaseEngine {
         renderLiveScansList();
         renderEmployeeAccumulatedList();
         renderEmployeesTable();
+        if (AppState.activeTab === 'tab-productores' && typeof ProducerModule !== 'undefined') {
+          ProducerModule.renderTable();
+        }
 
         if (typeof DescarteManager !== 'undefined') {
           if (typeof DescarteManager.loadWasteRecords === 'function') {
@@ -6435,7 +6465,7 @@ class DatabaseEngine {
       const { data, error } = await this.fetchAllSupabaseRows(() =>
         AppState.supabaseClient
           .from('registros_cajas')
-          .select('id, empleado_id, codigo_empleado_extraido, codigo_barra_leido, empleado_nombre_snapshot, fecha_dia, fecha_hora, numero_correlativo, codigo_calidad, nombre_calidad, nombre_tipo_caja')
+          .select('id, empleado_id, codigo_empleado_extraido, codigo_barra_leido, empleado_nombre_snapshot, fecha_dia, fecha_hora, numero_correlativo, codigo_calidad, nombre_calidad, nombre_tipo_caja, productor_id, productor_nombre')
           .order('fecha_hora', { ascending: false })
       );
 
@@ -6823,6 +6853,9 @@ async function handleBarcodeScanned(barcode, options = {}) {
       ? parseFloat(matchedEmployee.tarifa_personalizada)
       : APP_CONFIG.TARIFA_BASE;
 
+    const activeProd = (typeof ProducerModule !== 'undefined') ? ProducerModule.getActiveProducer() : null;
+    const isValidProdUuid = activeProd && typeof activeProd.id === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(activeProd.id);
+
     const newRecord = {
       id: 'scan_' + now + '_' + Math.random().toString(36).substr(2, 5),
       empleado_id: matchedEmployee.id,
@@ -6842,6 +6875,8 @@ async function handleBarcodeScanned(barcode, options = {}) {
       linea_empaque: resolved.zoneName,
       origen_dispositivo: resolved.deviceLabel,
       numero_correlativo: parsed.correlativo || '',
+      productor_id: isValidProdUuid ? activeProd.id : null,
+      productor_nombre: activeProd ? (activeProd.nombre || activeProd.razon_social || null) : null,
       es_prueba: !!APP_CONFIG.MODO_PRUEBA
     };
 
@@ -8856,6 +8891,7 @@ function switchTab(targetTabId) {
     'tab-waste': { title: 'Control de Descarte', subtitle: 'Registro y auditoría de cajas de descarte manual' },
     'tab-box-history': { title: 'Historial de Cajas', subtitle: 'Listado paginado de cajas registradas con filtros y eliminación (solo administradores)' },
     'tab-observed': { title: 'Lecturas Observadas', subtitle: 'Lecturas rechazadas resguardadas en Supabase para revisar y reprocesar desde cualquier PC' },
+    'tab-productores': { title: 'Productores', subtitle: 'Registro de productores, razón social y previsualización del historial de empaquetados' },
     'tab-dashboard': { title: 'Tablero / Dashboard', subtitle: 'Métricas generales, avances y gráficos de empaque' },
     'tab-employees': { title: 'Padrón de Personal', subtitle: 'Gestión de empacadores y tarifas personalizadas' },
     'tab-labels': { title: 'Etiquetas y Códigos de Barra', subtitle: 'Diseño de etiquetas térmicas por variantes e impresión SCH-TEC' },
@@ -8898,6 +8934,8 @@ function switchTab(targetTabId) {
     if (typeof BoxHistoryManager !== 'undefined') BoxHistoryManager.onTabActivated();
   } else if (targetTabId === 'tab-observed') {
     if (typeof ObservedScansManager !== 'undefined') ObservedScansManager.onTabActivated();
+  } else if (targetTabId === 'tab-productores') {
+    if (typeof ProducerModule !== 'undefined') ProducerModule.renderAll();
   } else if (targetTabId === 'tab-dashboard') {
     DashboardManager.renderView();
   } else if (targetTabId === 'tab-payroll') {
@@ -12141,6 +12179,19 @@ const SearchPaletteManager = window.SearchPaletteManager = {
         action: () => {
           switchTab('tab-employees');
           openEditEmployeeModal(null);
+        }
+      });
+    }
+
+    const prodBtn = document.querySelector('.nav-tab[data-tab="tab-productores"]');
+    if (prodBtn && prodBtn.style.display !== 'none' && role !== 'Ejecutivo') {
+      entries.push({
+        title: 'Nuevo Productor',
+        meta: 'Productores',
+        icon: 'fa-solid fa-tractor',
+        action: () => {
+          switchTab('tab-productores');
+          if (typeof FincaManager !== 'undefined') FincaManager.openProductorModal(null);
         }
       });
     }
@@ -15498,6 +15549,25 @@ const FincaManager = window.FincaManager = {
   // ============================================================================
   // GESTIÓN DE CATÁLOGOS / MAESTROS (PRODUCTORES, FLETEROS, ORÍGENES)
   // ============================================================================
+  async loadProductoresFromSupabase() {
+    if (!AppState.supabaseClient || !AppState.supabaseConnected) return;
+    try {
+      const { data: prods, error: errProd } = await AppState.supabaseClient
+        .from('finca_productores')
+        .select('*')
+        .order('nombre', { ascending: true });
+      if (!errProd && Array.isArray(prods)) {
+        AppState.finca.productores = prods;
+        this.saveToLocalStorage();
+        this.populateSelects();
+        this.renderProductoresTable();
+        if (typeof ProducerModule !== 'undefined') ProducerModule.renderAll();
+      }
+    } catch (e) {
+      console.warn('Error cargando productores:', e);
+    }
+  },
+
   renderProductoresTable() {
     const tbody = document.getElementById('tableProductoresBody');
     const badge = document.getElementById('badgeTotalProductores');
@@ -15508,12 +15578,13 @@ const FincaManager = window.FincaManager = {
     if (badge) badge.textContent = `${activeCount} Activos`;
 
     if (items.length === 0) {
-      tbody.innerHTML = `<tr><td colspan="7" style="text-align:center; padding:2rem; color:var(--text-muted);">No hay productores registrados.</td></tr>`;
+      tbody.innerHTML = `<tr><td colspan="8" style="text-align:center; padding:2rem; color:var(--text-muted);">No hay productores registrados.</td></tr>`;
       return;
     }
 
     tbody.innerHTML = items.map(p => `
       <tr>
+        <td style="color:var(--text-secondary);">${escapeHtml(p.razon_social || '-')}</td>
         <td><strong style="color:var(--text-primary);">${escapeHtml(p.nombre)}</strong></td>
         <td><span class="ui-kbd">${escapeHtml(p.cuit_dni || '-')}</span></td>
         <td>${escapeHtml(p.telefono || '-')}</td>
@@ -15526,6 +15597,9 @@ const FincaManager = window.FincaManager = {
         </td>
         <td class="text-right">
           <div style="display:inline-flex; gap:0.35rem;">
+            <button class="btn-action-sm" style="background:rgba(59,130,246,0.14); color:var(--accent-primary);" onclick="ProducerModule.openPreviewModal('${p.id}')" title="Previsualizar historial de empaquetados">
+              <i class="fa-solid fa-eye"></i>
+            </button>
             <button class="btn-action-sm btn-edit-user" onclick="FincaManager.openProductorModal('${p.id}')" title="Editar">
               <i class="fa-solid fa-pen-to-square"></i>
             </button>
@@ -15550,6 +15624,8 @@ const FincaManager = window.FincaManager = {
       if (!p) return;
       if (title) title.innerHTML = '<span class="card-icon-badge"><i class="fa-solid fa-pen-to-square"></i></span><span>Editar Productor</span>';
       if (hiddenId) hiddenId.value = p.id;
+      const rsEl = document.getElementById('prodFormRazonSocial');
+      if (rsEl) rsEl.value = p.razon_social || '';
       document.getElementById('prodFormNombre').value = p.nombre || '';
       document.getElementById('prodFormCuit').value = p.cuit_dni || '';
       document.getElementById('prodFormTel').value = p.telefono || '';
@@ -15565,14 +15641,17 @@ const FincaManager = window.FincaManager = {
 
   async saveProductor() {
     const prodId = document.getElementById('prodFormId')?.value;
+    const razonSocial = document.getElementById('prodFormRazonSocial')?.value?.trim() || '';
     const nombre = document.getElementById('prodFormNombre')?.value?.trim();
     if (!nombre) {
       showToast('Ingresa el nombre del productor.', 'error');
       return;
     }
 
+    const tempId = prodId || ('prod_' + Date.now());
     const record = {
-      id: prodId || ('prod_' + Date.now()),
+      id: tempId,
+      razon_social: razonSocial,
       nombre: nombre,
       cuit_dni: document.getElementById('prodFormCuit')?.value?.trim() || '',
       telefono: document.getElementById('prodFormTel')?.value?.trim() || '',
@@ -15582,9 +15661,46 @@ const FincaManager = window.FincaManager = {
       created_at: new Date().toISOString()
     };
 
+    if (AppState.supabaseClient && AppState.supabaseConnected) {
+      try {
+        const isExistingUuid = prodId && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(prodId);
+        const cloudPayload = {
+          razon_social: razonSocial || null,
+          nombre,
+          cuit_dni: record.cuit_dni,
+          telefono: record.telefono,
+          ubicacion: record.ubicacion,
+          tarifa_referencia_kilo: record.tarifa_referencia_kilo,
+          activo: true
+        };
+        if (isExistingUuid) {
+          const { data, error } = await AppState.supabaseClient
+            .from('finca_productores')
+            .update(cloudPayload)
+            .eq('id', prodId)
+            .select()
+            .single();
+          if (error) throw error;
+          if (data && data.id) Object.assign(record, data);
+        } else {
+          const { data, error } = await AppState.supabaseClient
+            .from('finca_productores')
+            .insert([cloudPayload])
+            .select()
+            .single();
+          if (error) throw error;
+          if (data && data.id) Object.assign(record, data);
+        }
+      } catch (e) {
+        console.warn('Error guardando productor en Supabase:', e);
+        showToast(`⚠️ Error guardando en la nube: ${e.message || 'sin conexión'}`, 'warning');
+      }
+    }
+
     if (prodId) {
-      const idx = AppState.finca.productores.findIndex(p => p.id === prodId);
+      const idx = AppState.finca.productores.findIndex(p => p.id === prodId || p.id === record.id);
       if (idx !== -1) AppState.finca.productores[idx] = { ...AppState.finca.productores[idx], ...record };
+      else AppState.finca.productores.push(record);
     } else {
       AppState.finca.productores.push(record);
     }
@@ -15592,15 +15708,10 @@ const FincaManager = window.FincaManager = {
     this.saveToLocalStorage();
     this.populateSelects();
     this.renderProductoresTable();
-    document.getElementById('modalFincaProductor')?.classList.remove('open');
-
-    if (AppState.supabaseClient && AppState.supabaseConnected) {
-      try {
-        const payload = { ...record };
-        if (String(payload.id).startsWith('prod_')) delete payload.id;
-        await AppState.supabaseClient.from('finca_productores').upsert([payload]);
-      } catch (e) {}
+    if (typeof ProducerModule !== 'undefined') {
+      ProducerModule.onProducerSaved(record);
     }
+    document.getElementById('modalFincaProductor')?.classList.remove('open');
 
     showToast(`Productor "${nombre}" guardado.`, 'success');
   },
@@ -15619,6 +15730,12 @@ const FincaManager = window.FincaManager = {
       try {
         await AppState.supabaseClient.from('finca_productores').delete().eq('id', prodId);
       } catch (e) {}
+    }
+    if (typeof ProducerModule !== 'undefined') {
+      if (ProducerModule.activeProducer && String(ProducerModule.activeProducer.id) === String(prodId)) {
+        ProducerModule.setActiveProducerById('', { syncCloud: true, silentToast: true });
+      }
+      ProducerModule.renderAll();
     }
     showToast('Productor eliminado.', 'info');
   },
@@ -17984,6 +18101,615 @@ const ObservedScansManager = {
 window.ObservedScansManager = ObservedScansManager;
 
 // ==============================================================================
+// 9D. MÓDULO PRODUCTORES (REGISTRO, PREVISUALIZACIÓN DE EMPAQUETADOS Y TV)
+// ==============================================================================
+const ProducerModule = {
+  CLOUD_DOC_ID: 'productor_jornada',
+  STORAGE_KEY: 'magaretto_active_producer_v1',
+  activeProducer: null,
+  previewProducer: null,
+  previewTab: 'resumen',
+  previewRecords: [],
+  _initialized: false,
+
+  init() {
+    this.loadLocalActiveProducer();
+    if (!this._initialized) {
+      this._initialized = true;
+      this.bindEvents();
+    }
+    this.renderAll();
+  },
+
+  bindEvents() {
+    document.getElementById('producerModuleSearch')?.addEventListener('input', () => this.renderTable());
+    const btnActiveFilter = document.getElementById('btnFilterActiveProductoresModule');
+    if (btnActiveFilter) {
+      btnActiveFilter.addEventListener('click', () => {
+        const next = btnActiveFilter.dataset.activeOnly !== 'true';
+        btnActiveFilter.dataset.activeOnly = next ? 'true' : 'false';
+        btnActiveFilter.classList.toggle('active', next);
+        this.renderTable();
+      });
+    }
+    document.getElementById('btnNewProducerModule')?.addEventListener('click', () => {
+      if (typeof FincaManager !== 'undefined') FincaManager.openProductorModal(null);
+    });
+    document.getElementById('btnScannerNewProducer')?.addEventListener('click', () => {
+      if (typeof FincaManager !== 'undefined') FincaManager.openProductorModal(null);
+    });
+    document.getElementById('scannerActiveProducerSelect')?.addEventListener('change', (e) => {
+      this.setActiveProducerById(e.target.value, { syncCloud: true });
+    });
+    document.getElementById('btnScannerPreviewProducer')?.addEventListener('click', () => {
+      if (this.activeProducer && this.activeProducer.id) {
+        this.openPreviewModal(this.activeProducer.id);
+      }
+    });
+    document.getElementById('prodPrevSearchInput')?.addEventListener('input', () => this.renderPreviewTable());
+  },
+
+  loadLocalActiveProducer() {
+    try {
+      const raw = localStorage.getItem(this.STORAGE_KEY);
+      this.activeProducer = raw ? JSON.parse(raw) : null;
+    } catch (_) {
+      this.activeProducer = null;
+    }
+  },
+
+  saveLocalActiveProducer(prod) {
+    try {
+      if (prod && prod.id) {
+        localStorage.setItem(this.STORAGE_KEY, JSON.stringify(prod));
+      } else {
+        localStorage.removeItem(this.STORAGE_KEY);
+      }
+    } catch (_) {}
+  },
+
+  getProducersList() {
+    return Array.isArray(AppState?.finca?.productores) ? AppState.finca.productores : [];
+  },
+
+  getActiveProducer() {
+    return this.activeProducer && (this.activeProducer.id || this.activeProducer.nombre) ? this.activeProducer : null;
+  },
+
+  async setActiveProducerById(prodId, options = {}) {
+    const cleanId = String(prodId || '').trim();
+    if (!cleanId) {
+      this.activeProducer = null;
+      this.saveLocalActiveProducer(null);
+      this.syncScannerBarUI();
+      if (options.syncCloud !== false) await this.saveActiveToSupabase();
+      if (!options.silentToast) showToast('Sin productor seleccionado para el empaque actual.', 'info');
+      return;
+    }
+
+    const found = this.getProducersList().find(p => String(p.id) === cleanId);
+    if (!found) return;
+
+    this.activeProducer = {
+      id: found.id,
+      nombre: found.nombre || '',
+      razon_social: found.razon_social || '',
+      telefono: found.telefono || '',
+      updatedAt: new Date().toISOString()
+    };
+    this.saveLocalActiveProducer(this.activeProducer);
+    this.syncScannerBarUI();
+    if (options.syncCloud !== false) await this.saveActiveToSupabase();
+    if (!options.silentToast) {
+      const lbl = found.razon_social ? `${found.nombre} (${found.razon_social})` : found.nombre;
+      showToast(`🌱 Productor en proceso: ${lbl}`, 'success');
+    }
+  },
+
+  async saveActiveToSupabase() {
+    if (!AppState.supabaseClient || !AppState.supabaseConnected) return;
+    const payload = this.activeProducer
+      ? {
+          id: this.activeProducer.id || null,
+          nombre: this.activeProducer.nombre || '',
+          razon_social: this.activeProducer.razon_social || '',
+          telefono: this.activeProducer.telefono || '',
+          updatedAt: new Date().toISOString()
+        }
+      : { id: null, nombre: '', razon_social: '', telefono: '', updatedAt: new Date().toISOString() };
+
+    try {
+      await AppState.supabaseClient
+        .from('configuracion')
+        .upsert({
+          id: this.CLOUD_DOC_ID,
+          nombre_empresa: JSON.stringify(payload),
+          updated_at: new Date().toISOString()
+        });
+    } catch (e) {
+      console.warn('Error guardando productor activo en Supabase:', e);
+    }
+  },
+
+  async loadActiveFromSupabase() {
+    if (!AppState.supabaseClient || !AppState.supabaseConnected) return;
+    try {
+      const { data, error } = await AppState.supabaseClient
+        .from('configuracion')
+        .select('id, nombre_empresa')
+        .eq('id', this.CLOUD_DOC_ID)
+        .maybeSingle();
+      if (!error && data && data.nombre_empresa) {
+        this.handleRemoteActiveUpdate(data.nombre_empresa, { silent: true });
+      }
+    } catch (e) {
+      console.warn('Error leyendo productor activo desde Supabase:', e);
+    }
+  },
+
+  handleRemoteActiveUpdate(rawValue, options = {}) {
+    if (!rawValue || typeof rawValue !== 'string') return;
+    let parsed = null;
+    try { parsed = JSON.parse(rawValue); } catch (_) { return; }
+    if (!parsed || typeof parsed !== 'object') return;
+
+    const prevId = this.activeProducer?.id || '';
+    const nextId = parsed.id || '';
+    const nextProd = nextId || parsed.nombre
+      ? {
+          id: nextId,
+          nombre: parsed.nombre || '',
+          razon_social: parsed.razon_social || '',
+          telefono: parsed.telefono || '',
+          updatedAt: parsed.updatedAt || new Date().toISOString()
+        }
+      : null;
+
+    this.activeProducer = nextProd;
+    this.saveLocalActiveProducer(nextProd);
+    this.syncScannerBarUI();
+
+    if (!options.silent && prevId !== nextId && nextProd && nextProd.nombre) {
+      showToast(`🌱 Productor actualizado: ${nextProd.nombre}`, 'info');
+    }
+  },
+
+  onProducerSaved(savedProd) {
+    this.renderAll();
+    if (this.activeProducer && savedProd && String(this.activeProducer.id) === String(savedProd.id)) {
+      this.activeProducer = {
+        id: savedProd.id,
+        nombre: savedProd.nombre || '',
+        razon_social: savedProd.razon_social || '',
+        telefono: savedProd.telefono || '',
+        updatedAt: new Date().toISOString()
+      };
+      this.saveLocalActiveProducer(this.activeProducer);
+      this.syncScannerBarUI();
+      this.saveActiveToSupabase();
+    }
+  },
+
+  renderAll() {
+    this.syncScannerBarUI();
+    this.renderTable();
+  },
+
+  syncScannerBarUI() {
+    const sel = document.getElementById('scannerActiveProducerSelect');
+    const bar = document.getElementById('activeProducerScannerBar');
+    const hint = document.getElementById('activeProducerMetaHint');
+    const btnPrev = document.getElementById('btnScannerPreviewProducer');
+    const navBadge = document.getElementById('navProductoresBadge');
+    const prods = this.getProducersList().filter(p => p && p.activo !== false);
+
+    if (navBadge) navBadge.textContent = String(prods.length);
+
+    if (sel) {
+      const currentVal = this.activeProducer?.id || '';
+      sel.innerHTML = '<option value="">-- Sin productor asignado --</option>' +
+        prods.map(p => {
+          const rs = p.razon_social ? ` — ${p.razon_social}` : '';
+          return `<option value="${escapeHtml(p.id)}">${escapeHtml(p.nombre)}${escapeHtml(rs)}</option>`;
+        }).join('');
+      if (currentVal && prods.some(p => String(p.id) === String(currentVal))) {
+        sel.value = currentVal;
+      } else {
+        sel.value = '';
+      }
+    }
+
+    const active = this.getActiveProducer();
+    if (bar) bar.classList.toggle('has-producer', Boolean(active && active.id));
+    if (btnPrev) btnPrev.disabled = !(active && active.id);
+    if (hint) {
+      if (active && active.nombre) {
+        const parts = [`Empaquetando ahora: <strong>${escapeHtml(active.nombre)}</strong>`];
+        if (active.razon_social) parts.push(`Razón social: ${escapeHtml(active.razon_social)}`);
+        if (active.telefono) parts.push(`Tel: ${escapeHtml(active.telefono)}`);
+        hint.innerHTML = parts.join(' · ');
+      } else {
+        hint.textContent = 'Seleccioná el productor que se está empaquetando ahora (se muestra en el monitor TV).';
+      }
+    }
+  },
+
+  countBoxesForProducer(prod) {
+    const matchFn = (r) => {
+      if (!r) return false;
+      const cal = String(r.codigo_calidad || '').trim().toUpperCase();
+      if (cal === 'DS' || cal === 'DESCARTE') return false;
+      if (r.productor_id && prod.id && String(r.productor_id) === String(prod.id)) return true;
+      if (r.productor_nombre && prod.nombre && r.productor_nombre.trim().toLowerCase() === prod.nombre.trim().toLowerCase()) return true;
+      return false;
+    };
+    const today = (AppState.todayScans || []).filter(matchFn).length;
+    const hist = (AppState.historicalScansMeta || []).filter(matchFn).length;
+    return { today, hist: Math.max(today, hist) };
+  },
+
+  renderTable() {
+    const tbody = document.getElementById('producerModuleTableBody');
+    const badge = document.getElementById('badgeTotalProductoresModule');
+    if (!tbody) return;
+
+    const term = (document.getElementById('producerModuleSearch')?.value || '').trim().toLowerCase();
+    const onlyActive = document.getElementById('btnFilterActiveProductoresModule')?.dataset.activeOnly === 'true';
+    const allProds = this.getProducersList();
+    if (badge) badge.textContent = `${allProds.filter(p => p.activo !== false).length} Activos`;
+
+    const filtered = allProds.filter(p => {
+      if (onlyActive && p.activo === false) return false;
+      if (!term) return true;
+      return (
+        (p.razon_social || '').toLowerCase().includes(term) ||
+        (p.nombre || '').toLowerCase().includes(term) ||
+        (p.telefono || '').toLowerCase().includes(term) ||
+        (p.cuit_dni || '').toLowerCase().includes(term)
+      );
+    });
+
+    if (filtered.length === 0) {
+      tbody.innerHTML = `<tr><td colspan="7" style="text-align:center; padding:2rem; color:var(--text-muted);">No se encontraron productores con ese criterio.</td></tr>`;
+      return;
+    }
+
+    tbody.innerHTML = filtered.map(p => {
+      const counts = this.countBoxesForProducer(p);
+      const isCurrent = this.activeProducer && String(this.activeProducer.id) === String(p.id);
+      const activeTag = isCurrent
+        ? ' <span class="ui-badge ui-badge-success" style="margin-left:0.35rem; font-size:0.7rem;">En Proceso</span>'
+        : '';
+      const statusBadge = p.activo !== false
+        ? '<span class="badge-active"><i class="fa-solid fa-check"></i> Activo</span>'
+        : '<span class="badge-inactive"><i class="fa-solid fa-ban"></i> Inactivo</span>';
+
+      return `
+        <tr>
+          <td style="color:var(--text-secondary);">${escapeHtml(p.razon_social || '-')}</td>
+          <td><strong style="color:var(--text-primary);">${escapeHtml(p.nombre)}</strong>${activeTag}</td>
+          <td>${escapeHtml(p.telefono || '-')}</td>
+          <td style="font-family:var(--font-mono); font-weight:700; color:var(--status-success);">${counts.today} cajas</td>
+          <td style="font-family:var(--font-mono); font-weight:800; color:var(--accent-primary);">${counts.hist} cajas</td>
+          <td>${statusBadge}</td>
+          <td class="text-right">
+            <div style="display:inline-flex; gap:0.4rem; flex-wrap:wrap; justify-content:flex-end;">
+              <button type="button" class="btn-secondary" style="padding:0.32rem 0.65rem; font-size:0.78rem; display:inline-flex;" onclick="ProducerModule.openPreviewModal('${escapeHtml(p.id)}')" title="Previsualizar historial de empaquetados">
+                <i class="fa-solid fa-eye"></i> Previsualizar
+              </button>
+              <button type="button" class="btn-action-sm btn-edit-user" onclick="FincaManager.openProductorModal('${escapeHtml(p.id)}')" title="Editar productor">
+                <i class="fa-solid fa-pen-to-square"></i>
+              </button>
+              <button type="button" class="btn-action-sm btn-delete-user" onclick="FincaManager.deleteProductor('${escapeHtml(p.id)}')" title="Eliminar productor">
+                <i class="fa-solid fa-trash-can"></i>
+              </button>
+            </div>
+          </td>
+        </tr>
+      `;
+    }).join('');
+  },
+
+  async openPreviewModal(prodId) {
+    const prod = this.getProducersList().find(p => String(p.id) === String(prodId));
+    if (!prod) {
+      showToast('No se encontró el productor seleccionado.', 'warning');
+      return;
+    }
+
+    this.previewProducer = prod;
+    this.previewTab = 'resumen';
+    const modal = document.getElementById('modalProducerPreview');
+    const profileEl = document.getElementById('producerPreviewProfile');
+    const tbody = document.getElementById('producerPreviewTbody');
+    const searchEl = document.getElementById('prodPrevSearchInput');
+    if (searchEl) searchEl.value = '';
+
+    document.getElementById('prodPrevTabResumen')?.classList.add('active');
+    document.getElementById('prodPrevTabDetalle')?.classList.remove('active');
+
+    if (profileEl) {
+      profileEl.innerHTML = `
+        <div class="producer-profile-item">
+          <span class="producer-profile-label">Razón Social</span>
+          <span class="producer-profile-val">${escapeHtml(prod.razon_social || '-')}</span>
+        </div>
+        <div class="producer-profile-item">
+          <span class="producer-profile-label">Nombre del Productor</span>
+          <span class="producer-profile-val">${escapeHtml(prod.nombre || '-')}</span>
+        </div>
+        <div class="producer-profile-item">
+          <span class="producer-profile-label">Número de Teléfono</span>
+          <span class="producer-profile-val">${escapeHtml(prod.telefono || '-')}</span>
+        </div>
+        <div class="producer-profile-item">
+          <span class="producer-profile-label">Ubicación / CUIT</span>
+          <span class="producer-profile-val">${escapeHtml([prod.ubicacion, prod.cuit_dni].filter(Boolean).join(' · ') || '-')}</span>
+        </div>
+      `;
+    }
+
+    if (tbody) {
+      tbody.innerHTML = '<tr><td colspan="6" class="box-history-empty-cell"><i class="fa-solid fa-spinner fa-spin"></i> Cargando historial de empaquetados...</td></tr>';
+    }
+    if (modal) modal.classList.add('open');
+
+    const records = await this.fetchPackagingHistoryForProducer(prod);
+    this.previewRecords = records;
+    this.renderPreviewSummary();
+    this.renderPreviewTable();
+  },
+
+  closePreviewModal() {
+    document.getElementById('modalProducerPreview')?.classList.remove('open');
+  },
+
+  async setActiveFromPreview() {
+    if (!this.previewProducer) return;
+    await this.setActiveProducerById(this.previewProducer.id, { syncCloud: true });
+    this.closePreviewModal();
+  },
+
+  switchPreviewTab(tab) {
+    this.previewTab = tab === 'detalle' ? 'detalle' : 'resumen';
+    document.getElementById('prodPrevTabResumen')?.classList.toggle('active', this.previewTab === 'resumen');
+    document.getElementById('prodPrevTabDetalle')?.classList.toggle('active', this.previewTab === 'detalle');
+    this.renderPreviewTable();
+  },
+
+  async fetchPackagingHistoryForProducer(prod) {
+    const isUuid = prod.id && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(prod.id));
+    if (AppState.supabaseClient && AppState.supabaseConnected && isUuid) {
+      try {
+        const { data, error } = await DB.fetchAllSupabaseRows(() => {
+          let q = AppState.supabaseClient
+            .from('registros_cajas')
+            .select('id, codigo_barra_leido, codigo_empleado_extraido, empleado_nombre_snapshot, codigo_calidad, nombre_calidad, calibre, codigo_tipo_caja, nombre_tipo_caja, numero_correlativo, fecha_hora, fecha_dia, turno, linea_empaque, origen_dispositivo, productor_id, productor_nombre')
+            .order('fecha_hora', { ascending: false });
+          if (prod.nombre) {
+            const safeName = String(prod.nombre).replace(/[,%()]/g, ' ').trim();
+            q = q.or(`productor_id.eq.${prod.id},productor_nombre.ilike.${safeName}`);
+          } else {
+            q = q.eq('productor_id', prod.id);
+          }
+          return q;
+        });
+        if (!error && Array.isArray(data)) {
+          return data.filter(r => {
+            const cal = String(r.codigo_calidad || '').trim().toUpperCase();
+            return cal !== 'DS' && cal !== 'DESCARTE';
+          });
+        }
+      } catch (e) {
+        console.warn('Error consultando historial del productor en Supabase:', e);
+      }
+    }
+
+    return (AppState.todayScans || []).filter(r => {
+      const cal = String(r.codigo_calidad || '').trim().toUpperCase();
+      if (cal === 'DS' || cal === 'DESCARTE') return false;
+      return (r.productor_id && String(r.productor_id) === String(prod.id)) ||
+        (r.productor_nombre && prod.nombre && r.productor_nombre.trim().toLowerCase() === prod.nombre.trim().toLowerCase());
+    });
+  },
+
+  getFilteredPreviewRecords() {
+    const q = (document.getElementById('prodPrevSearchInput')?.value || '').trim().toLowerCase();
+    return (this.previewRecords || []).filter(r => {
+      if (!q) return true;
+      const hay = [
+        r.fecha_dia,
+        r.codigo_barra_leido,
+        r.empleado_nombre_snapshot,
+        r.codigo_empleado_extraido,
+        r.nombre_calidad,
+        r.calibre,
+        r.nombre_tipo_caja,
+        r.linea_empaque
+      ].join(' ').toLowerCase();
+      return hay.includes(q);
+    });
+  },
+
+  renderPreviewSummary() {
+    const recs = this.previewRecords || [];
+    const todayStr = getLocalDateString();
+    const todayCount = recs.filter(r => r.fecha_dia === todayStr).length;
+    const daysSet = new Set(recs.map(r => r.fecha_dia).filter(Boolean));
+    const lastDt = recs[0]?.fecha_hora ? new Date(recs[0].fecha_hora) : null;
+    const lastStr = lastDt && !isNaN(lastDt.getTime())
+      ? `${lastDt.toLocaleDateString('es-AR')} ${lastDt.toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit' })}`
+      : '-';
+
+    const setEl = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = String(v); };
+    setEl('prodPrevTotalCajas', recs.length);
+    setEl('prodPrevCajasHoy', todayCount);
+    setEl('prodPrevJornadas', daysSet.size);
+    setEl('prodPrevUltimo', lastStr);
+
+    const qualEl = document.getElementById('producerPreviewQualities');
+    if (qualEl) {
+      const byQual = new Map();
+      recs.forEach(r => {
+        const label = `${r.nombre_calidad || 'Calidad ' + (r.codigo_calidad || '-')} · ${r.nombre_tipo_caja || 'Caja'}`;
+        byQual.set(label, (byQual.get(label) || 0) + 1);
+      });
+      if (byQual.size === 0) {
+        qualEl.innerHTML = '<span style="font-size:0.82rem; color:var(--text-muted);">Aún no hay empaquetados registrados para este productor.</span>';
+      } else {
+        qualEl.innerHTML = Array.from(byQual.entries())
+          .sort((a, b) => b[1] - a[1])
+          .map(([label, cnt]) => `<span class="ui-badge ui-badge-info">${escapeHtml(label)}: <strong>${cnt}</strong></span>`)
+          .join('');
+      }
+    }
+  },
+
+  buildGroupedPreviewRows(recs) {
+    const groups = new Map();
+    recs.forEach(r => {
+      const fecha = r.fecha_dia || '-';
+      const calidad = r.nombre_calidad || `Calidad ${r.codigo_calidad || '-'}`;
+      const calibre = r.calibre ? `Calibre ${String(r.calibre).replace(/^0+/, '') || r.calibre}` : '-';
+      const envase = r.nombre_tipo_caja || '-';
+      const key = `${fecha}__${calidad}__${calibre}__${envase}`;
+      if (!groups.has(key)) {
+        groups.set(key, {
+          fecha,
+          calidad,
+          calibre,
+          envase,
+          cajas: 0,
+          empacadores: new Set(),
+          ultimo: r.fecha_hora || ''
+        });
+      }
+      const g = groups.get(key);
+      g.cajas += 1;
+      if (r.empleado_nombre_snapshot) g.empacadores.add(r.empleado_nombre_snapshot);
+      if (r.fecha_hora && (!g.ultimo || r.fecha_hora > g.ultimo)) g.ultimo = r.fecha_hora;
+    });
+    return Array.from(groups.values()).sort((a, b) => b.fecha.localeCompare(a.fecha) || b.cajas - a.cajas);
+  },
+
+  renderPreviewTable() {
+    const thead = document.getElementById('producerPreviewThead');
+    const tbody = document.getElementById('producerPreviewTbody');
+    if (!thead || !tbody) return;
+
+    const recs = this.getFilteredPreviewRecords();
+
+    if (this.previewTab === 'resumen') {
+      thead.innerHTML = `
+        <tr>
+          <th>Fecha</th>
+          <th>Calidad</th>
+          <th>Calibre</th>
+          <th>Envase</th>
+          <th>Empacadores</th>
+          <th class="text-right">Cajas</th>
+        </tr>
+      `;
+      const grouped = this.buildGroupedPreviewRows(recs);
+      if (grouped.length === 0) {
+        tbody.innerHTML = '<tr><td colspan="6" class="box-history-empty-cell">No hay empaquetados registrados para este productor con el filtro actual.</td></tr>';
+        return;
+      }
+      tbody.innerHTML = grouped.map(g => {
+        const emps = Array.from(g.empacadores);
+        const empStr = emps.length > 3 ? `${emps.slice(0, 3).join(', ')} (+${emps.length - 3})` : (emps.join(', ') || '-');
+        return `
+          <tr>
+            <td style="font-family:var(--font-mono); font-weight:700;">${escapeHtml(g.fecha)}</td>
+            <td><strong>${escapeHtml(g.calidad)}</strong></td>
+            <td>${escapeHtml(g.calibre)}</td>
+            <td>${escapeHtml(g.envase)}</td>
+            <td style="font-size:0.84rem; color:var(--text-secondary);">${escapeHtml(empStr)}</td>
+            <td class="text-right" style="font-family:var(--font-mono); font-weight:800; color:var(--accent-primary);">${g.cajas}</td>
+          </tr>
+        `;
+      }).join('');
+    } else {
+      thead.innerHTML = `
+        <tr>
+          <th>Fecha / Hora</th>
+          <th>Código</th>
+          <th>Empacador</th>
+          <th>Calidad / Calibre</th>
+          <th>Envase</th>
+          <th>Línea</th>
+        </tr>
+      `;
+      if (recs.length === 0) {
+        tbody.innerHTML = '<tr><td colspan="6" class="box-history-empty-cell">No hay cajas registradas para este productor.</td></tr>';
+        return;
+      }
+      tbody.innerHTML = recs.slice(0, 500).map(r => {
+        const dt = r.fecha_hora ? new Date(r.fecha_hora) : null;
+        const dtStr = dt && !isNaN(dt.getTime())
+          ? `${dt.toLocaleDateString('es-AR')} ${dt.toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}`
+          : (r.fecha_dia || '-');
+        const calStr = r.calibre ? ` · Cal. ${String(r.calibre).replace(/^0+/, '') || r.calibre}` : '';
+        return `
+          <tr>
+            <td style="font-family:var(--font-mono); font-size:0.82rem;">${escapeHtml(dtStr)}</td>
+            <td style="font-family:var(--font-mono); font-weight:700; color:var(--accent-primary);">${escapeHtml(r.codigo_barra_leido || '-')}</td>
+            <td><strong>${escapeHtml(r.empleado_nombre_snapshot || '-')}</strong></td>
+            <td>${escapeHtml(r.nombre_calidad || '-')}${escapeHtml(calStr)}</td>
+            <td>${escapeHtml(r.nombre_tipo_caja || '-')}</td>
+            <td style="color:var(--text-secondary);">${escapeHtml(r.linea_empaque || '-')}</td>
+          </tr>
+        `;
+      }).join('');
+    }
+  },
+
+  exportPreviewExcel() {
+    if (!this.previewProducer) return;
+    const recs = this.getFilteredPreviewRecords();
+    if (recs.length === 0) {
+      showToast('No hay empaquetados para exportar.', 'warning');
+      return;
+    }
+    const grouped = this.buildGroupedPreviewRows(recs);
+    const prod = this.previewProducer;
+    const fileName = `MAGARETTO_Productor_${String(prod.nombre || 'historial').replace(/[^a-zA-Z0-9_-]/g, '_')}.xlsx`;
+    const resumenAoA = [
+      [`MAGARETTO - HISTORIAL DE EMPAQUETADOS DEL PRODUCTOR`],
+      [`Razón Social: ${prod.razon_social || '-'} | Productor: ${prod.nombre || '-'} | Teléfono: ${prod.telefono || '-'}`],
+      [],
+      ['Fecha', 'Calidad', 'Calibre', 'Envase', 'Empacadores', 'Cajas'],
+      ...grouped.map(g => [g.fecha, g.calidad, g.calibre, g.envase, Array.from(g.empacadores).join(', '), g.cajas])
+    ];
+    const detalleAoA = [
+      ['Fecha', 'Hora', 'Código', 'Empacador', 'Calidad', 'Calibre', 'Envase', 'Línea'],
+      ...recs.map(r => {
+        const dt = r.fecha_hora ? new Date(r.fecha_hora) : null;
+        return [
+          r.fecha_dia || '',
+          dt && !isNaN(dt.getTime()) ? dt.toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit', second: '2-digit' }) : '',
+          r.codigo_barra_leido || '',
+          r.empleado_nombre_snapshot || '',
+          r.nombre_calidad || '',
+          r.calibre || '',
+          r.nombre_tipo_caja || '',
+          r.linea_empaque || ''
+        ];
+      })
+    ];
+    if (typeof XLSX !== 'undefined') {
+      const wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(resumenAoA), 'Resumen');
+      XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(detalleAoA), 'Detalle Cajas');
+      XLSX.writeFile(wb, fileName);
+      showToast('Historial del productor exportado a Excel.', 'success');
+    }
+  }
+};
+
+window.ProducerModule = ProducerModule;
+
+// ==============================================================================
 // 10. INICIALIZACIÓN DE EVENTOS Y FORMULARIOS
 // ==============================================================================
 function initializeApp() {
@@ -18011,6 +18737,11 @@ function initializeApp() {
   // 0G. Inicializar Módulo Asistencia Personal
   if (typeof AsistenciaManager !== 'undefined') {
     AsistenciaManager.init();
+  }
+
+  // 0H. Inicializar Módulo Productores e Historial de Empaquetados
+  if (typeof ProducerModule !== 'undefined') {
+    ProducerModule.init();
   }
 
   // 1. Inicializar Pestañas con switchTab

@@ -47,8 +47,62 @@
     hasLoadedOnce: false,
     knownScanIds: new Set(),
     triggeredScanIds: new Set(),
-    lineTimers: {}
+    lineTimers: {},
+    activeProducer: null
   };
+
+  function renderActiveProducer(producerObj) {
+    const pill = document.getElementById('tvActiveProducerPill');
+    const nameEl = document.getElementById('tvActiveProducerName');
+    if (!pill || !nameEl) return;
+
+    const nombre = producerObj && producerObj.nombre ? String(producerObj.nombre).trim() : '';
+    const razonSocial = producerObj && producerObj.razon_social ? String(producerObj.razon_social).trim() : '';
+
+    if (nombre) {
+      nameEl.textContent = nombre;
+      pill.classList.remove('is-empty');
+      pill.title = razonSocial ? `${nombre} (${razonSocial})` : nombre;
+    } else {
+      nameEl.textContent = 'Sin asignar';
+      pill.classList.add('is-empty');
+      pill.title = 'Sin productor activo asignado';
+    }
+  }
+
+  function handleRemoteProducerValue(rawValue) {
+    if (!rawValue) {
+      state.activeProducer = null;
+      renderActiveProducer(null);
+      return;
+    }
+    try {
+      const parsed = typeof rawValue === 'string' ? JSON.parse(rawValue) : rawValue;
+      if (parsed && parsed.id && parsed.nombre) {
+        state.activeProducer = parsed;
+      } else {
+        state.activeProducer = null;
+      }
+    } catch (_) {
+      state.activeProducer = null;
+    }
+    renderActiveProducer(state.activeProducer);
+  }
+
+  async function fetchActiveProducer() {
+    if (!state.client) return;
+    try {
+      const { data, error } = await state.client
+        .from('configuracion')
+        .select('nombre_empresa')
+        .eq('id', 'productor_jornada')
+        .maybeSingle();
+
+      if (!error) {
+        handleRemoteProducerValue(data?.nombre_empresa || null);
+      }
+    } catch (_) {}
+  }
 
   function resolveLineNumberFromScan(scan) {
     if (!scan || typeof scan !== 'object') return null;
@@ -535,10 +589,21 @@
             fetchEmployees().then(() => renderDashboard());
           }
         )
+        .on(
+          'postgres_changes',
+          { event: '*', schema: 'public', table: 'configuracion' },
+          (payload) => {
+            const row = payload?.new || payload?.old;
+            if (row && row.id === 'productor_jornada') {
+              handleRemoteProducerValue(payload?.eventType === 'DELETE' ? null : payload?.new?.nombre_empresa);
+            }
+          }
+        )
         .subscribe((status) => {
           if (status === 'SUBSCRIBED') {
             setConnectionPill(true, 'EN VIVO');
             fetchTodayScans();
+            fetchActiveProducer();
           } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') {
             setConnectionPill(false, 'RECONECTANDO...');
             if (state.realtimeChannel && typeof state.client.removeChannel === 'function') {
@@ -581,6 +646,7 @@
       btnRefresh.addEventListener('click', () => {
         fetchEmployees();
         fetchTodayScans();
+        fetchActiveProducer();
       });
     }
 
@@ -637,23 +703,27 @@
       realtime: { params: { eventsPerSecond: 10 } }
     });
     await fetchEmployees();
+    await fetchActiveProducer();
     await fetchTodayScans();
     setupRealtime();
 
     setInterval(() => {
       setupRealtime();
       fetchTodayScans();
+      fetchActiveProducer();
     }, POLL_MS);
 
     window.addEventListener('online', () => {
       setupRealtime(true);
       fetchEmployees();
+      fetchActiveProducer();
       fetchTodayScans();
     });
 
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'visible') {
         setupRealtime();
+        fetchActiveProducer();
         fetchTodayScans();
       }
     });

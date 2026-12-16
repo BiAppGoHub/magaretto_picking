@@ -142,6 +142,8 @@ CREATE TABLE IF NOT EXISTS public.registros_cajas (
     turno TEXT DEFAULT 'Mañana',
     linea_empaque TEXT DEFAULT 'Línea 1',
     origen_dispositivo TEXT DEFAULT 'Pistola USB',
+    productor_id UUID REFERENCES public.finca_productores(id) ON DELETE SET NULL,
+    productor_nombre TEXT,
     duplicado_historico_previo BOOLEAN NOT NULL DEFAULT FALSE,
     created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
 );
@@ -157,6 +159,7 @@ CREATE INDEX IF NOT EXISTS idx_registros_tipo_caja ON public.registros_cajas (co
 CREATE INDEX IF NOT EXISTS idx_registros_correlativo ON public.registros_cajas (numero_correlativo);
 CREATE INDEX IF NOT EXISTS idx_registros_dia_correlativo ON public.registros_cajas (fecha_dia, numero_correlativo);
 CREATE INDEX IF NOT EXISTS idx_registros_codigo_leido ON public.registros_cajas (codigo_barra_leido);
+CREATE INDEX IF NOT EXISTS idx_registros_cajas_productor ON public.registros_cajas (productor_id, fecha_hora DESC);
 CREATE UNIQUE INDEX IF NOT EXISTS uq_registros_cajas_picking_box_global
 ON public.registros_cajas (codigo_barra_leido)
 WHERE duplicado_historico_previo = FALSE
@@ -177,7 +180,9 @@ CREATE OR REPLACE FUNCTION public.registrar_caja_atomica(
   p_fecha_dia DATE DEFAULT CURRENT_DATE,
   p_turno TEXT DEFAULT 'Mañana',
   p_linea_empaque TEXT DEFAULT 'Línea 1',
-  p_origen_dispositivo TEXT DEFAULT 'Pistola USB'
+  p_origen_dispositivo TEXT DEFAULT 'Pistola USB',
+  p_productor_id UUID DEFAULT NULL,
+  p_productor_nombre TEXT DEFAULT NULL
 )
 RETURNS JSONB
 LANGUAGE plpgsql
@@ -208,7 +213,8 @@ BEGIN
       empleado_id, codigo_barra_leido, codigo_empleado_extraido,
       codigo_calidad, nombre_calidad, codigo_tipo_caja, nombre_tipo_caja,
       numero_correlativo, empleado_nombre_snapshot, tarifa_aplicada,
-      fecha_hora, fecha_dia, turno, linea_empaque, origen_dispositivo, duplicado_historico_previo
+      fecha_hora, fecha_dia, turno, linea_empaque, origen_dispositivo,
+      productor_id, productor_nombre, duplicado_historico_previo
     )
     VALUES (
       p_empleado_id, v_clean_code, LEFT(NULLIF(TRIM(COALESCE(p_codigo_empleado_extraido, '')), ''), 4),
@@ -217,7 +223,9 @@ BEGIN
       COALESCE(NULLIF(TRIM(COALESCE(p_empleado_nombre_snapshot, '')), ''), 'Empacador'),
       COALESCE(p_tarifa_aplicada, 0.00), v_fecha_hora, v_fecha_dia,
       COALESCE(p_turno, 'Mañana'), COALESCE(p_linea_empaque, 'Línea 1'),
-      COALESCE(p_origen_dispositivo, 'Pistola USB'), FALSE
+      COALESCE(p_origen_dispositivo, 'Pistola USB'),
+      p_productor_id, LEFT(NULLIF(TRIM(COALESCE(p_productor_nombre, '')), ''), 160),
+      FALSE
     )
     ON CONFLICT (codigo_barra_leido)
     WHERE duplicado_historico_previo = FALSE
@@ -230,7 +238,8 @@ BEGIN
         empleado_id, codigo_barra_leido, codigo_empleado_extraido,
         codigo_calidad, nombre_calidad, codigo_tipo_caja, nombre_tipo_caja,
         numero_correlativo, empleado_nombre_snapshot, tarifa_aplicada,
-        fecha_hora, fecha_dia, turno, linea_empaque, origen_dispositivo, duplicado_historico_previo
+        fecha_hora, fecha_dia, turno, linea_empaque, origen_dispositivo,
+        productor_id, productor_nombre, duplicado_historico_previo
       )
       VALUES (
         NULL, v_clean_code, LEFT(NULLIF(TRIM(COALESCE(p_codigo_empleado_extraido, '')), ''), 4),
@@ -239,7 +248,9 @@ BEGIN
         COALESCE(NULLIF(TRIM(COALESCE(p_empleado_nombre_snapshot, '')), ''), 'Empacador'),
         COALESCE(p_tarifa_aplicada, 0.00), v_fecha_hora, v_fecha_dia,
         COALESCE(p_turno, 'Mañana'), COALESCE(p_linea_empaque, 'Línea 1'),
-        COALESCE(p_origen_dispositivo, 'Pistola USB'), FALSE
+        COALESCE(p_origen_dispositivo, 'Pistola USB'),
+        NULL, LEFT(NULLIF(TRIM(COALESCE(p_productor_nombre, '')), ''), 160),
+        FALSE
       )
       ON CONFLICT (codigo_barra_leido)
       WHERE duplicado_historico_previo = FALSE
@@ -256,7 +267,7 @@ END;
 $$;
 
 GRANT EXECUTE ON FUNCTION public.registrar_caja_atomica(
-  UUID, TEXT, TEXT, TEXT, TEXT, TEXT, TEXT, TEXT, TEXT, NUMERIC, TIMESTAMPTZ, DATE, TEXT, TEXT, TEXT
+  UUID, TEXT, TEXT, TEXT, TEXT, TEXT, TEXT, TEXT, TEXT, NUMERIC, TIMESTAMPTZ, DATE, TEXT, TEXT, TEXT, UUID, TEXT
 ) TO anon, authenticated;
 
 -- 8B. CORRELATIVOS DE ETIQUETAS POR EMPACADOR (INICIAN EN 0 Y RESERVAN ATÓMICAMENTE AL IMPRIMIR)

@@ -27,7 +27,7 @@
     (function() {
       try {
         const isSecureOrLocal = window.location.protocol === 'https:' || window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
-        const TARGET_VERSION = 'v3.43.0';
+        const TARGET_VERSION = 'v3.44.0';
         if (localStorage.getItem('magaretto_ui_version') !== TARGET_VERSION) {
           localStorage.setItem('magaretto_ui_version', TARGET_VERSION);
           localStorage.setItem('magaretto_theme', 'dark');
@@ -98,7 +98,7 @@
   </script>
 
   <!-- Custom Styles -->
-  <link rel="stylesheet" href="styles.css?v=3.42.0">
+  <link rel="stylesheet" href="styles.css?v=3.44.0">
 
   <!-- Estilos embebidos de máxima prioridad: Filtros de Dashboard Finca en una sola línea horizontal -->
   <style id="dash-finca-filters-inline-style">
@@ -307,6 +307,15 @@
             </span>
             <span class="nav-tab-side">
               <span class="nav-tab-badge" id="navObservedCountBadge" style="display:none; background:rgba(245,158,11,0.18); color:#f59e0b; border-color:rgba(245,158,11,0.35);">0</span>
+            </span>
+          </button>
+          <button class="nav-tab" data-tab="tab-productores" data-roles="Administrador,Admin Escáneres,Ejecutivo,RRHH,Usuario,Encargado Finca" role="tab" title="Productores e Historial de Empaquetados">
+            <span class="nav-tab-main">
+              <i class="fa-solid fa-seedling"></i>
+              <span class="nav-tab-label">Productores</span>
+            </span>
+            <span class="nav-tab-side">
+              <span class="nav-tab-badge" id="navProductoresBadge">0</span>
             </span>
           </button>
         </div>
@@ -639,6 +648,28 @@
               <button type="button" class="btn-test-mode-toggle" id="btnToggleTestMode" onclick="toggleTestMode(event)" title="Modo Prueba: Acepta cualquier código de barra de cualquier producto o formato (Alt+T)">
                 <i class="fa-solid fa-flask"></i> <span class="hide-mobile">Modo Prueba:</span> <strong id="testModeStatusText">OFF</strong>
               </button>
+            </div>
+
+            <!-- Selector del Productor en Proceso (sincronizado con Monitor TV y escaneos) -->
+            <div class="active-producer-bar" id="activeProducerScannerBar">
+              <div class="active-producer-label-group">
+                <span class="active-producer-pill" id="activeProducerStatusPill">
+                  <i class="fa-solid fa-seedling"></i>
+                  <span>Productor Actual</span>
+                </span>
+                <span class="active-producer-hint" id="activeProducerMetaHint">Seleccioná el productor que se está empaquetando ahora (se muestra en el monitor TV).</span>
+              </div>
+              <div class="active-producer-controls">
+                <select id="scannerActiveProducerSelect" class="form-control active-producer-select" aria-label="Productor en proceso">
+                  <option value="">-- Sin productor asignado --</option>
+                </select>
+                <button type="button" class="btn-secondary btn-active-prod-action" id="btnScannerPreviewProducer" title="Ver historial de empaquetados de este productor" disabled>
+                  <i class="fa-solid fa-eye"></i> <span class="hide-mobile">Previsualizar</span>
+                </button>
+                <button type="button" class="btn-secondary btn-active-prod-action" id="btnScannerNewProducer" title="Registrar un nuevo productor">
+                  <i class="fa-solid fa-plus"></i> <span class="hide-mobile">Nuevo</span>
+                </button>
+              </div>
             </div>
 
             <!-- Banner Informativo del Modo de Prueba -->
@@ -1886,6 +1917,56 @@
                 </tbody>
               </table>
             </div>
+          </div>
+
+        </div>
+
+        <!-- ====================================================================
+             TAB 2C: MÓDULO DE PRODUCTORES E HISTORIAL DE EMPAQUETADOS
+             ==================================================================== -->
+        <div class="tab-content" id="tab-productores" style="display:none;">
+
+          <div class="section-actions-bar">
+            <div class="section-title-group">
+              <div class="card-icon-badge"><i class="fa-solid fa-seedling"></i></div>
+              <div>
+                <span class="section-heading-text">Productores</span>
+                <div style="font-size:0.78rem; color:var(--text-muted);">Registro de productores y previsualización del historial de cajas empaquetadas</div>
+              </div>
+              <span class="ui-badge ui-badge-success" id="badgeTotalProductoresModule">0 Activos</span>
+            </div>
+
+            <div class="section-controls-group">
+              <div class="search-input-wrapper">
+                <i class="fa-solid fa-magnifying-glass search-icon"></i>
+                <input type="text" id="producerModuleSearch" class="search-input" placeholder="Buscar por razón social, nombre o teléfono...">
+              </div>
+              <button type="button" class="btn-secondary" id="btnFilterActiveProductoresModule" data-active-only="false">
+                <i class="fa-solid fa-filter"></i> Solo Activos
+              </button>
+              <button type="button" class="btn-primary" id="btnNewProducerModule">
+                <i class="fa-solid fa-plus-circle"></i> Nuevo Productor
+              </button>
+            </div>
+          </div>
+
+          <div class="table-responsive">
+            <table class="data-table" id="producerModuleTable">
+              <thead>
+                <tr>
+                  <th>Razón Social</th>
+                  <th>Nombre del Productor</th>
+                  <th>Teléfono</th>
+                  <th>Empaquetados Hoy</th>
+                  <th>Total Histórico</th>
+                  <th>Estado</th>
+                  <th class="text-right">Acciones</th>
+                </tr>
+              </thead>
+              <tbody id="producerModuleTableBody">
+                <!-- Filas dinámicas -->
+              </tbody>
+            </table>
           </div>
 
         </div>
@@ -3714,7 +3795,8 @@
               <table class="data-table" id="tableProductores">
                 <thead>
                   <tr>
-                    <th>Nombre / Razón Social</th>
+                    <th>Razón Social</th>
+                    <th>Nombre del Productor</th>
                     <th>CUIT / DNI</th>
                     <th>Teléfono</th>
                     <th>Ubicación / Finca</th>
@@ -5084,23 +5166,27 @@
         <input type="hidden" id="prodFormId">
         <div class="modal-body">
           <div class="form-group">
-            <label class="form-label" for="prodFormNombre">Nombre / Razón Social</label>
-            <input type="text" id="prodFormNombre" class="form-control" placeholder="Ej: Agropecuaria El Sol" required>
+            <label class="form-label" for="prodFormRazonSocial">Razón Social</label>
+            <input type="text" id="prodFormRazonSocial" class="form-control" placeholder="Ej: Agropecuaria El Sol S.A.">
           </div>
           <div class="form-group">
-            <label class="form-label" for="prodFormCuit">CUIT / DNI</label>
-            <input type="text" id="prodFormCuit" class="form-control" placeholder="Ej: 20-30405060-7">
+            <label class="form-label" for="prodFormNombre">Nombre del Productor</label>
+            <input type="text" id="prodFormNombre" class="form-control" placeholder="Ej: Daniel Arrieta" required>
           </div>
           <div class="form-group">
-            <label class="form-label" for="prodFormTel">Teléfono de Contacto</label>
+            <label class="form-label" for="prodFormTel">Número de Teléfono</label>
             <input type="text" id="prodFormTel" class="form-control" placeholder="Ej: +54 9 261 555-1234">
           </div>
           <div class="form-group">
-            <label class="form-label" for="prodFormUbicacion">Ubicación / Finca</label>
+            <label class="form-label" for="prodFormCuit">CUIT / DNI (Opcional)</label>
+            <input type="text" id="prodFormCuit" class="form-control" placeholder="Ej: 20-30405060-7">
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="prodFormUbicacion">Ubicación / Finca (Opcional)</label>
             <input type="text" id="prodFormUbicacion" class="form-control" placeholder="Ej: Lavalle, Mendoza">
           </div>
           <div class="form-group">
-            <label class="form-label" for="prodFormTarifa">Tarifa Referencial ($/kg)</label>
+            <label class="form-label" for="prodFormTarifa">Tarifa Referencial ($/kg) (Opcional)</label>
             <input type="number" id="prodFormTarifa" class="form-control" value="0.00" step="0.50">
           </div>
         </div>
@@ -5109,6 +5195,82 @@
           <button type="submit" class="btn-primary" id="btnSaveProductor"><i class="fa-solid fa-save"></i> Guardar Productor</button>
         </div>
       </form>
+    </div>
+  </div>
+
+  <!-- ========================================================================
+       MODAL: PREVISUALIZACIÓN DE PRODUCTOR E HISTORIAL DE EMPAQUETADOS
+       ======================================================================== -->
+  <div class="modal-backdrop" id="modalProducerPreview" role="dialog" aria-modal="true" aria-labelledby="modalProducerPreviewTitle">
+    <div class="modal-card modal-card-wide producer-preview-modal-card">
+      <div class="modal-header">
+        <h3 id="modalProducerPreviewTitle" class="modal-title-group">
+          <span class="card-icon-badge"><i class="fa-solid fa-seedling"></i></span>
+          <span>Previsualización de Productor</span>
+        </h3>
+        <button type="button" class="btn-close-modal" id="btnCloseProducerPreviewModal" aria-label="Cerrar modal" onclick="ProducerModule.closePreviewModal()">&times;</button>
+      </div>
+      <div class="modal-body" style="display:flex; flex-direction:column; gap:1rem;">
+        <!-- Ficha del productor -->
+        <div class="producer-preview-profile" id="producerPreviewProfile"></div>
+
+        <!-- KPIs del historial de empaquetados -->
+        <div class="producer-preview-kpis">
+          <div class="producer-kpi-box">
+            <span class="producer-kpi-label">Total Cajas Empaquetadas</span>
+            <strong class="producer-kpi-val" id="prodPrevTotalCajas">0</strong>
+          </div>
+          <div class="producer-kpi-box">
+            <span class="producer-kpi-label">Cajas Hoy</span>
+            <strong class="producer-kpi-val" id="prodPrevCajasHoy">0</strong>
+          </div>
+          <div class="producer-kpi-box">
+            <span class="producer-kpi-label">Jornadas Trabajadas</span>
+            <strong class="producer-kpi-val" id="prodPrevJornadas">0</strong>
+          </div>
+          <div class="producer-kpi-box">
+            <span class="producer-kpi-label">Último Empaque</span>
+            <strong class="producer-kpi-val producer-kpi-val-sm" id="prodPrevUltimo">-</strong>
+          </div>
+        </div>
+
+        <!-- Resumen por calidad -->
+        <div class="producer-preview-qualities" id="producerPreviewQualities"></div>
+
+        <!-- Controles de vista y búsqueda -->
+        <div class="producer-preview-toolbar">
+          <div class="finca-subtabs-bar" style="margin-bottom:0;">
+            <button type="button" class="finca-subtab-btn active" id="prodPrevTabResumen" onclick="ProducerModule.switchPreviewTab('resumen')">
+              <i class="fa-solid fa-layer-group"></i> Resumen por Jornada y Calidad
+            </button>
+            <button type="button" class="finca-subtab-btn" id="prodPrevTabDetalle" onclick="ProducerModule.switchPreviewTab('detalle')">
+              <i class="fa-solid fa-list-check"></i> Detalle Caja por Caja
+            </button>
+          </div>
+          <div style="display:flex; gap:0.5rem; align-items:center; flex-wrap:wrap;">
+            <input type="text" id="prodPrevSearchInput" class="form-control" style="min-width:210px;" placeholder="Filtrar por calidad, calibre, empacador...">
+            <button type="button" class="btn-secondary" id="btnExportProducerHistory" onclick="ProducerModule.exportPreviewExcel()">
+              <i class="fa-solid fa-file-excel"></i> Exportar Excel
+            </button>
+          </div>
+        </div>
+
+        <!-- Tabla de historial -->
+        <div class="table-responsive" style="max-height: 46vh; overflow-y: auto;">
+          <table class="data-table box-history-table" id="producerPreviewTable">
+            <thead id="producerPreviewThead"></thead>
+            <tbody id="producerPreviewTbody">
+              <tr><td colspan="6" class="box-history-empty-cell">Cargando historial...</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn-primary" id="btnSetProducerActiveFromPreview" onclick="ProducerModule.setActiveFromPreview()">
+          <i class="fa-solid fa-circle-play"></i> Marcar como Productor en Proceso
+        </button>
+        <button type="button" class="btn-secondary" onclick="ProducerModule.closePreviewModal()">Cerrar</button>
+      </div>
     </div>
   </div>
 
@@ -5330,6 +5492,6 @@
 
   <!-- Script de la Aplicación -->
   <script src="labels.js?v=1.0.16"></script>
-  <script src="app.js?v=3.44.0"></script>
+  <script src="app.js?v=3.45.0"></script>
 </body>
 </html>
