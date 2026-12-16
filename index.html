@@ -27,7 +27,7 @@
     (function() {
       try {
         const isSecureOrLocal = window.location.protocol === 'https:' || window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
-        const TARGET_VERSION = 'v3.44.0';
+        const TARGET_VERSION = 'v3.44.1';
         if (localStorage.getItem('magaretto_ui_version') !== TARGET_VERSION) {
           localStorage.setItem('magaretto_ui_version', TARGET_VERSION);
           localStorage.setItem('magaretto_theme', 'dark');
@@ -5171,7 +5171,7 @@
           </div>
           <div class="form-group">
             <label class="form-label" for="prodFormNombre">Nombre del Productor</label>
-            <input type="text" id="prodFormNombre" class="form-control" placeholder="Ej: Daniel Arrieta" required>
+            <input type="text" id="prodFormNombre" class="form-control" placeholder="Nombre y apellido" required>
           </div>
           <div class="form-group">
             <label class="form-label" for="prodFormTel">Número de Teléfono</label>
