@@ -12,7 +12,7 @@ CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
 CREATE TABLE IF NOT EXISTS public.configuracion (
     id TEXT PRIMARY KEY DEFAULT 'general',
     nombre_empresa TEXT NOT NULL DEFAULT 'Magaretto - Control de Empaque y Picking',
-    tarifa_por_caja_default NUMERIC(10, 2) NOT NULL DEFAULT 150.00,
+    tarifa_por_caja_default NUMERIC(10, 2) NOT NULL DEFAULT 1600.00,
     moneda_simbolo TEXT NOT NULL DEFAULT '$',
     tolerancia_duplicado_segundos INT NOT NULL DEFAULT 5,
     envase_primera TEXT DEFAULT '10KG',
@@ -21,7 +21,7 @@ CREATE TABLE IF NOT EXISTS public.configuracion (
 );
 
 INSERT INTO public.configuracion (id, nombre_empresa, tarifa_por_caja_default, moneda_simbolo, tolerancia_duplicado_segundos, envase_primera, envase_segunda)
-VALUES ('general', 'Magaretto - Control de Empaque y Picking', 150.00, '$', 5, '10KG', '10KG')
+VALUES ('general', 'Magaretto - Control de Empaque y Picking', 1600.00, '$', 5, '10KG', '10KG')
 ON CONFLICT (id) DO UPDATE SET nombre_empresa = EXCLUDED.nombre_empresa;
 
 -- 3. CATÁLOGO DE CALIDADES DE PRODUCTO
@@ -136,7 +136,7 @@ CREATE TABLE IF NOT EXISTS public.registros_cajas (
     nombre_tipo_caja TEXT DEFAULT 'CAJA 10 KG',
     numero_correlativo VARCHAR(10),
     empleado_nombre_snapshot TEXT NOT NULL,
-    tarifa_aplicada NUMERIC(10, 2) NOT NULL DEFAULT 150.00,
+    tarifa_aplicada NUMERIC(10, 2) NOT NULL DEFAULT 1600.00,
     fecha_hora TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
     fecha_dia DATE DEFAULT CURRENT_DATE,
     turno TEXT DEFAULT 'Mañana',
@@ -175,7 +175,7 @@ CREATE OR REPLACE FUNCTION public.registrar_caja_atomica(
   p_nombre_tipo_caja TEXT DEFAULT 'Caja 10 kgs.',
   p_numero_correlativo TEXT DEFAULT NULL,
   p_empleado_nombre_snapshot TEXT DEFAULT 'Empacador',
-  p_tarifa_aplicada NUMERIC DEFAULT 150.00,
+  p_tarifa_aplicada NUMERIC DEFAULT 1600.00,
   p_fecha_hora TIMESTAMPTZ DEFAULT NOW(),
   p_fecha_dia DATE DEFAULT CURRENT_DATE,
   p_turno TEXT DEFAULT 'Mañana',

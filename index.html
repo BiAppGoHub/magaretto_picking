@@ -27,10 +27,16 @@
     (function() {
       try {
         const isSecureOrLocal = window.location.protocol === 'https:' || window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
-        const TARGET_VERSION = 'v3.44.1';
+        const TARGET_VERSION = 'v3.45.0';
         if (localStorage.getItem('magaretto_ui_version') !== TARGET_VERSION) {
           localStorage.setItem('magaretto_ui_version', TARGET_VERSION);
           localStorage.setItem('magaretto_theme', 'dark');
+          if (parseFloat(localStorage.getItem('magaretto_tarifa_base')) === 150) {
+            localStorage.setItem('magaretto_tarifa_base', '1600');
+          }
+          if (parseFloat(localStorage.getItem('vete_tarifa_base')) === 150) {
+            localStorage.setItem('vete_tarifa_base', '1600');
+          }
         }
         if (isSecureOrLocal && localStorage.getItem('magaretto_pwa_version') !== TARGET_VERSION) {
           if ('caches' in window) {
@@ -2642,7 +2648,7 @@
               <div class="card-body settings-card-body">
                 <div class="form-group">
                   <label class="form-label" for="cfgTarifaBase">Tarifa Base por Caja Embalada ($)</label>
-                  <input type="number" id="cfgTarifaBase" class="form-control" value="150.00" step="1" min="0">
+                  <input type="number" id="cfgTarifaBase" class="form-control" value="1600.00" step="1" min="0">
                   <div class="form-hint">Monto que se paga por defecto al empleado por cada caja registrada.</div>
                 </div>
 
@@ -5492,6 +5498,6 @@
 
   <!-- Script de la Aplicación -->
   <script src="labels.js?v=1.0.16"></script>
-  <script src="app.js?v=3.45.0"></script>
+  <script src="app.js?v=3.46.0"></script>
 </body>
 </html>

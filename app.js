@@ -29,7 +29,7 @@
 const APP_CONFIG = {
   SUPABASE_URL: localStorage.getItem('magaretto_supabase_url') || localStorage.getItem('vete_supabase_url') || 'https://dalhlqamxzmblggxffnt.supabase.co',
   SUPABASE_KEY: localStorage.getItem('magaretto_supabase_key') || localStorage.getItem('vete_supabase_key') || 'sb_publishable_eoaaNmuekqgQ2pl8T5a5Jg_uwhsHsLH',
-  TARIFA_BASE: parseFloat(localStorage.getItem('magaretto_tarifa_base') || localStorage.getItem('vete_tarifa_base')) || 150.00,
+  TARIFA_BASE: parseFloat(localStorage.getItem('magaretto_tarifa_base') || localStorage.getItem('vete_tarifa_base')) || 1600.00,
   TOLERANCIA_DUPLICADO_MS: (() => {
     const rawStr = localStorage.getItem('magaretto_tolerancia_dup') ?? localStorage.getItem('vete_tolerancia_dup');
     const raw = rawStr !== null ? parseInt(rawStr, 10) : NaN;
@@ -1464,7 +1464,7 @@ const OperativeParamsConfig = {
         .upsert({
           id: this.CLOUD_DOC_ID,
           nombre_empresa: JSON.stringify(payload),
-          tarifa_por_caja_default: Number(APP_CONFIG.TARIFA_BASE) || 150,
+          tarifa_por_caja_default: Number(APP_CONFIG.TARIFA_BASE) || 1600,
           tolerancia_duplicado_segundos: Math.max(0, Math.round(ms / 1000)),
           updated_at: payload.updatedAt
         });
@@ -2237,12 +2237,12 @@ const BoxReturnManager = window.BoxReturnManager = {
 
 // Empleados iniciales de respaldo con códigos de 4 dígitos (con IDs exactos sincronizados con Supabase)
 const INITIAL_FALLBACK_EMPLOYEES = [
-  { id: '49280d93-4242-465b-91c3-bca5c911dfa8', codigo_empleado: '0101', nombre_completo: 'Juan Carlos Mendoza', dni_rut: '28.450.123', telefono: '+54 9 261 455-1122', tarifa_personalizada: 150.00, activo: true },
-  { id: '0689de4c-abf0-4cd1-9c71-9b5be0dcdf87', codigo_empleado: '0102', nombre_completo: 'María Elena Gómez', dni_rut: '30.124.789', telefono: '+54 9 261 455-2233', tarifa_personalizada: 150.00, activo: true },
-  { id: '5f9525b6-529f-4313-bcd1-562e3a5d274a', codigo_empleado: '0103', nombre_completo: 'Pedro Antonio López', dni_rut: '27.890.456', telefono: '+54 9 261 455-3344', tarifa_personalizada: 160.00, activo: true },
-  { id: '657e0343-60cb-4875-87f9-f13941c2aeaf', codigo_empleado: '0104', nombre_completo: 'Rosaura Benítez', dni_rut: '32.654.987', telefono: '+54 9 261 455-4455', tarifa_personalizada: 150.00, activo: true },
-  { id: '887f1a90-5456-4f6b-b3f9-a1e648b7165a', codigo_empleado: '0121', nombre_completo: 'Carlos Rodríguez (Ejemplo 0121)', dni_rut: '31.852.963', telefono: '+54 9 261 455-7788', tarifa_personalizada: 150.00, activo: true },
-  { id: '0f3d7414-1348-4fa2-835d-e2c033611776', codigo_empleado: '2010', nombre_completo: 'Operario 2010 (Línea de Empaque)', dni_rut: '35.201.002', telefono: '+54 9 261 455-2010', tarifa_personalizada: 150.00, activo: true }
+  { id: '49280d93-4242-465b-91c3-bca5c911dfa8', codigo_empleado: '0101', nombre_completo: 'Juan Carlos Mendoza', dni_rut: '28.450.123', telefono: '+54 9 261 455-1122', tarifa_personalizada: 1600.00, activo: true },
+  { id: '0689de4c-abf0-4cd1-9c71-9b5be0dcdf87', codigo_empleado: '0102', nombre_completo: 'María Elena Gómez', dni_rut: '30.124.789', telefono: '+54 9 261 455-2233', tarifa_personalizada: 1600.00, activo: true },
+  { id: '5f9525b6-529f-4313-bcd1-562e3a5d274a', codigo_empleado: '0103', nombre_completo: 'Pedro Antonio López', dni_rut: '27.890.456', telefono: '+54 9 261 455-3344', tarifa_personalizada: 1600.00, activo: true },
+  { id: '657e0343-60cb-4875-87f9-f13941c2aeaf', codigo_empleado: '0104', nombre_completo: 'Rosaura Benítez', dni_rut: '32.654.987', telefono: '+54 9 261 455-4455', tarifa_personalizada: 1600.00, activo: true },
+  { id: '887f1a90-5456-4f6b-b3f9-a1e648b7165a', codigo_empleado: '0121', nombre_completo: 'Carlos Rodríguez (Ejemplo 0121)', dni_rut: '31.852.963', telefono: '+54 9 261 455-7788', tarifa_personalizada: 1600.00, activo: true },
+  { id: '0f3d7414-1348-4fa2-835d-e2c033611776', codigo_empleado: '2010', nombre_completo: 'Operario 2010 (Línea de Empaque)', dni_rut: '35.201.002', telefono: '+54 9 261 455-2010', tarifa_personalizada: 1600.00, activo: true }
 ];
 
 // ==============================================================================
@@ -6781,7 +6781,7 @@ async function handleBarcodeScanned(barcode, options = {}) {
                             id: '49280d93-4242-465b-91c3-bca5c911dfa8',
                             codigo_empleado: '0101',
                             nombre_completo: 'Juan Carlos Mendoza (Modo Prueba)',
-                            tarifa_personalizada: 150.00,
+                            tarifa_personalizada: 1600.00,
                             activo: true
                           };
       }
