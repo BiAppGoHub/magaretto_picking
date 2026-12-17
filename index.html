@@ -27,7 +27,8 @@
     (function() {
       try {
         const isSecureOrLocal = window.location.protocol === 'https:' || window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
-        const TARGET_VERSION = 'v3.51.0';
+        const TARGET_VERSION = 'v3.52.0';
+        window.__MAGARETTO_VERSION__ = TARGET_VERSION;
         if (localStorage.getItem('magaretto_ui_version') !== TARGET_VERSION) {
           localStorage.setItem('magaretto_ui_version', TARGET_VERSION);
           localStorage.setItem('magaretto_theme', 'dark');
@@ -488,8 +489,16 @@
 
         <!-- Versión Opcional -->
         <div class="sidebar-version">
-          <span>v3.42.0</span>
+          <span id="sidebarAppVersion">v3.52.0</span>
         </div>
+        <script>
+          (function() {
+            var el = document.getElementById('sidebarAppVersion');
+            if (el && window.__MAGARETTO_VERSION__) {
+              el.textContent = window.__MAGARETTO_VERSION__;
+            }
+          })();
+        </script>
 
         <!-- Botón de Cerrar Sesión -->
         <button type="button" class="btn-logout sidebar-logout-btn" id="btnLogout" title="Cerrar Sesión" aria-label="Cerrar Sesión">
