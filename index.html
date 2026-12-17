@@ -27,7 +27,7 @@
     (function() {
       try {
         const isSecureOrLocal = window.location.protocol === 'https:' || window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
-        const TARGET_VERSION = 'v3.45.0';
+        const TARGET_VERSION = 'v3.46.0';
         if (localStorage.getItem('magaretto_ui_version') !== TARGET_VERSION) {
           localStorage.setItem('magaretto_ui_version', TARGET_VERSION);
           localStorage.setItem('magaretto_theme', 'dark');
@@ -1867,7 +1867,8 @@
                 <thead>
                   <tr>
                     <th>Código</th>
-                    <th>Nombre Completo</th>
+                    <th>Nombre</th>
+                    <th>Apellido</th>
                     <th>DNI</th>
                     <th>Teléfono</th>
                     <th>Tarifa / Caja</th>
@@ -2070,6 +2071,13 @@
                     <input type="text" id="lblVarEmpacadorManual" class="form-control" value="0101" maxlength="6" placeholder="Ej: 0101">
                   </div>
 
+                  <div class="form-group">
+                    <label class="form-label" for="lblVarProductor">Productor en Etiqueta <span style="font-size:0.74rem; color:var(--text-muted); font-weight:500;">(A la derecha del nombre)</span></label>
+                    <select id="lblVarProductor" class="form-control">
+                      <option value="">Automático (Productor en proceso)</option>
+                    </select>
+                  </div>
+
                   <div class="lbl-form-grid-2">
                     <div class="form-group">
                       <label class="form-label" for="lblVarCorrelativoStart">Correlativo Inicial <span style="font-size:0.74rem; color:var(--text-muted); font-weight:500;">(Automático por empleado)</span></label>
@@ -2218,8 +2226,15 @@
                         <select id="lblDesignEmpacadorFormat" class="form-control form-control-sm">
                           <option value="both">Código + Nombre</option>
                           <option value="code">Solo Código</option>
-                          <option value="name">Solo Nombre</option>
+                          <option value="name">Solo Nombre (sin apellido)</option>
+                          <option value="full">Código + Nombre y Apellido</option>
                         </select>
+                        <span></span>
+                      </div>
+
+                      <div class="lbl-variant-row">
+                        <label class="lbl-check-inline"><input type="checkbox" id="lblDesignShowProductor" class="ui-checkbox" checked> Productor (a la derecha)</label>
+                        <span style="font-size:0.76rem; color:var(--text-muted);">Separado a la derecha del nombre</span>
                         <span></span>
                       </div>
                     </div>
@@ -4179,9 +4194,15 @@
             <div class="form-hint">Primeros 4 dígitos del código de barra de 8 dígitos (ej: 0059).</div>
           </div>
 
-          <div class="form-group">
-            <label class="form-label" for="empFormName">Nombre y Apellido</label>
-            <input type="text" id="empFormName" class="form-control" placeholder="Ej: Carlos Rodríguez" required>
+          <div style="display:grid; grid-template-columns:1fr 1fr; gap:0.75rem;">
+            <div class="form-group">
+              <label class="form-label" for="empFormFirstName">Nombre</label>
+              <input type="text" id="empFormFirstName" class="form-control" placeholder="Ej: Carlos" required>
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="empFormLastName">Apellido</label>
+              <input type="text" id="empFormLastName" class="form-control" placeholder="Ej: Rodríguez">
+            </div>
           </div>
 
           <div class="form-group">
@@ -4196,7 +4217,7 @@
 
           <div class="form-group">
             <label class="form-label" for="empFormRate">Tarifa Especial por Caja ($) (Opcional)</label>
-            <input type="number" id="empFormRate" class="form-control" placeholder="Dejar vacío para usar tarifa general (150.00)" step="0.5">
+            <input type="number" id="empFormRate" class="form-control" placeholder="Dejar vacío para usar tarifa general (1600.00)" step="0.5">
           </div>
 
           <div class="form-group form-check-row">
@@ -5497,7 +5518,7 @@
   <div class="toast-container" id="toastContainer"></div>
 
   <!-- Script de la Aplicación -->
-  <script src="labels.js?v=1.0.16"></script>
-  <script src="app.js?v=3.46.0"></script>
+  <script src="labels.js?v=1.0.17"></script>
+  <script src="app.js?v=3.47.0"></script>
 </body>
 </html>

@@ -66,6 +66,8 @@ ON CONFLICT (codigo) DO UPDATE SET nombre = EXCLUDED.nombre, capacidad_kg = EXCL
 CREATE TABLE IF NOT EXISTS public.empleados (
     id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
     codigo_empleado VARCHAR(10) UNIQUE NOT NULL,
+    nombre TEXT,
+    apellido TEXT,
     nombre_completo TEXT NOT NULL,
     dni_rut TEXT,
     telefono TEXT,

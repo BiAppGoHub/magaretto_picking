@@ -2237,12 +2237,12 @@ const BoxReturnManager = window.BoxReturnManager = {
 
 // Empleados iniciales de respaldo con códigos de 4 dígitos (con IDs exactos sincronizados con Supabase)
 const INITIAL_FALLBACK_EMPLOYEES = [
-  { id: '49280d93-4242-465b-91c3-bca5c911dfa8', codigo_empleado: '0101', nombre_completo: 'Juan Carlos Mendoza', dni_rut: '28.450.123', telefono: '+54 9 261 455-1122', tarifa_personalizada: 1600.00, activo: true },
-  { id: '0689de4c-abf0-4cd1-9c71-9b5be0dcdf87', codigo_empleado: '0102', nombre_completo: 'María Elena Gómez', dni_rut: '30.124.789', telefono: '+54 9 261 455-2233', tarifa_personalizada: 1600.00, activo: true },
-  { id: '5f9525b6-529f-4313-bcd1-562e3a5d274a', codigo_empleado: '0103', nombre_completo: 'Pedro Antonio López', dni_rut: '27.890.456', telefono: '+54 9 261 455-3344', tarifa_personalizada: 1600.00, activo: true },
-  { id: '657e0343-60cb-4875-87f9-f13941c2aeaf', codigo_empleado: '0104', nombre_completo: 'Rosaura Benítez', dni_rut: '32.654.987', telefono: '+54 9 261 455-4455', tarifa_personalizada: 1600.00, activo: true },
-  { id: '887f1a90-5456-4f6b-b3f9-a1e648b7165a', codigo_empleado: '0121', nombre_completo: 'Carlos Rodríguez (Ejemplo 0121)', dni_rut: '31.852.963', telefono: '+54 9 261 455-7788', tarifa_personalizada: 1600.00, activo: true },
-  { id: '0f3d7414-1348-4fa2-835d-e2c033611776', codigo_empleado: '2010', nombre_completo: 'Operario 2010 (Línea de Empaque)', dni_rut: '35.201.002', telefono: '+54 9 261 455-2010', tarifa_personalizada: 1600.00, activo: true }
+  { id: '49280d93-4242-465b-91c3-bca5c911dfa8', codigo_empleado: '0101', nombre: 'Juan Carlos', apellido: 'Mendoza', nombre_completo: 'Juan Carlos Mendoza', dni_rut: '28.450.123', telefono: '+54 9 261 455-1122', tarifa_personalizada: 1600.00, activo: true },
+  { id: '0689de4c-abf0-4cd1-9c71-9b5be0dcdf87', codigo_empleado: '0102', nombre: 'María Elena', apellido: 'Gómez', nombre_completo: 'María Elena Gómez', dni_rut: '30.124.789', telefono: '+54 9 261 455-2233', tarifa_personalizada: 1600.00, activo: true },
+  { id: '5f9525b6-529f-4313-bcd1-562e3a5d274a', codigo_empleado: '0103', nombre: 'Pedro Antonio', apellido: 'López', dni_rut: '27.890.456', telefono: '+54 9 261 455-3344', tarifa_personalizada: 1600.00, activo: true },
+  { id: '657e0343-60cb-4875-87f9-f13941c2aeaf', codigo_empleado: '0104', nombre: 'Rosaura', apellido: 'Benítez', dni_rut: '32.654.987', telefono: '+54 9 261 455-4455', tarifa_personalizada: 1600.00, activo: true },
+  { id: '887f1a90-5456-4f6b-b3f9-a1e648b7165a', codigo_empleado: '0121', nombre: 'Carlos', apellido: 'Rodríguez (Ejemplo 0121)', nombre_completo: 'Carlos Rodríguez (Ejemplo 0121)', dni_rut: '31.852.963', telefono: '+54 9 261 455-7788', tarifa_personalizada: 1600.00, activo: true },
+  { id: '0f3d7414-1348-4fa2-835d-e2c033611776', codigo_empleado: '2010', nombre: 'Operario 2010', apellido: '(Línea de Empaque)', nombre_completo: 'Operario 2010 (Línea de Empaque)', dni_rut: '35.201.002', telefono: '+54 9 261 455-2010', tarifa_personalizada: 1600.00, activo: true }
 ];
 
 // ==============================================================================
@@ -5372,7 +5372,7 @@ class DatabaseEngine {
   buildEmployeesFingerprint(list) {
     if (!Array.isArray(list)) return '';
     return list.map(e =>
-      `${e?.id || ''}:${e?.codigo_empleado || ''}:${e?.tipo_personal || 'empacador'}:${e?.activo !== false ? 1 : 0}:${e?.nombre_completo || ''}:${e?.domicilio || ''}:${e?.tarifa_personalizada ?? ''}`
+      `${e?.id || ''}:${e?.codigo_empleado || ''}:${e?.tipo_personal || 'empacador'}:${e?.activo !== false ? 1 : 0}:${e?.nombre || ''}:${e?.apellido || ''}:${e?.nombre_completo || ''}:${e?.domicilio || ''}:${e?.tarifa_personalizada ?? ''}`
     ).join('|');
   }
 
@@ -5558,12 +5558,21 @@ class DatabaseEngine {
     try {
       const tipoPersonal = (String(employeeData?.tipo_personal || 'empacador').trim().toLowerCase() === 'jornalizado') ? 'jornalizado' : 'empacador';
       const domicilioVal = (employeeData.domicilio || '').trim() || null;
+      const cleanFirst = String(employeeData.nombre || '').trim();
+      const cleanLast = String(employeeData.apellido || '').trim();
+      const computedFull = [cleanFirst, cleanLast].filter(Boolean).join(' ') || String(employeeData.nombre_completo || '').trim();
+      employeeData.nombre = cleanFirst || computedFull;
+      employeeData.apellido = cleanLast;
+      employeeData.nombre_completo = computedFull;
+
       if (isExistingCloudId) {
         const { error } = await AppState.supabaseClient
           .from('empleados')
           .update({
             codigo_empleado: normalizedCode,
-            nombre_completo: employeeData.nombre_completo,
+            nombre: employeeData.nombre,
+            apellido: cleanLast || null,
+            nombre_completo: computedFull,
             dni_rut: employeeData.dni_rut,
             telefono: employeeData.telefono,
             domicilio: domicilioVal,
@@ -5579,7 +5588,9 @@ class DatabaseEngine {
           .from('empleados')
           .insert([{
             codigo_empleado: normalizedCode,
-            nombre_completo: employeeData.nombre_completo,
+            nombre: employeeData.nombre,
+            apellido: cleanLast || null,
+            nombre_completo: computedFull,
             dni_rut: employeeData.dni_rut,
             telefono: employeeData.telefono,
             domicilio: domicilioVal,
@@ -8283,6 +8294,18 @@ function openEditJornaleroModal(jorId) {
   modal.classList.add('open');
 }
 
+function getEmployeeNameParts(emp) {
+  if (!emp || typeof emp !== 'object') return { nombre: '', apellido: '' };
+  const rawFirst = String(emp.nombre || '').trim();
+  const rawLast = String(emp.apellido || '').trim();
+  if (rawFirst || rawLast) {
+    return { nombre: rawFirst, apellido: rawLast };
+  }
+  const tokens = String(emp.nombre_completo || '').trim().split(/\s+/).filter(Boolean);
+  if (tokens.length <= 1) return { nombre: tokens[0] || '', apellido: '' };
+  return { nombre: tokens[0], apellido: tokens.slice(1).join(' ') };
+}
+
 function renderEmployeesTable() {
   const tbody = document.getElementById('employeesTableBody');
   if (!tbody) return;
@@ -8295,15 +8318,17 @@ function renderEmployeesTable() {
     if (isJornalizadoEmployee(emp)) return false;
     if (onlyActive && emp.activo === false) return false;
     const matchName = (emp.nombre_completo || '').toLowerCase().includes(searchTerm);
+    const matchFirst = (emp.nombre || '').toLowerCase().includes(searchTerm);
+    const matchLast = (emp.apellido || '').toLowerCase().includes(searchTerm);
     const matchCode = (emp.codigo_empleado || '').toLowerCase().includes(searchTerm);
     const matchDni = (emp.dni_rut || '').toLowerCase().includes(searchTerm);
-    return matchName || matchCode || matchDni;
+    return matchName || matchFirst || matchLast || matchCode || matchDni;
   });
 
   if (filtered.length === 0) {
     tbody.innerHTML = `
       <tr>
-        <td colspan="9" style="text-align:center; padding:2rem; color:var(--text-muted);">
+        <td colspan="10" style="text-align:center; padding:2rem; color:var(--text-muted);">
           No se encontraron empacadores con el criterio de búsqueda.
         </td>
       </tr>`;
@@ -8317,11 +8342,13 @@ function renderEmployeesTable() {
     const statusBadge = emp.activo !== false 
       ? '<span class="badge-active"><i class="fa-solid fa-check"></i> Activo</span>'
       : '<span class="badge-inactive"><i class="fa-solid fa-ban"></i> Inactivo</span>';
+    const parts = getEmployeeNameParts(emp);
 
     return `
       <tr>
         <td style="font-family:var(--font-mono); font-weight:700; color:var(--accent-primary);">${escapeHtml(emp.codigo_empleado)}</td>
-        <td style="font-weight:700; color:var(--text-primary);">${escapeHtml(emp.nombre_completo)}</td>
+        <td style="font-weight:700; color:var(--text-primary);">${escapeHtml(parts.nombre || '-')}</td>
+        <td style="font-weight:600; color:var(--text-secondary);">${escapeHtml(parts.apellido || '-')}</td>
         <td>${escapeHtml(emp.dni_rut || '-')}</td>
         <td>${escapeHtml(emp.telefono || '-')}</td>
         <td>${rate}</td>
@@ -8840,9 +8867,11 @@ function openEditEmployeeModal(empIdOrCode) {
 
   if (emp) {
     title.innerHTML = '<i class="fa-solid fa-user-pen"></i> Editar Empacador';
+    const parts = getEmployeeNameParts(emp);
     document.getElementById('empFormId').value = emp.id || '';
     document.getElementById('empFormCode').value = emp.codigo_empleado || '';
-    document.getElementById('empFormName').value = emp.nombre_completo || '';
+    document.getElementById('empFormFirstName').value = parts.nombre || '';
+    document.getElementById('empFormLastName').value = parts.apellido || '';
     document.getElementById('empFormDni').value = emp.dni_rut || '';
     document.getElementById('empFormPhone').value = emp.telefono || '';
     document.getElementById('empFormRate').value = emp.tarifa_personalizada || '';
@@ -17825,7 +17854,7 @@ const ObservedScansManager = {
       if (codeInput && rawEmpCode) {
         codeInput.value = normalizeEmployeeCode(rawEmpCode);
       }
-      const nameInput = document.getElementById('empFormName');
+      const nameInput = document.getElementById('empFormFirstName');
       if (nameInput) setTimeout(() => nameInput.focus(), 50);
     }
   },
@@ -18182,6 +18211,10 @@ const ProducerModule = {
       this.activeProducer = null;
       this.saveLocalActiveProducer(null);
       this.syncScannerBarUI();
+      if (typeof LabelStudio !== 'undefined' && LabelStudio.initialized) {
+        LabelStudio.refreshVariantSelectors();
+        LabelStudio.generateBatch();
+      }
       if (options.syncCloud !== false) await this.saveActiveToSupabase();
       if (!options.silentToast) showToast('Sin productor seleccionado para el empaque actual.', 'info');
       return;
@@ -18199,6 +18232,10 @@ const ProducerModule = {
     };
     this.saveLocalActiveProducer(this.activeProducer);
     this.syncScannerBarUI();
+    if (typeof LabelStudio !== 'undefined' && LabelStudio.initialized) {
+      LabelStudio.refreshVariantSelectors();
+      LabelStudio.generateBatch();
+    }
     if (options.syncCloud !== false) await this.saveActiveToSupabase();
     if (!options.silentToast) {
       const lbl = found.razon_social ? `${found.nombre} (${found.razon_social})` : found.nombre;
@@ -18268,6 +18305,10 @@ const ProducerModule = {
     this.activeProducer = nextProd;
     this.saveLocalActiveProducer(nextProd);
     this.syncScannerBarUI();
+    if (typeof LabelStudio !== 'undefined' && LabelStudio.initialized) {
+      LabelStudio.refreshVariantSelectors();
+      LabelStudio.generateBatch();
+    }
 
     if (!options.silent && prevId !== nextId && nextProd && nextProd.nombre) {
       showToast(`🌱 Productor actualizado: ${nextProd.nombre}`, 'info');
@@ -18293,6 +18334,10 @@ const ProducerModule = {
   renderAll() {
     this.syncScannerBarUI();
     this.renderTable();
+    if (typeof LabelStudio !== 'undefined' && LabelStudio.initialized) {
+      LabelStudio.refreshVariantSelectors();
+      LabelStudio.generateBatch();
+    }
   },
 
   syncScannerBarUI() {
@@ -18931,10 +18976,12 @@ function initializeApp() {
     empForm.addEventListener('submit', async (e) => {
       e.preventDefault();
       const code = normalizeEmployeeCode(document.getElementById('empFormCode').value);
-      const name = document.getElementById('empFormName').value.trim();
+      const firstName = document.getElementById('empFormFirstName').value.trim();
+      const lastName = document.getElementById('empFormLastName').value.trim();
+      const name = [firstName, lastName].filter(Boolean).join(' ');
       const editingId = document.getElementById('empFormId').value || undefined;
-      if (!code || !name) {
-        showToast('Código de empacador y nombre completo son obligatorios.', 'error');
+      if (!code || !firstName) {
+        showToast('Código de empacador y nombre son obligatorios.', 'error');
         return;
       }
       const dupEmp = (AppState.employees || []).find(emp =>
@@ -18954,6 +19001,8 @@ function initializeApp() {
       const newEmpData = {
         id: editingId,
         codigo_empleado: code,
+        nombre: firstName,
+        apellido: lastName,
         nombre_completo: name,
         dni_rut: document.getElementById('empFormDni').value.trim(),
         telefono: document.getElementById('empFormPhone').value.trim(),
