@@ -6794,7 +6794,7 @@ class DatabaseEngine {
     const localDateStr = getLocalDateString(today);
     const targetDates = Array.from(new Set([utcDateStr, localDateStr]));
     this._lastTargetDateLocal = localDateStr;
-    const todayScanColumns = 'id, empleado_id, codigo_barra_leido, codigo_empleado_extraido, codigo_calidad, nombre_calidad, calibre, codigo_tipo_caja, nombre_tipo_caja, numero_correlativo, empleado_nombre_snapshot, tarifa_aplicada, fecha_hora, fecha_dia, turno, linea_empaque, origen_dispositivo, productor_id, productor_nombre, duplicado_historico_previo';
+    const todayScanColumns = 'id, empleado_id, codigo_barra_leido, codigo_empleado_extraido, codigo_calidad, nombre_calidad, codigo_tipo_caja, nombre_tipo_caja, numero_correlativo, empleado_nombre_snapshot, tarifa_aplicada, fecha_hora, fecha_dia, turno, linea_empaque, origen_dispositivo, productor_id, productor_nombre, duplicado_historico_previo';
 
     try {
       if (AppState.supabaseConnected && AppState.supabaseClient) {
@@ -19131,11 +19131,15 @@ const ProducerModule = {
         const { data, error } = await DB.fetchAllSupabaseRows(() => {
           let q = AppState.supabaseClient
             .from('registros_cajas')
-            .select('id, codigo_barra_leido, codigo_empleado_extraido, empleado_nombre_snapshot, codigo_calidad, nombre_calidad, calibre, codigo_tipo_caja, nombre_tipo_caja, numero_correlativo, fecha_hora, fecha_dia, turno, linea_empaque, origen_dispositivo, productor_id, productor_nombre')
+            .select('id, codigo_barra_leido, codigo_empleado_extraido, empleado_nombre_snapshot, codigo_calidad, nombre_calidad, codigo_tipo_caja, nombre_tipo_caja, numero_correlativo, fecha_hora, fecha_dia, turno, linea_empaque, origen_dispositivo, productor_id, productor_nombre')
             .order('fecha_hora', { ascending: false });
-          if (prod.nombre) {
-            const safeName = String(prod.nombre).replace(/[,%()]/g, ' ').trim();
-            q = q.or(`productor_id.eq.${prod.id},productor_nombre.ilike.${safeName}`);
+          const safeNames = [prod.nombre, prod.razon_social]
+            .map(v => String(v || '').replace(/[,%()]/g, ' ').trim())
+            .filter(Boolean);
+          const uniqueSafeNames = Array.from(new Set(safeNames));
+          if (uniqueSafeNames.length > 0) {
+            const orParts = [`productor_id.eq.${prod.id}`, ...uniqueSafeNames.map(n => `productor_nombre.ilike.${n}`)];
+            q = q.or(orParts.join(','));
           } else {
             q = q.eq('productor_id', prod.id);
           }
@@ -19155,9 +19159,21 @@ const ProducerModule = {
     return (AppState.todayScans || []).filter(r => {
       const cal = String(r.codigo_calidad || '').trim().toUpperCase();
       if (cal === 'DS' || cal === 'DESCARTE') return false;
+      const rName = (r.productor_nombre || '').trim().toLowerCase();
       return (r.productor_id && String(r.productor_id) === String(prod.id)) ||
-        (r.productor_nombre && prod.nombre && r.productor_nombre.trim().toLowerCase() === prod.nombre.trim().toLowerCase());
+        (rName && prod.nombre && rName === prod.nombre.trim().toLowerCase()) ||
+        (rName && prod.razon_social && rName === prod.razon_social.trim().toLowerCase());
     });
+  },
+
+  /** Resuelve la etiqueta de calibre desde la columna local o desde el código de barras cuando la BD no almacena calibre. */
+  getRecordCalibreLabel(r) {
+    if (!r) return '';
+    if (r.calibre) return `Calibre ${String(r.calibre).replace(/^0+/, '') || r.calibre}`;
+    if (typeof PickingCatalogConfig !== 'undefined' && typeof PickingCatalogConfig.extractRecordDetails === 'function') {
+      return PickingCatalogConfig.extractRecordDetails(r)?.calibreLabel || '';
+    }
+    return '';
   },
 
   getFilteredPreviewRecords() {
@@ -19170,7 +19186,7 @@ const ProducerModule = {
         r.empleado_nombre_snapshot,
         r.codigo_empleado_extraido,
         r.nombre_calidad,
-        r.calibre,
+        this.getRecordCalibreLabel(r),
         r.nombre_tipo_caja,
         r.linea_empaque
       ].join(' ').toLowerCase();
@@ -19217,7 +19233,7 @@ const ProducerModule = {
     recs.forEach(r => {
       const fecha = r.fecha_dia || '-';
       const calidad = r.nombre_calidad || `Calidad ${r.codigo_calidad || '-'}`;
-      const calibre = r.calibre ? `Calibre ${String(r.calibre).replace(/^0+/, '') || r.calibre}` : '-';
+      const calibre = this.getRecordCalibreLabel(r) || '-';
       const envase = r.nombre_tipo_caja || '-';
       const key = `${fecha}__${calidad}__${calibre}__${envase}`;
       if (!groups.has(key)) {
@@ -19296,7 +19312,8 @@ const ProducerModule = {
         const dtStr = dt && !isNaN(dt.getTime())
           ? `${dt.toLocaleDateString('es-AR')} ${dt.toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}`
           : (r.fecha_dia || '-');
-        const calStr = r.calibre ? ` · Cal. ${String(r.calibre).replace(/^0+/, '') || r.calibre}` : '';
+        const calLabel = this.getRecordCalibreLabel(r);
+        const calStr = calLabel ? ` · ${calLabel}` : '';
         return `
           <tr>
             <td style="font-family:var(--font-mono); font-size:0.82rem;">${escapeHtml(dtStr)}</td>
@@ -19338,7 +19355,7 @@ const ProducerModule = {
           r.codigo_barra_leido || '',
           r.empleado_nombre_snapshot || '',
           r.nombre_calidad || '',
-          r.calibre || '',
+          this.getRecordCalibreLabel(r),
           r.nombre_tipo_caja || '',
           r.linea_empaque || ''
         ];
