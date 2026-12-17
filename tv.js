@@ -12,7 +12,7 @@
     'sb_publishable_eoaaNmuekqgQ2pl8T5a5Jg_uwhsHsLH';
 
   const ROTATE_MS = 9000;
-  const POLL_MS = 5000;
+  const VISIBILITY_RESYNC_MIN_MS = 15000;
 
   function getRowPageSize() {
     if (typeof window !== 'undefined') {
@@ -43,7 +43,10 @@
     autoRotate: true,
     isLoading: false,
     realtimeChannel: null,
-    realtimeTimer: null,
+    realtimeRetryTimer: null,
+    needsResyncOnSubscribe: false,
+    lastHiddenAt: null,
+    lastVisibilitySyncAt: 0,
     hasLoadedOnce: false,
     knownScanIds: new Set(),
     triggeredScanIds: new Set(),
@@ -212,12 +215,35 @@
       });
     }
     if (state.todayStr && localIso !== state.todayStr) {
-      state.todayStr = localIso;
-      state.currentPage = 0;
-      fetchTodayScans();
+      rolloverToLocalDate(localIso);
+      renderDashboard();
     } else if (!state.todayStr) {
       state.todayStr = localIso;
     }
+  }
+
+  function updateLastUpdateTag() {
+    const updateTag = document.getElementById('tvLastUpdateTag');
+    if (updateTag) {
+      updateTag.textContent = 'Act: ' + new Date().toLocaleTimeString('es-AR', {
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit'
+      });
+    }
+  }
+
+  function rolloverToLocalDate(newDateStr) {
+    state.todayStr = newDateStr;
+    state.currentPage = 0;
+    state.todayScans = (state.todayScans || []).filter(s => s && s.fecha_dia === newDateStr);
+    const nextKnown = new Set();
+    state.todayScans.forEach(s => {
+      if (s && s.id != null) nextKnown.add(String(s.id));
+    });
+    state.knownScanIds = nextKnown;
+    state.triggeredScanIds.clear();
+    state.lastTotalBoxes = state.todayScans.length;
   }
 
   function setConnectionPill(isOnline, label) {
@@ -275,46 +301,46 @@
 
       if (error) {
         console.warn('Error leyendo escaneos de hoy en Vista TV:', error);
+        state.needsResyncOnSubscribe = true;
         setConnectionPill(false, 'REINTENTANDO...');
-        return;
+        return false;
       }
 
       const incoming = Array.isArray(data) ? data : [];
-      if (!state.hasLoadedOnce) {
-        incoming.forEach(s => {
-          if (s && s.id) state.knownScanIds.add(String(s.id));
-        });
-        state.hasLoadedOnce = true;
-      } else {
-        incoming.forEach(s => {
-          if (!s || !s.id) return;
-          const sid = String(s.id);
-          if (!state.knownScanIds.has(sid)) {
-            state.knownScanIds.add(sid);
-            triggerLineLightForScan(s);
-          }
-        });
-      }
+      const nextKnown = new Set();
+      incoming.forEach(s => {
+        if (!s || s.id == null) return;
+        const sid = String(s.id);
+        nextKnown.add(sid);
+        if (state.hasLoadedOnce && !state.knownScanIds.has(sid)) {
+          triggerLineLightForScan(s);
+        }
+      });
+      state.knownScanIds = nextKnown;
+      state.hasLoadedOnce = true;
 
       state.todayScans = incoming;
       setConnectionPill(true, 'EN VIVO');
-
-      const updateTag = document.getElementById('tvLastUpdateTag');
-      if (updateTag) {
-        updateTag.textContent = 'Act: ' + new Date().toLocaleTimeString('es-AR', {
-          hour: '2-digit',
-          minute: '2-digit',
-          second: '2-digit'
-        });
-      }
-
+      updateLastUpdateTag();
       renderDashboard();
+      return true;
     } catch (e) {
       console.warn('Excepción en fetchTodayScans TV:', e);
+      state.needsResyncOnSubscribe = true;
       setConnectionPill(false, 'SIN CONEXIÓN');
+      return false;
     } finally {
       state.isLoading = false;
     }
+  }
+
+  async function resyncAll() {
+    if (!state.client) return;
+    await Promise.all([
+      fetchEmployees(),
+      fetchActiveProducer()
+    ]);
+    await fetchTodayScans();
   }
 
   function buildRanking(scans) {
@@ -558,37 +584,140 @@
     renderRanking(ranking, totalBoxes);
   }
 
+  function applyScanRealtimeEvent(payload) {
+    if (!payload) return;
+    const localToday = getLocalDateString(new Date());
+    const didRollover = Boolean(state.todayStr && localToday !== state.todayStr);
+    if (didRollover) {
+      rolloverToLocalDate(localToday);
+    } else if (!state.todayStr) {
+      state.todayStr = localToday;
+    }
+
+    const eventType = payload.eventType;
+    if (eventType === 'INSERT') {
+      const rec = payload.new;
+      if (!rec || rec.fecha_dia !== state.todayStr) {
+        if (didRollover) renderDashboard();
+        return;
+      }
+      const recId = rec.id != null ? String(rec.id) : null;
+      const isNewId = recId ? !state.knownScanIds.has(recId) : true;
+      if (recId) {
+        const existingIdx = state.todayScans.findIndex(s => s && String(s.id) === recId);
+        if (existingIdx !== -1) {
+          state.todayScans.splice(existingIdx, 1);
+        }
+        state.knownScanIds.add(recId);
+      }
+      const recTs = rec.fecha_hora ? new Date(rec.fecha_hora).getTime() : NaN;
+      const headTs = state.todayScans[0]?.fecha_hora ? new Date(state.todayScans[0].fecha_hora).getTime() : NaN;
+      state.todayScans.unshift(rec);
+      if (!isNaN(recTs) && !isNaN(headTs) && recTs < headTs) {
+        state.todayScans.sort((a, b) => new Date(b.fecha_hora || 0) - new Date(a.fecha_hora || 0));
+      }
+      if (isNewId) {
+        triggerLineLightForScan(rec);
+      }
+      updateLastUpdateTag();
+      renderDashboard();
+      return;
+    }
+
+    if (eventType === 'UPDATE') {
+      const rec = payload.new;
+      if (!rec || rec.id == null) {
+        if (didRollover) renderDashboard();
+        return;
+      }
+      const recId = String(rec.id);
+      const idx = state.todayScans.findIndex(s => s && String(s.id) === recId);
+      let changed = false;
+      if (rec.fecha_dia === state.todayStr) {
+        if (idx !== -1) {
+          state.todayScans[idx] = rec;
+        } else {
+          state.todayScans.unshift(rec);
+          state.todayScans.sort((a, b) => new Date(b.fecha_hora || 0) - new Date(a.fecha_hora || 0));
+        }
+        state.knownScanIds.add(recId);
+        changed = true;
+      } else if (idx !== -1) {
+        state.todayScans.splice(idx, 1);
+        state.knownScanIds.delete(recId);
+        changed = true;
+      }
+      if (changed) updateLastUpdateTag();
+      if (changed || didRollover) renderDashboard();
+      return;
+    }
+
+    if (eventType === 'DELETE') {
+      const oldId = payload.old && payload.old.id != null ? String(payload.old.id) : null;
+      let changed = false;
+      if (oldId) {
+        const beforeLen = state.todayScans.length;
+        state.todayScans = state.todayScans.filter(s => s && String(s.id) !== oldId);
+        state.knownScanIds.delete(oldId);
+        changed = state.todayScans.length !== beforeLen;
+      }
+      if (changed) updateLastUpdateTag();
+      if (changed || didRollover) renderDashboard();
+      return;
+    }
+
+    if (didRollover) {
+      renderDashboard();
+    }
+  }
+
+  function applyEmployeeRealtimeEvent(payload) {
+    if (!payload) return;
+    const eventType = payload.eventType;
+    if (eventType === 'INSERT' || eventType === 'UPDATE') {
+      const rec = payload.new;
+      if (!rec || rec.id == null) return;
+      const recId = String(rec.id);
+      const idx = state.employees.findIndex(e => e && String(e.id) === recId);
+      if (idx !== -1) {
+        state.employees[idx] = { ...state.employees[idx], ...rec };
+      } else {
+        state.employees.push(rec);
+      }
+      renderDashboard();
+    } else if (eventType === 'DELETE') {
+      const oldId = payload.old && payload.old.id != null ? String(payload.old.id) : null;
+      if (!oldId) return;
+      state.employees = state.employees.filter(e => e && String(e.id) !== oldId);
+      renderDashboard();
+    }
+  }
+
   function setupRealtime(forceReset = false) {
     if (!state.client) return;
     if (forceReset && state.realtimeChannel && typeof state.client.removeChannel === 'function') {
-      try { state.client.removeChannel(state.realtimeChannel); } catch (_) {}
+      const prevChannel = state.realtimeChannel;
       state.realtimeChannel = null;
+      try { state.client.removeChannel(prevChannel); } catch (_) {}
     }
     const chState = state.realtimeChannel && state.realtimeChannel.state;
     if (state.realtimeChannel && (chState === 'joined' || chState === 'joining')) return;
+    if (state.realtimeRetryTimer) {
+      clearTimeout(state.realtimeRetryTimer);
+      state.realtimeRetryTimer = null;
+    }
     try {
-      state.realtimeChannel = state.client
+      const channel = state.client
         .channel('magaretto-tv-live')
         .on(
           'postgres_changes',
           { event: '*', schema: 'public', table: 'registros_cajas' },
-          (payload) => {
-            if (payload && payload.eventType === 'INSERT' && payload.new) {
-              triggerLineLightForScan(payload.new);
-              if (payload.new.id) state.knownScanIds.add(String(payload.new.id));
-            }
-            if (state.realtimeTimer) clearTimeout(state.realtimeTimer);
-            state.realtimeTimer = setTimeout(() => {
-              fetchTodayScans();
-            }, 600);
-          }
+          applyScanRealtimeEvent
         )
         .on(
           'postgres_changes',
           { event: '*', schema: 'public', table: 'empleados' },
-          () => {
-            fetchEmployees().then(() => renderDashboard());
-          }
+          applyEmployeeRealtimeEvent
         )
         .on(
           'postgres_changes',
@@ -599,24 +728,31 @@
               handleRemoteProducerValue(payload?.eventType === 'DELETE' ? null : payload?.new?.nombre_empresa);
             }
           }
-        )
-        .subscribe((status) => {
-          if (status === 'SUBSCRIBED') {
-            setConnectionPill(true, 'EN VIVO');
-            fetchTodayScans();
-            fetchActiveProducer();
-          } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') {
-            setConnectionPill(false, 'RECONECTANDO...');
-            if (state.realtimeChannel && typeof state.client.removeChannel === 'function') {
-              try { state.client.removeChannel(state.realtimeChannel); } catch (_) {}
-            }
-            state.realtimeChannel = null;
-            if (state.realtimeRetryTimer) clearTimeout(state.realtimeRetryTimer);
-            state.realtimeRetryTimer = setTimeout(() => setupRealtime(), 5000);
+        );
+
+      state.realtimeChannel = channel;
+      channel.subscribe((status) => {
+        if (state.realtimeChannel !== channel) return;
+        if (status === 'SUBSCRIBED') {
+          setConnectionPill(true, 'EN VIVO');
+          if (state.needsResyncOnSubscribe) {
+            state.needsResyncOnSubscribe = false;
+            resyncAll();
           }
-        });
+        } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') {
+          state.needsResyncOnSubscribe = true;
+          setConnectionPill(false, 'RECONECTANDO...');
+          state.realtimeChannel = null;
+          if (typeof state.client.removeChannel === 'function') {
+            try { state.client.removeChannel(channel); } catch (_) {}
+          }
+          if (state.realtimeRetryTimer) clearTimeout(state.realtimeRetryTimer);
+          state.realtimeRetryTimer = setTimeout(() => setupRealtime(), 5000);
+        }
+      });
     } catch (e) {
       state.realtimeChannel = null;
+      state.needsResyncOnSubscribe = true;
       console.warn('Error en Realtime Vista TV:', e);
     }
   }
@@ -645,9 +781,7 @@
     const btnRefresh = document.getElementById('btnTvRefresh');
     if (btnRefresh) {
       btnRefresh.addEventListener('click', () => {
-        fetchEmployees();
-        fetchTodayScans();
-        fetchActiveProducer();
+        resyncAll();
       });
     }
 
@@ -703,35 +837,47 @@
       auth: { persistSession: false },
       realtime: { params: { eventsPerSecond: 10 } }
     });
-    await fetchEmployees();
-    await fetchActiveProducer();
-    await fetchTodayScans();
+    state.needsResyncOnSubscribe = false;
+    await resyncAll();
     setupRealtime();
 
-    setInterval(() => {
-      setupRealtime();
-      fetchTodayScans();
-      fetchActiveProducer();
-    }, POLL_MS);
+    window.addEventListener('offline', () => {
+      state.needsResyncOnSubscribe = true;
+      setConnectionPill(false, 'SIN CONEXIÓN');
+    });
 
     window.addEventListener('online', () => {
+      state.needsResyncOnSubscribe = false;
       setupRealtime(true);
-      fetchEmployees();
-      fetchActiveProducer();
-      fetchTodayScans();
+      resyncAll();
     });
 
     document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'hidden') {
+        state.lastHiddenAt = Date.now();
+        return;
+      }
       if (document.visibilityState === 'visible') {
-        setupRealtime();
-        fetchActiveProducer();
-        fetchTodayScans();
+        const now = Date.now();
+        const hiddenMs = state.lastHiddenAt ? (now - state.lastHiddenAt) : 0;
+        state.lastHiddenAt = null;
+        const chState = state.realtimeChannel && state.realtimeChannel.state;
+        const socketHealthy = Boolean(state.realtimeChannel && chState === 'joined');
+        const canThrottleRun = (now - state.lastVisibilitySyncAt) > VISIBILITY_RESYNC_MIN_MS;
+
+        if (!socketHealthy) {
+          setupRealtime();
+          if (canThrottleRun) {
+            state.lastVisibilitySyncAt = now;
+            state.needsResyncOnSubscribe = false;
+            resyncAll();
+          }
+        } else if (hiddenMs > VISIBILITY_RESYNC_MIN_MS && canThrottleRun) {
+          state.lastVisibilitySyncAt = now;
+          resyncAll();
+        }
       }
     });
-
-    setInterval(() => {
-      fetchEmployees();
-    }, 60000);
 
     setInterval(() => {
       if (state.autoRotate && state.totalPages > 1) {
