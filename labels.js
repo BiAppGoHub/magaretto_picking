@@ -195,8 +195,9 @@
     calibreFormat: 'label',     // 'label' | 'cal_code' | 'code'
 
     showEmpacador: true,
-    empacadorFormat: 'both',    // 'both' | 'code' | 'name' | 'lastname' | 'full'
+    empacadorFormat: 'both',    // 'both' | 'code' | 'name' | 'lastname' | 'fullname' | 'full'
     showProductor: true,
+    productorFormat: 'name',    // 'name' | 'razon_social' | 'first_name' | 'last_name'
 
     showEnvase: false,
     showCorrelativo: true,
@@ -854,7 +855,7 @@
       return '';
     },
 
-    getSelectedProducerName() {
+    getSelectedProducerObject() {
       const selProd = document.getElementById('lblVarProductor');
       const selVal = selProd ? String(selProd.value || '').trim() : '';
       if (selVal) {
@@ -862,12 +863,79 @@
           ? global.AppState.finca.productores
           : [];
         const found = producers.find(p => p && String(p.id) === selVal);
-        if (found && found.nombre) return String(found.nombre).trim();
+        if (found) return found;
       }
       const activeProd = (global.ProducerModule && typeof global.ProducerModule.getActiveProducer === 'function')
         ? global.ProducerModule.getActiveProducer()
         : null;
-      return activeProd && activeProd.nombre ? String(activeProd.nombre).trim() : '';
+      return activeProd || null;
+    },
+
+    formatProducerNameParts(prodObj) {
+      if (!prodObj || typeof prodObj !== 'object') {
+        return { fullName: '', razonSocial: '', firstName: '', lastName: '' };
+      }
+      const fullName = String(prodObj.nombre || '').trim();
+      const razonSocial = String(prodObj.razon_social || '').trim();
+      const explicitFirst = String(prodObj.nombre_pila || '').trim();
+      const explicitLast = String(prodObj.apellido || '').trim();
+      if (explicitFirst || explicitLast) {
+        return {
+          fullName: fullName || [explicitFirst, explicitLast].filter(Boolean).join(' '),
+          razonSocial: razonSocial || fullName,
+          firstName: explicitFirst || fullName,
+          lastName: explicitLast || fullName
+        };
+      }
+      const tokens = fullName.split(/\s+/).filter(Boolean);
+      let firstName = fullName;
+      let lastName = fullName;
+      if (tokens.length >= 2) {
+        const normRs = normalizeSearchText(razonSocial);
+        const normFirstTok = normalizeSearchText(tokens[0]);
+        const normLastTok = normalizeSearchText(tokens[tokens.length - 1]);
+        // Si la primera palabra coincide con la razón social (ej: "Morgani Emanuel" / RAZON SOCIAL "MORGANI"), es Apellido + Nombre
+        if (normRs && normFirstTok === normRs && normLastTok !== normRs) {
+          lastName = tokens[0];
+          firstName = tokens.slice(1).join(' ');
+        } else {
+          firstName = tokens.slice(0, -1).join(' ');
+          lastName = tokens[tokens.length - 1];
+        }
+      }
+      return {
+        fullName,
+        razonSocial: razonSocial || fullName,
+        firstName,
+        lastName
+      };
+    },
+
+    getSelectedProducerName() {
+      const prodObj = this.getSelectedProducerObject();
+      return prodObj && prodObj.nombre ? String(prodObj.nombre).trim() : '';
+    },
+
+    resolveEmpacadorText(item, format, useDot = true) {
+      const sep = useDot ? ' · ' : ' ';
+      const first = item.empFirstName || item.empName || '';
+      const last = item.empLastName || first;
+      const fullName = item.empName || [item.empFirstName, item.empLastName].filter(Boolean).join(' ');
+      if (format === 'code') return `EMP ${item.empCode}`;
+      if (format === 'name') return first;
+      if (format === 'lastname') return last;
+      if (format === 'fullname') return fullName;
+      if (format === 'full') return `${item.empCode}${sep}${fullName}`;
+      return `${item.empCode}${sep}${first}`;
+    },
+
+    resolveProducerText(item, format) {
+      const full = String(item.producerName || '').trim();
+      if (!full && !item.producerRazonSocial) return '';
+      if (format === 'razon_social') return String(item.producerRazonSocial || full).trim();
+      if (format === 'first_name') return String(item.producerFirstName || full).trim();
+      if (format === 'last_name') return String(item.producerLastName || full).trim();
+      return full;
     },
 
     getActiveEmployeesSorted() {
@@ -1194,7 +1262,8 @@
       const empName = empObj ? empObj.nombre_completo : `Empacador ${empCode}`;
       const empFirstName = this.getEmployeeFirstName(empObj, empCode);
       const empLastName = this.getEmployeeLastName(empObj, empCode);
-      const producerName = this.getSelectedProducerName();
+      const producerParts = this.formatProducerNameParts(this.getSelectedProducerObject());
+      const producerName = producerParts.fullName;
 
       // Calcular turno actual
       const hour = new Date().getHours();
@@ -1228,6 +1297,9 @@
               empFirstName,
               empLastName,
               producerName,
+              producerRazonSocial: producerParts.razonSocial,
+              producerFirstName: producerParts.firstName,
+              producerLastName: producerParts.lastName,
               envase: boxInfo.boxName || q.defaultBox || 'Caja 10 kgs.',
               correlativo: corrStr,
               fecha: fechaStr,
@@ -1287,15 +1359,8 @@
       if (d.calibreFormat === 'cal_code') calibreText = `CAL ${item.calibreCode}`;
       else if (d.calibreFormat === 'code') calibreText = item.calibreCode;
 
-      const empDisplayName = item.empFirstName || item.empName || '';
-      const empLastDisplayName = item.empLastName || item.empFirstName || item.empName || '';
-      let empText = `${item.empCode} · ${empDisplayName}`;
-      if (d.empacadorFormat === 'code') empText = `EMP ${item.empCode}`;
-      else if (d.empacadorFormat === 'name') empText = empDisplayName;
-      else if (d.empacadorFormat === 'lastname') empText = empLastDisplayName;
-      else if (d.empacadorFormat === 'full') empText = `${item.empCode} · ${item.empName}`;
-
-      const producerText = (d.showProductor !== false && item.producerName) ? String(item.producerName).trim() : '';
+      const empText = this.resolveEmpacadorText(item, d.empacadorFormat, true);
+      const producerText = d.showProductor !== false ? this.resolveProducerText(item, d.productorFormat) : '';
       const buildEmpProducerRow = (empPt, prodPt, bottomCss = 'margin-bottom:1mm;') => {
         const hasEmp = Boolean(d.showEmpacador && empText);
         const hasProd = Boolean(producerText);
@@ -1641,16 +1706,8 @@
           y += 22;
         }
 
-        const tsplFirst = item.empFirstName || item.empName || '';
-        const tsplLast = item.empLastName || tsplFirst;
-        const tsplEmpTxt = d.empacadorFormat === 'code'
-          ? `EMP ${item.empCode}`
-          : (d.empacadorFormat === 'name'
-            ? tsplFirst
-            : (d.empacadorFormat === 'lastname'
-              ? tsplLast
-              : (d.empacadorFormat === 'full' ? `${item.empCode} ${item.empName}` : `${item.empCode} ${tsplFirst}`)));
-        const tsplProdTxt = (d.showProductor !== false && item.producerName) ? String(item.producerName).trim() : '';
+        const tsplEmpTxt = this.resolveEmpacadorText(item, d.empacadorFormat, false);
+        const tsplProdTxt = d.showProductor !== false ? this.resolveProducerText(item, d.productorFormat) : '';
 
         if ((d.showEmpacador && tsplEmpTxt) || tsplProdTxt) {
           if (d.showEmpacador && tsplEmpTxt && tsplProdTxt) {
@@ -2560,6 +2617,7 @@
       setChk('lblDesignShowEmpacador', d.showEmpacador);
       setVal('lblDesignEmpacadorFormat', d.empacadorFormat);
       setChk('lblDesignShowProductor', d.showProductor !== false);
+      setVal('lblDesignProductorFormat', d.productorFormat || 'name');
 
       setChk('lblDesignShowEnvase', d.showEnvase);
       setChk('lblDesignShowCorrelativo', d.showCorrelativo);
@@ -2612,6 +2670,7 @@
         showEmpacador: getChk('lblDesignShowEmpacador', true),
         empacadorFormat: getVal('lblDesignEmpacadorFormat', 'both'),
         showProductor: getChk('lblDesignShowProductor', true),
+        productorFormat: getVal('lblDesignProductorFormat', 'name'),
 
         showEnvase: getChk('lblDesignShowEnvase', true),
         showCorrelativo: getChk('lblDesignShowCorrelativo', true),
@@ -2885,7 +2944,7 @@
         'lblDesignShowHeader', 'lblDesignHeaderText', 'lblDesignSubtitleText',
         'lblDesignShowCalidad', 'lblDesignCalidadFormat', 'lblDesignCalidadStyle',
         'lblDesignShowCalibre', 'lblDesignCalibreFormat',
-        'lblDesignShowEmpacador', 'lblDesignEmpacadorFormat', 'lblDesignShowProductor',
+        'lblDesignShowEmpacador', 'lblDesignEmpacadorFormat', 'lblDesignShowProductor', 'lblDesignProductorFormat',
         'lblDesignShowEnvase', 'lblDesignShowCorrelativo', 'lblDesignShowFecha', 'lblDesignShowTurno',
         'lblDesignCustomText', 'lblDesignBarcodeHeightMm', 'lblDesignShowBarcodeText'
       ];

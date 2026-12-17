@@ -27,7 +27,7 @@
     (function() {
       try {
         const isSecureOrLocal = window.location.protocol === 'https:' || window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
-        const TARGET_VERSION = 'v3.48.0';
+        const TARGET_VERSION = 'v3.49.0';
         if (localStorage.getItem('magaretto_ui_version') !== TARGET_VERSION) {
           localStorage.setItem('magaretto_ui_version', TARGET_VERSION);
           localStorage.setItem('magaretto_theme', 'dark');
@@ -2252,6 +2252,7 @@
                           <option value="code">Solo Código</option>
                           <option value="name">Solo Nombre (sin apellido)</option>
                           <option value="lastname">Solo Apellido (sin nombre)</option>
+                          <option value="fullname">Nombre y Apellido</option>
                           <option value="full">Código + Nombre y Apellido</option>
                         </select>
                         <span></span>
@@ -2259,7 +2260,12 @@
 
                       <div class="lbl-variant-row">
                         <label class="lbl-check-inline"><input type="checkbox" id="lblDesignShowProductor" class="ui-checkbox" checked> Productor (a la derecha)</label>
-                        <span style="font-size:0.76rem; color:var(--text-muted);">Separado a la derecha del nombre</span>
+                        <select id="lblDesignProductorFormat" class="form-control form-control-sm">
+                          <option value="name">Nombre Completo</option>
+                          <option value="razon_social">Razón Social</option>
+                          <option value="first_name">Solo Nombre</option>
+                          <option value="last_name">Solo Apellido</option>
+                        </select>
                         <span></span>
                       </div>
                     </div>
@@ -5543,7 +5549,7 @@
   <div class="toast-container" id="toastContainer"></div>
 
   <!-- Script de la Aplicación -->
-  <script src="labels.js?v=1.0.19"></script>
+  <script src="labels.js?v=1.0.20"></script>
   <script src="app.js?v=3.47.0"></script>
 </body>
 </html>
