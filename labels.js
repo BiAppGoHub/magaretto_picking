@@ -151,6 +151,7 @@
   // ----------------------------------------------------------------------------
   const STORAGE_KEY_DESIGN = 'magaretto_label_design_v1';
   const STORAGE_KEY_TEMPLATES = 'magaretto_label_templates_v1';
+  const STORAGE_KEY_DELETED_TEMPLATES = 'magaretto_label_deleted_templates_v1';
   const STORAGE_KEY_LEGACY_LAST_CORR = 'magaretto_label_last_correlativo_v1';
   const STORAGE_KEY_CORR_BY_EMP = 'magaretto_label_corr_by_emp_v2';
 
@@ -194,7 +195,7 @@
     calibreFormat: 'label',     // 'label' | 'cal_code' | 'code'
 
     showEmpacador: true,
-    empacadorFormat: 'both',    // 'both' | 'code' | 'name' | 'full'
+    empacadorFormat: 'both',    // 'both' | 'code' | 'name' | 'lastname' | 'full'
     showProductor: true,
 
     showEnvase: false,
@@ -218,6 +219,7 @@
   const LabelStudio = {
     design: { ...DEFAULT_DESIGN },
     templates: [],
+    deletedTemplateIds: [],
     correlativosByEmp: {},
     _isReservingCorrelativos: false,
     _empDropdownOpen: false,
@@ -287,11 +289,19 @@
 
     loadTemplates() {
       try {
+        const rawDel = localStorage.getItem(STORAGE_KEY_DELETED_TEMPLATES);
+        const parsedDel = rawDel ? JSON.parse(rawDel) : [];
+        this.deletedTemplateIds = Array.isArray(parsedDel) ? parsedDel.map(String) : [];
+      } catch (_) {
+        this.deletedTemplateIds = [];
+      }
+      const deletedSet = new Set(this.deletedTemplateIds);
+      try {
         const raw = localStorage.getItem(STORAGE_KEY_TEMPLATES);
         if (raw) {
           const parsed = JSON.parse(raw);
           if (Array.isArray(parsed) && parsed.length > 0) {
-            this.templates = parsed;
+            this.templates = parsed.filter(t => t && t.id && !deletedSet.has(String(t.id)));
             return;
           }
         }
@@ -299,14 +309,28 @@
       this.templates = JSON.parse(JSON.stringify(DEFAULT_TEMPLATES));
     },
 
-    mergeTemplatesList(primaryList, secondaryList) {
+    mergeDeletedIds(listA, listB) {
+      const set = new Set();
+      (Array.isArray(listA) ? listA : []).forEach(id => { if (id) set.add(String(id)); });
+      (Array.isArray(listB) ? listB : []).forEach(id => { if (id) set.add(String(id)); });
+      return Array.from(set).slice(-200);
+    },
+
+    mergeTemplatesList(primaryList, secondaryList, deletedIds = []) {
+      const deletedSet = new Set((Array.isArray(deletedIds) ? deletedIds : []).map(String));
       const merged = [];
       const idxById = new Map();
       const pushOrUpdate = (tpl) => {
         if (!tpl || typeof tpl !== 'object' || !tpl.id) return;
         const idStr = String(tpl.id);
+        if (deletedSet.has(idStr)) return;
         if (idxById.has(idStr)) {
-          merged[idxById.get(idStr)] = tpl;
+          const existing = merged[idxById.get(idStr)];
+          const existingTs = existing && existing.updatedAt ? Date.parse(existing.updatedAt) || 0 : 0;
+          const nextTs = tpl.updatedAt ? Date.parse(tpl.updatedAt) || 0 : 0;
+          if (nextTs >= existingTs) {
+            merged[idxById.get(idStr)] = tpl;
+          }
         } else {
           idxById.set(idStr, merged.length);
           merged.push(tpl);
@@ -317,19 +341,25 @@
       return merged;
     },
 
-    saveTemplates() {
+    saveLocalTemplates() {
       try {
         localStorage.setItem(STORAGE_KEY_TEMPLATES, JSON.stringify(this.templates));
+        localStorage.setItem(STORAGE_KEY_DELETED_TEMPLATES, JSON.stringify(this.deletedTemplateIds || []));
       } catch (_) {}
-      this.saveTemplatesToSupabase();
+    },
+
+    saveTemplates(options = {}) {
+      this.saveLocalTemplates();
+      return this.saveTemplatesToSupabase(options);
     },
 
     async saveTemplatesToSupabase(options = {}) {
       const client = global.AppState && global.AppState.supabaseClient;
       const connected = global.AppState && global.AppState.supabaseConnected;
-      if (!client || !connected) return;
+      if (!client || !connected) return false;
       try {
         let finalList = Array.isArray(this.templates) ? [...this.templates] : [];
+        let finalDeletedIds = Array.isArray(this.deletedTemplateIds) ? [...this.deletedTemplateIds] : [];
         if (!options.skipReadMerge) {
           try {
             const { data } = await client
@@ -340,15 +370,18 @@
             if (data && data.nombre_empresa) {
               const parsed = JSON.parse(data.nombre_empresa);
               if (parsed && Array.isArray(parsed.templates)) {
-                finalList = this.mergeTemplatesList(parsed.templates, finalList);
+                finalDeletedIds = this.mergeDeletedIds(finalDeletedIds, parsed.deletedIds);
+                finalList = this.mergeTemplatesList(parsed.templates, finalList, finalDeletedIds);
+                this.deletedTemplateIds = finalDeletedIds;
                 this.templates = finalList;
-                try {
-                  localStorage.setItem(STORAGE_KEY_TEMPLATES, JSON.stringify(this.templates));
-                } catch (_) {}
+                this.saveLocalTemplates();
                 this.renderTemplateSelect();
               }
             }
           } catch (_) {}
+        } else {
+          const delSet = new Set(finalDeletedIds.map(String));
+          finalList = finalList.filter(t => t && t.id && !delSet.has(String(t.id)));
         }
 
         const { error } = await client
@@ -357,15 +390,19 @@
             id: 'label_templates_v1',
             nombre_empresa: JSON.stringify({
               templates: finalList,
+              deletedIds: finalDeletedIds,
               updatedAt: new Date().toISOString()
             }),
             updated_at: new Date().toISOString()
           });
         if (error) {
           console.warn('Error guardando plantillas en Supabase:', error);
+          return false;
         }
+        return true;
       } catch (e) {
         console.warn('Error guardando plantillas en Supabase:', e);
+        return false;
       }
     },
 
@@ -374,11 +411,32 @@
       try {
         const parsed = typeof rawVal === 'string' ? JSON.parse(rawVal) : rawVal;
         if (parsed && Array.isArray(parsed.templates)) {
-          this.templates = this.mergeTemplatesList(parsed.templates, this.templates);
-          try {
-            localStorage.setItem(STORAGE_KEY_TEMPLATES, JSON.stringify(this.templates));
-          } catch (_) {}
+          const remoteDeleted = Array.isArray(parsed.deletedIds) ? parsed.deletedIds : [];
+          this.deletedTemplateIds = this.mergeDeletedIds(this.deletedTemplateIds, remoteDeleted);
+          const delSet = new Set(this.deletedTemplateIds.map(String));
+          const sel = document.getElementById('lblTemplateSelect');
+          const selectedBefore = sel ? String(sel.value || '') : '';
+
+          // La lista remota es autoritativa para altas, ediciones y eliminaciones globales
+          this.templates = parsed.templates.filter(t => t && t.id && !delSet.has(String(t.id)));
+          this.saveLocalTemplates();
           this.renderTemplateSelect();
+
+          if (selectedBefore) {
+            const updatedSelected = this.templates.find(t => String(t.id) === selectedBefore);
+            if (!updatedSelected) {
+              if (sel) sel.value = '';
+              this.syncTemplateActionButtons();
+              if (typeof global.showToast === 'function') {
+                global.showToast('La plantilla seleccionada fue eliminada por otro usuario.', 'info');
+              }
+            } else if (updatedSelected.design) {
+              this.design = { ...DEFAULT_DESIGN, ...updatedSelected.design };
+              this.saveDesign();
+              this.syncDesignToControls();
+              this.renderPreview();
+            }
+          }
         }
       } catch (e) {
         console.warn('Error procesando actualización remota de plantillas:', e);
@@ -396,22 +454,23 @@
           .eq('id', 'label_templates_v1')
           .maybeSingle();
 
-        const remoteTemplates = (!error && data && data.nombre_empresa)
-          ? (JSON.parse(data.nombre_empresa)?.templates || [])
-          : [];
-        const localTemplates = Array.isArray(this.templates) ? this.templates : [];
+        const parsedRemote = (!error && data && data.nombre_empresa) ? JSON.parse(data.nombre_empresa) : null;
+        const remoteTemplates = (parsedRemote && Array.isArray(parsedRemote.templates)) ? parsedRemote.templates : [];
+        const remoteDeletedIds = (parsedRemote && Array.isArray(parsedRemote.deletedIds)) ? parsedRemote.deletedIds : [];
+        this.deletedTemplateIds = this.mergeDeletedIds(this.deletedTemplateIds, remoteDeletedIds);
+        const delSet = new Set(this.deletedTemplateIds.map(String));
+
+        const localTemplates = (Array.isArray(this.templates) ? this.templates : []).filter(t => t && t.id && !delSet.has(String(t.id)));
         const remoteIds = new Set(remoteTemplates.map(t => String(t?.id || '')));
         const hasLocalOnly = localTemplates.some(t => t && t.id && !remoteIds.has(String(t.id)));
-        const merged = this.mergeTemplatesList(remoteTemplates, localTemplates);
+        const merged = this.mergeTemplatesList(remoteTemplates, localTemplates, this.deletedTemplateIds);
 
-        if (merged.length > 0) {
+        if (parsedRemote || merged.length > 0) {
           this.templates = merged;
-          try {
-            localStorage.setItem(STORAGE_KEY_TEMPLATES, JSON.stringify(this.templates));
-          } catch (_) {}
+          this.saveLocalTemplates();
           this.renderTemplateSelect();
         }
-        // Si este equipo tenía plantillas guardadas localmente que aún no estaban en Supabase, subirlas para todos
+        // Si este equipo tenía plantillas nuevas localmente (no eliminadas), subirlas para todos
         if (hasLocalOnly && merged.length > 0) {
           await this.saveTemplatesToSupabase({ skipReadMerge: true });
         }
@@ -638,6 +697,19 @@
       return empCode ? `Empacador ${empCode}` : 'Empacador';
     },
 
+    getEmployeeLastName(empObj, empCode = '') {
+      if (empObj && typeof empObj === 'object') {
+        const last = String(empObj.apellido || '').trim();
+        if (last) return last;
+        const full = String(empObj.nombre_completo || '').trim();
+        if (full) {
+          const tokens = full.split(/\s+/).filter(Boolean);
+          if (tokens.length > 1) return tokens.slice(1).join(' ');
+        }
+      }
+      return '';
+    },
+
     getSelectedProducerName() {
       const selProd = document.getElementById('lblVarProductor');
       const selVal = selProd ? String(selProd.value || '').trim() : '';
@@ -849,6 +921,75 @@
       if (prev && this.templates.some(t => String(t.id) === String(prev))) {
         sel.value = prev;
       }
+      this.syncTemplateActionButtons();
+    },
+
+    syncTemplateActionButtons() {
+      const sel = document.getElementById('lblTemplateSelect');
+      const hasSel = Boolean(sel && sel.value && this.templates.some(t => String(t.id) === String(sel.value)));
+      const btnEdit = document.getElementById('lblBtnEditTemplate');
+      const btnDel = document.getElementById('lblBtnDeleteTemplate');
+      if (btnEdit) btnEdit.disabled = !hasSel;
+      if (btnDel) btnDel.disabled = !hasSel;
+    },
+
+    async editSelectedTemplate() {
+      const sel = document.getElementById('lblTemplateSelect');
+      const targetId = sel ? String(sel.value || '') : '';
+      const idx = this.templates.findIndex(t => String(t.id) === targetId);
+      if (idx < 0) {
+        if (typeof global.showToast === 'function') global.showToast('Seleccioná una plantilla para editar.', 'warning');
+        return false;
+      }
+      const currentTpl = this.templates[idx];
+      const nextNameRaw = window.prompt(
+        'Nombre de la plantilla (se guardará el diseño actual para todos los usuarios):',
+        currentTpl.name
+      );
+      if (nextNameRaw === null) return false;
+      const nextName = nextNameRaw.trim();
+      if (!nextName) {
+        if (typeof global.showToast === 'function') global.showToast('El nombre de la plantilla no puede estar vacío.', 'warning');
+        return false;
+      }
+      this.templates[idx] = {
+        ...currentTpl,
+        name: nextName,
+        design: JSON.parse(JSON.stringify(this.design)),
+        updatedAt: new Date().toISOString()
+      };
+      this.deletedTemplateIds = (this.deletedTemplateIds || []).filter(id => String(id) !== targetId);
+      this.renderTemplateSelect();
+      if (sel) sel.value = targetId;
+      this.syncTemplateActionButtons();
+      await this.saveTemplates();
+      if (typeof global.showToast === 'function') {
+        global.showToast(`Plantilla "${nextName}" actualizada para todos los usuarios.`, 'success');
+      }
+      return true;
+    },
+
+    async deleteSelectedTemplate() {
+      const sel = document.getElementById('lblTemplateSelect');
+      const targetId = sel ? String(sel.value || '') : '';
+      const tpl = this.templates.find(t => String(t.id) === targetId);
+      if (!tpl) {
+        if (typeof global.showToast === 'function') global.showToast('Seleccioná una plantilla para eliminar.', 'warning');
+        return false;
+      }
+      const ok = window.confirm(`¿Eliminar la plantilla "${tpl.name}" para todos los usuarios?`);
+      if (!ok) return false;
+
+      this.templates = this.templates.filter(t => String(t.id) !== targetId);
+      this.deletedTemplateIds = this.mergeDeletedIds(this.deletedTemplateIds, [targetId]);
+      if (sel) sel.value = '';
+      this.renderTemplateSelect();
+      this.syncTemplateActionButtons();
+      await this.saveTemplates({ skipReadMerge: true });
+      if (typeof global.showToast === 'function') {
+        global.showToast(`Plantilla "${tpl.name}" eliminada para todos los usuarios.`, 'success');
+      }
+      return true;
     },
 
     // Construir código de barras respetando PickingCatalogConfig.schema (order & lengths)
@@ -908,6 +1049,7 @@
       const empObj = employees.find(e => String(e.codigo_empleado).padStart(4, '0') === empCode.padStart(4, '0') || e.codigo_empleado === empCode);
       const empName = empObj ? empObj.nombre_completo : `Empacador ${empCode}`;
       const empFirstName = this.getEmployeeFirstName(empObj, empCode);
+      const empLastName = this.getEmployeeLastName(empObj, empCode);
       const producerName = this.getSelectedProducerName();
 
       // Calcular turno actual
@@ -940,6 +1082,7 @@
               empCode: empCode.padStart((L && L.empacador) || 4, '0'),
               empName,
               empFirstName,
+              empLastName,
               producerName,
               envase: boxInfo.boxName || q.defaultBox || 'Caja 10 kgs.',
               correlativo: corrStr,
@@ -1001,9 +1144,11 @@
       else if (d.calibreFormat === 'code') calibreText = item.calibreCode;
 
       const empDisplayName = item.empFirstName || item.empName || '';
+      const empLastDisplayName = item.empLastName || item.empFirstName || item.empName || '';
       let empText = `${item.empCode} · ${empDisplayName}`;
       if (d.empacadorFormat === 'code') empText = `EMP ${item.empCode}`;
       else if (d.empacadorFormat === 'name') empText = empDisplayName;
+      else if (d.empacadorFormat === 'lastname') empText = empLastDisplayName;
       else if (d.empacadorFormat === 'full') empText = `${item.empCode} · ${item.empName}`;
 
       const producerText = (d.showProductor !== false && item.producerName) ? String(item.producerName).trim() : '';
@@ -1353,9 +1498,14 @@
         }
 
         const tsplFirst = item.empFirstName || item.empName || '';
+        const tsplLast = item.empLastName || tsplFirst;
         const tsplEmpTxt = d.empacadorFormat === 'code'
           ? `EMP ${item.empCode}`
-          : (d.empacadorFormat === 'name' ? tsplFirst : (d.empacadorFormat === 'full' ? `${item.empCode} ${item.empName}` : `${item.empCode} ${tsplFirst}`));
+          : (d.empacadorFormat === 'name'
+            ? tsplFirst
+            : (d.empacadorFormat === 'lastname'
+              ? tsplLast
+              : (d.empacadorFormat === 'full' ? `${item.empCode} ${item.empName}` : `${item.empCode} ${tsplFirst}`)));
         const tsplProdTxt = (d.showProductor !== false && item.producerName) ? String(item.producerName).trim() : '';
 
         if ((d.showEmpacador && tsplEmpTxt) || tsplProdTxt) {
@@ -2534,9 +2684,10 @@
         this.renderPreview();
       });
 
-      // Plantillas
+      // Plantillas (compartidas globalmente en Supabase)
       document.getElementById('lblTemplateSelect')?.addEventListener('change', (e) => {
-        const tpl = this.templates.find(t => t.id === e.target.value);
+        this.syncTemplateActionButtons();
+        const tpl = this.templates.find(t => String(t.id) === String(e.target.value));
         if (!tpl) return;
         this.design = { ...DEFAULT_DESIGN, ...tpl.design };
         this.saveDesign();
@@ -2545,21 +2696,26 @@
         if (typeof global.showToast === 'function') global.showToast(`Plantilla "${tpl.name}" aplicada.`, 'info');
       });
 
-      document.getElementById('lblBtnSaveTemplate')?.addEventListener('click', () => {
-        const name = window.prompt('Nombre para esta plantilla de etiqueta:', `Diseño ${this.design.widthMm}x${this.design.heightMm} mm`);
+      document.getElementById('lblBtnSaveTemplate')?.addEventListener('click', async () => {
+        const name = window.prompt('Nombre para esta nueva plantilla de etiqueta (compartida para todos):', `Diseño ${this.design.widthMm}x${this.design.heightMm} mm`);
         if (!name || !name.trim()) return;
         const newTpl = {
           id: 'tpl-' + Date.now(),
           name: name.trim(),
-          design: JSON.parse(JSON.stringify(this.design))
+          design: JSON.parse(JSON.stringify(this.design)),
+          updatedAt: new Date().toISOString()
         };
         this.templates.push(newTpl);
-        this.saveTemplates();
         this.renderTemplateSelect();
         const sel = document.getElementById('lblTemplateSelect');
         if (sel) sel.value = newTpl.id;
-        if (typeof global.showToast === 'function') global.showToast(`Plantilla "${newTpl.name}" guardada.`, 'success');
+        this.syncTemplateActionButtons();
+        await this.saveTemplates();
+        if (typeof global.showToast === 'function') global.showToast(`Plantilla "${newTpl.name}" guardada para todos.`, 'success');
       });
+
+      document.getElementById('lblBtnEditTemplate')?.addEventListener('click', () => this.editSelectedTemplate());
+      document.getElementById('lblBtnDeleteTemplate')?.addEventListener('click', () => this.deleteSelectedTemplate());
 
       document.getElementById('lblBtnResetDesign')?.addEventListener('click', () => {
         this.design = { ...DEFAULT_DESIGN };

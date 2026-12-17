@@ -27,7 +27,7 @@
     (function() {
       try {
         const isSecureOrLocal = window.location.protocol === 'https:' || window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
-        const TARGET_VERSION = 'v3.46.0';
+        const TARGET_VERSION = 'v3.47.0';
         if (localStorage.getItem('magaretto_ui_version') !== TARGET_VERSION) {
           localStorage.setItem('magaretto_ui_version', TARGET_VERSION);
           localStorage.setItem('magaretto_theme', 'dark');
@@ -1995,8 +1995,14 @@
               <select id="lblTemplateSelect" class="form-control" style="min-width:220px;" aria-label="Plantillas guardadas">
                 <option value="">— Seleccionar plantilla —</option>
               </select>
-              <button type="button" class="btn-secondary" id="lblBtnSaveTemplate" title="Guardar diseño actual como plantilla">
-                <i class="fa-solid fa-bookmark"></i> Guardar Plantilla
+              <button type="button" class="btn-secondary" id="lblBtnSaveTemplate" title="Guardar diseño actual como una nueva plantilla para todos">
+                <i class="fa-solid fa-bookmark"></i> Guardar Nueva
+              </button>
+              <button type="button" class="btn-secondary" id="lblBtnEditTemplate" title="Actualizar nombre y diseño de la plantilla seleccionada para todos" disabled>
+                <i class="fa-solid fa-pen-to-square"></i> Editar
+              </button>
+              <button type="button" class="btn-secondary" id="lblBtnDeleteTemplate" title="Eliminar plantilla seleccionada para todos los usuarios" disabled style="color:var(--status-error, #ef4444);">
+                <i class="fa-solid fa-trash-can"></i> Eliminar
               </button>
               <button type="button" class="btn-secondary" id="lblBtnResetDesign" title="Restablecer diseño por defecto">
                 <i class="fa-solid fa-rotate-left"></i> Restablecer
@@ -2227,6 +2233,7 @@
                           <option value="both">Código + Nombre</option>
                           <option value="code">Solo Código</option>
                           <option value="name">Solo Nombre (sin apellido)</option>
+                          <option value="lastname">Solo Apellido (sin nombre)</option>
                           <option value="full">Código + Nombre y Apellido</option>
                         </select>
                         <span></span>
@@ -5518,7 +5525,7 @@
   <div class="toast-container" id="toastContainer"></div>
 
   <!-- Script de la Aplicación -->
-  <script src="labels.js?v=1.0.17"></script>
+  <script src="labels.js?v=1.0.18"></script>
   <script src="app.js?v=3.47.0"></script>
 </body>
 </html>
