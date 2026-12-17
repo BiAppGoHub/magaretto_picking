@@ -225,6 +225,9 @@
     _empDropdownOpen: false,
     _empHighlightIdx: -1,
     _empCurrentMatches: [],
+    _prodDropdownOpen: false,
+    _prodHighlightIdx: -1,
+    _prodCurrentMatches: [],
     batch: [],
     previewIndex: 0,
     mainTab: 'designer',
@@ -660,28 +663,169 @@
       // 6. Selector de filtro de empacador para historial y conciliación
       this.refreshAuditEmpFilter();
 
-      // 7. Selector de productor para etiqueta
+      // 7. Buscador flexible de productor para etiqueta
       const selProd = document.getElementById('lblVarProductor');
       if (selProd) {
-        const prevProd = selProd.value;
-        const activeProd = (global.ProducerModule && typeof global.ProducerModule.getActiveProducer === 'function')
-          ? global.ProducerModule.getActiveProducer()
-          : null;
-        const autoLabel = activeProd && activeProd.nombre
-          ? `Automático · En proceso (${activeProd.nombre})`
-          : 'Automático · Sin productor asignado';
-        const producers = (global.AppState && global.AppState.finca && Array.isArray(global.AppState.finca.productores))
-          ? global.AppState.finca.productores.filter(p => p && p.activo !== false)
-          : [];
-        selProd.innerHTML = `<option value="">${escapeHtmlSafe(autoLabel)}</option>` +
-          producers.map(p => {
-            const rs = p.razon_social ? ` — ${p.razon_social}` : '';
-            return `<option value="${escapeHtmlSafe(p.id)}">${escapeHtmlSafe(p.nombre || '')}${escapeHtmlSafe(rs)}</option>`;
-          }).join('');
-        if (prevProd && [...selProd.options].some(o => o.value === prevProd)) {
-          selProd.value = prevProd;
+        const prevProd = String(selProd.value || '').trim();
+        const activeProds = this.getActiveProducersSorted();
+        if (prevProd && !activeProds.some(p => String(p.id) === prevProd)) {
+          selProd.value = '';
+        }
+        this.syncProductorSearchDisplay();
+        if (this._prodDropdownOpen) {
+          const srchProd = document.getElementById('lblVarProductorSearch');
+          this.renderProductorDropdown(srchProd ? srchProd.value : '');
         }
       }
+    },
+
+    getActiveProducersSorted() {
+      const producers = (global.AppState && global.AppState.finca && Array.isArray(global.AppState.finca.productores))
+        ? global.AppState.finca.productores
+        : [];
+      return producers
+        .filter(p => p && p.activo !== false)
+        .slice()
+        .sort((a, b) => String(a.nombre || '').localeCompare(String(b.nombre || ''), 'es', { sensitivity: 'base' }));
+    },
+
+    getProductorDisplayLabel() {
+      const selProd = document.getElementById('lblVarProductor');
+      const val = selProd ? String(selProd.value || '').trim() : '';
+      if (val) {
+        const found = this.getActiveProducersSorted().find(p => String(p.id) === val);
+        if (found) {
+          return found.razon_social ? `${found.nombre} — ${found.razon_social}` : (found.nombre || val);
+        }
+      }
+      const activeProd = (global.ProducerModule && typeof global.ProducerModule.getActiveProducer === 'function')
+        ? global.ProducerModule.getActiveProducer()
+        : null;
+      return activeProd && activeProd.nombre
+        ? `Automático · En proceso (${activeProd.nombre})`
+        : 'Automático · Sin productor asignado';
+    },
+
+    syncProductorSearchDisplay() {
+      const searchEl = document.getElementById('lblVarProductorSearch');
+      if (searchEl && !this._prodDropdownOpen) {
+        searchEl.value = this.getProductorDisplayLabel();
+      }
+    },
+
+    filterProducerMatches(rawQuery = '') {
+      const activeProds = this.getActiveProducersSorted();
+      const normQ = normalizeSearchText(rawQuery);
+      const activeProd = (global.ProducerModule && typeof global.ProducerModule.getActiveProducer === 'function')
+        ? global.ProducerModule.getActiveProducer()
+        : null;
+      const autoTitle = activeProd && activeProd.nombre
+        ? `Automático · En proceso (${activeProd.nombre})`
+        : 'Automático · Sin productor asignado';
+
+      const matches = [];
+      const autoHaystack = normalizeSearchText(`automatico en proceso ${activeProd?.nombre || ''} ${activeProd?.razon_social || ''}`);
+      const tokens = normQ ? normQ.split(' ').filter(Boolean) : [];
+      if (!normQ || tokens.every(tok => autoHaystack.includes(tok))) {
+        matches.push({ type: 'auto', title: autoTitle, activeName: activeProd?.nombre || '', score: -1 });
+      }
+
+      activeProds.forEach(prod => {
+        const normName = normalizeSearchText(prod.nombre || '');
+        const normRs = normalizeSearchText(prod.razon_social || '');
+        const normTel = normalizeSearchText(prod.telefono || '');
+        const normCuit = normalizeSearchText(prod.cuit_dni || '');
+        const words = `${normName} ${normRs}`.split(' ').filter(Boolean);
+        const haystack = `${normName} ${normRs} ${normTel} ${normCuit}`;
+
+        if (tokens.length > 0 && !tokens.every(tok => haystack.includes(tok))) {
+          return;
+        }
+
+        let score = 2;
+        if (!normQ) score = 0;
+        else if (normName.startsWith(normQ) || normRs.startsWith(normQ)) score = 0;
+        else if (tokens.every(tok => words.some(w => w.startsWith(tok)))) score = 1;
+
+        matches.push({ type: 'prod', prod, score });
+      });
+
+      matches.sort((a, b) => {
+        if (a.type === 'auto') return -1;
+        if (b.type === 'auto') return 1;
+        if (a.score !== b.score) return a.score - b.score;
+        return String(a.prod.nombre || '').localeCompare(String(b.prod.nombre || ''), 'es', { sensitivity: 'base' });
+      });
+
+      return matches;
+    },
+
+    renderProductorDropdown(rawQuery = '') {
+      const dropdown = document.getElementById('lblVarProductorDropdown');
+      if (!dropdown) return;
+
+      const selectedVal = String(document.getElementById('lblVarProductor')?.value || '').trim();
+      const options = this.filterProducerMatches(rawQuery);
+      this._prodCurrentMatches = options;
+      if (this._prodHighlightIdx >= options.length) {
+        this._prodHighlightIdx = options.length > 0 ? 0 : -1;
+      }
+
+      if (options.length === 0) {
+        dropdown.innerHTML = `<div class="lbl-emp-empty">Sin coincidencias para "${escapeHtmlSafe(rawQuery)}". Probá otro nombre o razón social.</div>`;
+        return;
+      }
+
+      dropdown.innerHTML = options.map((opt, idx) => {
+        const isActive = idx === this._prodHighlightIdx;
+        if (opt.type === 'auto') {
+          const isSelected = !selectedVal;
+          return `
+            <button type="button" class="lbl-emp-option${isSelected ? ' selected' : ''}${isActive ? ' active' : ''}" role="option" aria-selected="${isSelected}" data-prod-idx="${idx}">
+              <span class="lbl-emp-option-name"><i class="fa-solid fa-rotate" style="margin-right:6px;"></i>${escapeHtmlSafe(opt.title)}</span>
+              <span class="lbl-emp-option-code">Auto</span>
+            </button>
+          `;
+        }
+        const p = opt.prod;
+        const isSelected = selectedVal && String(p.id) === selectedVal;
+        const subBadge = p.razon_social ? escapeHtmlSafe(p.razon_social) : 'Productor';
+        return `
+          <button type="button" class="lbl-emp-option${isSelected ? ' selected' : ''}${isActive ? ' active' : ''}" role="option" aria-selected="${isSelected}" data-prod-idx="${idx}">
+            <span class="lbl-emp-option-name">${escapeHtmlSafe(p.nombre || '')}</span>
+            <span class="lbl-emp-option-code">${subBadge}</span>
+          </button>
+        `;
+      }).join('');
+    },
+
+    openProductorDropdown(filterQuery = '') {
+      const dropdown = document.getElementById('lblVarProductorDropdown');
+      const searchEl = document.getElementById('lblVarProductorSearch');
+      if (!dropdown) return;
+      this._prodDropdownOpen = true;
+      this._prodHighlightIdx = 0;
+      this.renderProductorDropdown(filterQuery);
+      dropdown.style.display = 'block';
+      if (searchEl) searchEl.setAttribute('aria-expanded', 'true');
+    },
+
+    closeProductorDropdown(restoreDisplay = true) {
+      const dropdown = document.getElementById('lblVarProductorDropdown');
+      const searchEl = document.getElementById('lblVarProductorSearch');
+      this._prodDropdownOpen = false;
+      this._prodHighlightIdx = -1;
+      if (dropdown) dropdown.style.display = 'none';
+      if (searchEl) searchEl.setAttribute('aria-expanded', 'false');
+      if (restoreDisplay) this.syncProductorSearchDisplay();
+    },
+
+    selectProductorOption(opt) {
+      const selProd = document.getElementById('lblVarProductor');
+      if (!selProd || !opt) return;
+      selProd.value = opt.type === 'prod' && opt.prod ? String(opt.prod.id) : '';
+      this.closeProductorDropdown(true);
+      this.generateBatch();
     },
 
     getEmployeeFirstName(empObj, empCode = '') {
@@ -2595,7 +2739,96 @@
         if (this._empDropdownOpen && empCombo && !empCombo.contains(e.target)) {
           this.closeEmpacadorDropdown(true);
         }
+        if (this._prodDropdownOpen && prodCombo && !prodCombo.contains(e.target)) {
+          this.closeProductorDropdown(true);
+        }
       });
+
+      // Buscador unificado y flexible de Productor (nombre, razón social o automático)
+      const prodCombo = document.getElementById('lblVarProductorCombo');
+      const prodSearch = document.getElementById('lblVarProductorSearch');
+      const prodDropdown = document.getElementById('lblVarProductorDropdown');
+      const prodToggle = document.getElementById('btnLblProductorToggle');
+
+      if (prodSearch) {
+        prodSearch.addEventListener('focus', () => {
+          prodSearch.select();
+          this.openProductorDropdown('');
+        });
+
+        prodSearch.addEventListener('click', (e) => {
+          e.stopPropagation();
+          if (!this._prodDropdownOpen) {
+            prodSearch.select();
+            this.openProductorDropdown('');
+          }
+        });
+
+        prodSearch.addEventListener('input', () => {
+          this.openProductorDropdown(prodSearch.value);
+        });
+
+        prodSearch.addEventListener('keydown', (e) => {
+          const total = this._prodCurrentMatches.length;
+          if (e.key === 'ArrowDown') {
+            e.preventDefault();
+            if (!this._prodDropdownOpen) {
+              this.openProductorDropdown(prodSearch.value === this.getProductorDisplayLabel() ? '' : prodSearch.value);
+              return;
+            }
+            if (total > 0) {
+              this._prodHighlightIdx = (this._prodHighlightIdx + 1) % total;
+              this.renderProductorDropdown(prodSearch.value === this.getProductorDisplayLabel() ? '' : prodSearch.value);
+              const activeEl = prodDropdown?.querySelector('.lbl-emp-option.active');
+              if (activeEl && typeof activeEl.scrollIntoView === 'function') activeEl.scrollIntoView({ block: 'nearest' });
+            }
+          } else if (e.key === 'ArrowUp') {
+            e.preventDefault();
+            if (this._prodDropdownOpen && total > 0) {
+              this._prodHighlightIdx = (this._prodHighlightIdx - 1 + total) % total;
+              this.renderProductorDropdown(prodSearch.value === this.getProductorDisplayLabel() ? '' : prodSearch.value);
+              const activeEl = prodDropdown?.querySelector('.lbl-emp-option.active');
+              if (activeEl && typeof activeEl.scrollIntoView === 'function') activeEl.scrollIntoView({ block: 'nearest' });
+            }
+          } else if (e.key === 'Enter') {
+            if (this._prodDropdownOpen && total > 0) {
+              e.preventDefault();
+              const chosen = this._prodCurrentMatches[Math.max(0, this._prodHighlightIdx)] || this._prodCurrentMatches[0];
+              this.selectProductorOption(chosen);
+            }
+          } else if (e.key === 'Escape') {
+            e.preventDefault();
+            this.closeProductorDropdown(true);
+            prodSearch.blur();
+          }
+        });
+      }
+
+      if (prodToggle) {
+        prodToggle.addEventListener('click', (e) => {
+          e.stopPropagation();
+          if (this._prodDropdownOpen) {
+            this.closeProductorDropdown(true);
+          } else {
+            this.openProductorDropdown('');
+            if (prodSearch) {
+              prodSearch.focus();
+              prodSearch.select();
+            }
+          }
+        });
+      }
+
+      if (prodDropdown) {
+        prodDropdown.addEventListener('mousedown', (e) => {
+          const btn = e.target.closest('.lbl-emp-option[data-prod-idx]');
+          if (!btn) return;
+          e.preventDefault();
+          const idx = parseInt(btn.getAttribute('data-prod-idx'), 10);
+          const opt = this._prodCurrentMatches[idx];
+          if (opt) this.selectProductorOption(opt);
+        });
+      }
 
       // Preset de tamaño
       const selPreset = document.getElementById('lblDesignSizePreset');

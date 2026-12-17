@@ -27,7 +27,7 @@
     (function() {
       try {
         const isSecureOrLocal = window.location.protocol === 'https:' || window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
-        const TARGET_VERSION = 'v3.47.0';
+        const TARGET_VERSION = 'v3.48.0';
         if (localStorage.getItem('magaretto_ui_version') !== TARGET_VERSION) {
           localStorage.setItem('magaretto_ui_version', TARGET_VERSION);
           localStorage.setItem('magaretto_theme', 'dark');
@@ -2078,10 +2078,28 @@
                   </div>
 
                   <div class="form-group">
-                    <label class="form-label" for="lblVarProductor">Productor en Etiqueta <span style="font-size:0.74rem; color:var(--text-muted); font-weight:500;">(A la derecha del nombre)</span></label>
-                    <select id="lblVarProductor" class="form-control">
-                      <option value="">Automático (Productor en proceso)</option>
-                    </select>
+                    <label class="form-label" for="lblVarProductorSearch">Productor en Etiqueta <span style="font-size:0.74rem; color:var(--text-muted); font-weight:500;">(Buscá por nombre o razón social)</span></label>
+                    <div class="lbl-emp-combo" id="lblVarProductorCombo">
+                      <input type="hidden" id="lblVarProductor" value="">
+                      <div class="lbl-emp-input-wrap">
+                        <i class="fa-solid fa-magnifying-glass lbl-emp-search-icon" aria-hidden="true"></i>
+                        <input
+                          type="text"
+                          id="lblVarProductorSearch"
+                          class="form-control lbl-emp-search-input"
+                          placeholder="Buscar por nombre, razón social o automático..."
+                          autocomplete="off"
+                          role="combobox"
+                          aria-autocomplete="list"
+                          aria-expanded="false"
+                          aria-controls="lblVarProductorDropdown"
+                        >
+                        <button type="button" id="btnLblProductorToggle" class="lbl-emp-toggle-btn" title="Ver lista completa de productores" aria-label="Desplegar lista de productores" tabindex="-1">
+                          <i class="fa-solid fa-chevron-down"></i>
+                        </button>
+                      </div>
+                      <div class="lbl-emp-dropdown" id="lblVarProductorDropdown" role="listbox" style="display:none;"></div>
+                    </div>
                   </div>
 
                   <div class="lbl-form-grid-2">
@@ -5525,7 +5543,7 @@
   <div class="toast-container" id="toastContainer"></div>
 
   <!-- Script de la Aplicación -->
-  <script src="labels.js?v=1.0.18"></script>
+  <script src="labels.js?v=1.0.19"></script>
   <script src="app.js?v=3.47.0"></script>
 </body>
 </html>
