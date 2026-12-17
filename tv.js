@@ -58,11 +58,12 @@
 
     const nombre = producerObj && producerObj.nombre ? String(producerObj.nombre).trim() : '';
     const razonSocial = producerObj && producerObj.razon_social ? String(producerObj.razon_social).trim() : '';
+    const displayText = razonSocial || nombre;
 
-    if (nombre) {
-      nameEl.textContent = nombre;
+    if (displayText) {
+      nameEl.textContent = displayText;
       pill.classList.remove('is-empty');
-      pill.title = razonSocial ? `${nombre} (${razonSocial})` : nombre;
+      pill.title = razonSocial && nombre && razonSocial !== nombre ? `${razonSocial} (${nombre})` : displayText;
     } else {
       nameEl.textContent = 'Sin asignar';
       pill.classList.add('is-empty');
@@ -78,7 +79,7 @@
     }
     try {
       const parsed = typeof rawValue === 'string' ? JSON.parse(rawValue) : rawValue;
-      if (parsed && parsed.id && parsed.nombre) {
+      if (parsed && parsed.id && (parsed.razon_social || parsed.nombre)) {
         state.activeProducer = parsed;
       } else {
         state.activeProducer = null;
