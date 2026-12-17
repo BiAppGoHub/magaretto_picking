@@ -1957,9 +1957,14 @@ const BoxReturnManager = window.BoxReturnManager = {
       const idsToDelete = new Set(matchedScans.map(s => s.id).filter(Boolean));
       const normCode = cleanCode.toUpperCase();
 
+      const removedHist = (typeof DB !== 'undefined' && typeof DB._removeHistoricalRecords === 'function')
+        ? DB._removeHistoricalRecords(s => idsToDelete.has(s.id) || String(s.codigo_barra_leido || '').toUpperCase() === normCode)
+        : 0;
       AppState.todayScans = (AppState.todayScans || []).filter(s => !idsToDelete.has(s.id) && String(s.codigo_barra_leido || '').toUpperCase() !== normCode);
       AppState.recentScans = (AppState.recentScans || []).filter(s => !idsToDelete.has(s.id) && String(s.codigo_barra_leido || '').toUpperCase() !== normCode);
-      AppState.historicalScansMeta = (AppState.historicalScansMeta || []).filter(s => !idsToDelete.has(s.id) && String(s.codigo_barra_leido || '').toUpperCase() !== normCode);
+      if (!removedHist) {
+        AppState.historicalScansMeta = (AppState.historicalScansMeta || []).filter(s => !idsToDelete.has(s.id) && String(s.codigo_barra_leido || '').toUpperCase() !== normCode);
+      }
 
       if (typeof PickingCatalogConfig !== 'undefined') {
         PickingCatalogConfig.clearCorrelativoGuard(parsed.empCode, parsed.correlativo);
@@ -6252,6 +6257,37 @@ class DatabaseEngine {
     }
   }
 
+  _isMatchingScanRecord(existing, target) {
+    if (!existing || !target) return false;
+    if (existing.id && target.id && String(existing.id) === String(target.id)) return true;
+    const exId = String(existing.id || '');
+    const isTemp = exId.startsWith('scan_') || exId.startsWith('waste_') || exId.startsWith('local_');
+    if (!isTemp) return false;
+    if (!existing.codigo_barra_leido || existing.codigo_barra_leido !== target.codigo_barra_leido) return false;
+    const exTs = new Date(existing.fecha_hora || 0).getTime();
+    const tgTs = new Date(target.fecha_hora || 0).getTime();
+    return !isNaN(exTs) && !isNaN(tgTs) && exTs === tgTs;
+  }
+
+  _removeHistoricalRecords(predicate) {
+    if (!Array.isArray(AppState.historicalScansMeta) || typeof predicate !== 'function') return 0;
+    const kept = [];
+    let removedCount = 0;
+    for (const r of AppState.historicalScansMeta) {
+      if (r && predicate(r)) {
+        removedCount++;
+        AppState.totalHistoricalScans = Math.max(0, (AppState.totalHistoricalScans || 0) - 1);
+        this._adjustEmployeeBoxTotals(r, -1);
+      } else {
+        kept.push(r);
+      }
+    }
+    if (removedCount > 0) {
+      AppState.historicalScansMeta = kept;
+    }
+    return removedCount;
+  }
+
   _sortScansDesc(list) {
     return list.sort((a, b) => new Date(b?.fecha_hora || 0).getTime() - new Date(a?.fecha_hora || 0).getTime());
   }
@@ -6304,11 +6340,7 @@ class DatabaseEngine {
       const isToday = !rowDate || targetDates.has(rowDate);
 
       if (isToday) {
-        const idxToday = AppState.todayScans.findIndex(r => r && (
-          String(r.id) === recId ||
-          ((String(r.id || '').startsWith('scan_') || String(r.id || '').startsWith('waste_')) &&
-            r.codigo_barra_leido === rec.codigo_barra_leido && r.fecha_hora === rec.fecha_hora)
-        ));
+        const idxToday = AppState.todayScans.findIndex(r => this._isMatchingScanRecord(r, rec));
         if (idxToday >= 0) {
           AppState.todayScans[idxToday] = { ...AppState.todayScans[idxToday], ...rec };
         } else {
@@ -6321,7 +6353,7 @@ class DatabaseEngine {
         }
       }
 
-      const idxRecent = AppState.recentScans.findIndex(r => r && String(r.id) === recId);
+      const idxRecent = AppState.recentScans.findIndex(r => this._isMatchingScanRecord(r, rec));
       if (idxRecent >= 0) {
         AppState.recentScans[idxRecent] = { ...AppState.recentScans[idxRecent], ...rec };
       } else {
@@ -6332,7 +6364,7 @@ class DatabaseEngine {
         }
       }
 
-      const idxHist = AppState.historicalScansMeta.findIndex(r => r && String(r.id) === recId);
+      const idxHist = AppState.historicalScansMeta.findIndex(r => this._isMatchingScanRecord(r, rec));
       if (idxHist >= 0) {
         AppState.historicalScansMeta[idxHist] = { ...AppState.historicalScansMeta[idxHist], ...rec };
       } else {
@@ -7287,19 +7319,17 @@ async function handleBarcodeScanned(barcode, options = {}) {
       AppState.lastScannedTimeByCode[resolved.dedupScopeKey] = now;
     }
 
-    if (Array.isArray(AppState.historicalScansMeta)) {
+    if (!Array.isArray(AppState.historicalScansMeta)) AppState.historicalScansMeta = [];
+    const existingHistIdx = AppState.historicalScansMeta.findIndex(r => DB._isMatchingScanRecord(r, persistedRecord));
+    if (existingHistIdx >= 0) {
+      AppState.historicalScansMeta[existingHistIdx] = { ...AppState.historicalScansMeta[existingHistIdx], ...persistedRecord };
+    } else {
       AppState.historicalScansMeta.unshift(persistedRecord);
+      AppState.totalHistoricalScans = (AppState.totalHistoricalScans || 0) + 1;
+      DB._adjustEmployeeBoxTotals(persistedRecord, 1);
     }
     if (typeof PickingCatalogConfig !== 'undefined') {
       PickingCatalogConfig.indexCorrelativoRecord(persistedRecord);
-    }
-    AppState.totalHistoricalScans = (AppState.totalHistoricalScans || 0) + 1;
-    if (matchedEmployee) {
-      if (!AppState.employeeBoxTotals) AppState.employeeBoxTotals = {};
-      if (matchedEmployee.id) AppState.employeeBoxTotals[matchedEmployee.id] = (AppState.employeeBoxTotals[matchedEmployee.id] || 0) + 1;
-      if (parsed.empCode) AppState.employeeBoxTotals[parsed.empCode] = (AppState.employeeBoxTotals[parsed.empCode] || 0) + 1;
-      const empNameKey = (matchedEmployee.nombre_completo || '').toLowerCase().trim();
-      if (empNameKey) AppState.employeeBoxTotals[empNameKey] = (AppState.employeeBoxTotals[empNameKey] || 0) + 1;
     }
 
     // Si la caja había sido devuelta por bajo peso, marcar automáticamente su reingreso al volver a pasar
@@ -7572,9 +7602,13 @@ async function deleteSingleScan(scanId) {
   if (!confirm(`¿Eliminar definitivamente ${desc} de la base de datos?`)) return;
 
   // Actualización optimista de UI
+  if (typeof DB !== 'undefined' && typeof DB._removeHistoricalRecords === 'function') {
+    DB._removeHistoricalRecords(s => String(s.id) === String(scanId));
+  } else {
+    AppState.historicalScansMeta = (AppState.historicalScansMeta || []).filter(s => s.id !== scanId);
+  }
   AppState.todayScans = (AppState.todayScans || []).filter(s => s.id !== scanId);
   AppState.recentScans = (AppState.recentScans || []).filter(s => s.id !== scanId);
-  AppState.historicalScansMeta = (AppState.historicalScansMeta || []).filter(s => s.id !== scanId);
   if (typeof PickingCatalogConfig !== 'undefined') {
     if (scan) {
       const det = PickingCatalogConfig.extractRecordDetails(scan);
@@ -10197,9 +10231,12 @@ const DescarteManager = window.DescarteManager = {
     }
 
     if (!newRec || !newRec.id) return false;
-    const targetId = String(newRec.id);
     const isWaste = this.isWasteScan(newRec);
-    const existingIdx = this.wasteRecords.findIndex(w => w && String(w.id) === targetId);
+    const existingIdx = this.wasteRecords.findIndex(w =>
+      (typeof DB !== 'undefined' && typeof DB._isMatchingScanRecord === 'function')
+        ? DB._isMatchingScanRecord(w, newRec)
+        : (w && String(w.id) === String(newRec.id))
+    );
 
     if (isWaste) {
       if (existingIdx >= 0) {
@@ -10500,14 +10537,15 @@ const DescarteManager = window.DescarteManager = {
 
         // Guardar cada registro de forma persistente en Supabase y memoria
         for (const rec of records) {
-          await DB.recordScan(rec);
-          this.wasteRecords.unshift(rec);
+          const saveRes = await DB.recordScan(rec);
+          const persisted = (saveRes && saveRes.record) || rec;
+          this.applyRealtimeChange('INSERT', persisted, null);
           if (typeof DB !== 'undefined' && typeof DB._adjustEmployeeBoxTotals === 'function') {
             if (!Array.isArray(AppState.historicalScansMeta)) AppState.historicalScansMeta = [];
-            if (!rec.id || !AppState.historicalScansMeta.some(r => r && String(r.id) === String(rec.id))) {
-              AppState.historicalScansMeta.unshift(rec);
+            if (!AppState.historicalScansMeta.some(r => DB._isMatchingScanRecord(r, persisted))) {
+              AppState.historicalScansMeta.unshift(persisted);
               AppState.totalHistoricalScans = (AppState.totalHistoricalScans || 0) + 1;
-              DB._adjustEmployeeBoxTotals(rec, 1);
+              DB._adjustEmployeeBoxTotals(persisted, 1);
             }
           }
         }
@@ -10613,7 +10651,13 @@ const DescarteManager = window.DescarteManager = {
 
     this.wasteRecords = (this.wasteRecords || []).filter(s => s.id !== recordId);
     this.saveWasteToLocalStorage();
+    if (typeof DB !== 'undefined' && typeof DB._removeHistoricalRecords === 'function') {
+      DB._removeHistoricalRecords(s => String(s.id) === String(recordId));
+    } else {
+      AppState.historicalScansMeta = (AppState.historicalScansMeta || []).filter(s => s.id !== recordId);
+    }
     AppState.todayScans = AppState.todayScans.filter(s => s.id !== recordId);
+    AppState.recentScans = (AppState.recentScans || []).filter(s => s.id !== recordId);
     if (AppState.supabaseClient && AppState.supabaseConnected) {
       try {
         await AppState.supabaseClient.from('registros_cajas').delete().eq('id', recordId);
@@ -18087,9 +18131,13 @@ const BoxHistoryManager = {
 
   cleanupLocalRecords(idsToDelete, deletedRows = []) {
     const idSet = new Set(idsToDelete.map(String));
+    if (typeof DB !== 'undefined' && typeof DB._removeHistoricalRecords === 'function') {
+      DB._removeHistoricalRecords(s => idSet.has(String(s.id)));
+    } else {
+      AppState.historicalScansMeta = (AppState.historicalScansMeta || []).filter(s => !idSet.has(String(s.id)));
+    }
     AppState.todayScans = (AppState.todayScans || []).filter(s => !idSet.has(String(s.id)));
     AppState.recentScans = (AppState.recentScans || []).filter(s => !idSet.has(String(s.id)));
-    AppState.historicalScansMeta = (AppState.historicalScansMeta || []).filter(s => !idSet.has(String(s.id)));
 
     if (typeof PickingCatalogConfig !== 'undefined') {
       deletedRows.forEach(row => {
