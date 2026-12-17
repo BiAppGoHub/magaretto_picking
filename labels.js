@@ -1361,21 +1361,13 @@
 
       const empText = this.resolveEmpacadorText(item, d.empacadorFormat, true);
       const producerText = d.showProductor !== false ? this.resolveProducerText(item, d.productorFormat) : '';
-      const buildEmpProducerRow = (empPt, prodPt, bottomCss = 'margin-bottom:1mm;') => {
-        const hasEmp = Boolean(d.showEmpacador && empText);
-        const hasProd = Boolean(producerText);
-        if (!hasEmp && !hasProd) return '';
-        if (hasEmp && hasProd) {
-          return `<div style="display:flex; justify-content:space-between; align-items:center; gap:2mm; width:100%; ${bottomCss}">
-            <span style="font-size:${empPt}pt; font-weight:700; color:#000; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:0; flex:1 1 auto; text-align:left;">${escapeHtmlSafe(empText)}</span>
-            <span style="font-size:${prodPt}pt; font-weight:800; color:#000; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; flex:0 1 auto; max-width:52%; text-align:right; border-left:1px solid #000; padding-left:1.5mm; margin-left:auto;">${escapeHtmlSafe(producerText)}</span>
-          </div>`;
-        }
-        const singleTxt = hasEmp ? empText : producerText;
-        const singleAlign = hasEmp ? 'left' : 'right';
-        const singlePt = hasEmp ? empPt : prodPt;
-        const singleWeight = hasEmp ? '700' : '800';
-        return `<div style="font-size:${singlePt}pt; font-weight:${singleWeight}; color:#000; ${bottomCss} white-space:nowrap; overflow:hidden; text-overflow:ellipsis; text-align:${singleAlign};">${escapeHtmlSafe(singleTxt)}</div>`;
+      const buildEmpRow = (empPt, bottomCss = 'margin-bottom:1mm;') => {
+        if (!d.showEmpacador || !empText) return '';
+        return `<div style="font-size:${empPt}pt; font-weight:700; color:#000; ${bottomCss} white-space:nowrap; overflow:hidden; text-overflow:ellipsis; text-align:left; width:100%;">${escapeHtmlSafe(empText)}</div>`;
+      };
+      const buildTopRightProducer = (prodPt) => {
+        if (!producerText) return '';
+        return `<span style="font-size:${prodPt}pt; font-weight:800; color:#000; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:46%; margin-left:auto; text-align:right;">${escapeHtmlSafe(producerText)}</span>`;
       };
 
       // Escala de barra SVG
@@ -1421,40 +1413,44 @@
         bodyHTML = `
           ${headerHTML}
           <div style="display:flex; justify-content:space-between; align-items:center; gap:2mm; ${dividerStyle}">
-            <div style="display:flex; flex-direction:column; gap:0.8mm;">
+            <div style="display:flex; flex-direction:column; gap:0.8mm; min-width:0;">
               ${d.showCalidad ? `<span style="${calidadStyleCss} font-size:${(11 * fs).toFixed(1)}pt;">${escapeHtmlSafe(calidadText)}</span>` : ''}
               ${d.showEnvase ? `<span style="font-size:${(8 * fs).toFixed(1)}pt; font-weight:700; color:#000;">${escapeHtmlSafe(item.envase)}</span>` : ''}
             </div>
-            ${d.showCalibre ? `<div style="text-align:right; font-weight:900; font-size:${(16 * fs).toFixed(1)}pt; line-height:1; color:#000; border:1.5px solid #000; padding:1mm 2.2mm; border-radius:1mm;">${escapeHtmlSafe(calibreText)}</div>` : ''}
+            <div style="display:flex; align-items:center; gap:1.5mm; margin-left:auto; min-width:0;">
+              ${d.showCalibre ? `<div style="text-align:right; font-weight:900; font-size:${(16 * fs).toFixed(1)}pt; line-height:1; color:#000; border:1.5px solid #000; padding:1mm 2.2mm; border-radius:1mm;">${escapeHtmlSafe(calibreText)}</div>` : ''}
+              ${buildTopRightProducer((8.2 * fs).toFixed(1))}
+            </div>
           </div>
-          ${buildEmpProducerRow((8.5 * fs).toFixed(1), (8.0 * fs).toFixed(1), 'margin-bottom:1mm;')}
+          ${buildEmpRow((8.5 * fs).toFixed(1), 'margin-bottom:1mm;')}
         `;
       } else if (d.layout === 'compact2col') {
         bodyHTML = `
           ${headerHTML}
-          <div style="display:grid; grid-template-columns:1fr auto; gap:1.5mm; align-items:center; margin-bottom:0.8mm;">
-            <div style="min-width:0;">
-              ${d.showCalidad ? `<div><span style="${calidadStyleCss} font-size:${(8.5 * fs).toFixed(1)}pt;">${escapeHtmlSafe(calidadText)}</span></div>` : ''}
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:1.5mm; margin-bottom:0.8mm;">
+            <div style="display:flex; align-items:center; gap:1.2mm; min-width:0;">
+              ${d.showCalidad ? `<span style="${calidadStyleCss} font-size:${(8.5 * fs).toFixed(1)}pt;">${escapeHtmlSafe(calidadText)}</span>` : ''}
+              ${d.showCalibre ? `<span style="font-weight:900; font-size:${(10.5 * fs).toFixed(1)}pt; color:#000;">${escapeHtmlSafe(calibreText)}</span>` : ''}
             </div>
-            <div style="text-align:right;">
-              ${d.showCalibre ? `<div style="font-weight:900; font-size:${(11.5 * fs).toFixed(1)}pt; color:#000;">${escapeHtmlSafe(calibreText)}</div>` : ''}
-              ${d.showEnvase ? `<div style="font-size:${(7 * fs).toFixed(1)}pt; font-weight:600; color:#111;">${escapeHtmlSafe(item.envase)}</div>` : ''}
-            </div>
+            ${producerText ? buildTopRightProducer((7.5 * fs).toFixed(1)) : (d.showEnvase ? `<span style="font-size:${(7 * fs).toFixed(1)}pt; font-weight:600; color:#111; margin-left:auto;">${escapeHtmlSafe(item.envase)}</span>` : '')}
           </div>
-          ${buildEmpProducerRow((7.5 * fs).toFixed(1), (7.2 * fs).toFixed(1), 'margin-bottom:1mm;')}
+          ${buildEmpRow((7.5 * fs).toFixed(1), 'margin-bottom:1mm;')}
         `;
       } else {
         // 'classic'
         bodyHTML = `
           ${headerHTML}
-          <div style="display:flex; justify-content:space-between; align-items:center; gap:2mm; margin-bottom:1mm;">
-            <div style="display:flex; align-items:center; gap:1.5mm; flex-wrap:wrap;">
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:1.5mm; margin-bottom:1mm;">
+            <div style="display:flex; align-items:center; gap:1.5mm; flex-wrap:nowrap; min-width:0;">
               ${d.showCalidad ? `<span style="${calidadStyleCss} font-size:${(9.5 * fs).toFixed(1)}pt;">${escapeHtmlSafe(calidadText)}</span>` : ''}
               ${d.showCalibre ? `<span style="font-weight:900; font-size:${(10.5 * fs).toFixed(1)}pt; color:#000;">${escapeHtmlSafe(calibreText)}</span>` : ''}
             </div>
-            ${d.showEnvase ? `<span style="font-size:${(8 * fs).toFixed(1)}pt; font-weight:700; color:#000;">${escapeHtmlSafe(item.envase)}</span>` : ''}
+            <div style="display:flex; align-items:center; gap:1.5mm; margin-left:auto; min-width:0; justify-content:flex-end;">
+              ${d.showEnvase ? `<span style="font-size:${(7.5 * fs).toFixed(1)}pt; font-weight:700; color:#000; white-space:nowrap;">${escapeHtmlSafe(item.envase)}</span>` : ''}
+              ${producerText ? `<span style="font-size:${(8.2 * fs).toFixed(1)}pt; font-weight:800; color:#000; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:44vw; text-align:right;">${escapeHtmlSafe(producerText)}</span>` : ''}
+            </div>
           </div>
-          ${buildEmpProducerRow((8.5 * fs).toFixed(1), (8.0 * fs).toFixed(1), 'margin-bottom:1mm;')}
+          ${buildEmpRow((8.5 * fs).toFixed(1), 'margin-bottom:1mm;')}
         `;
       }
 
@@ -1701,22 +1697,22 @@
         if (d.showCalidad) varLine.push(item.calidadShort);
         if (d.showCalibre) varLine.push(item.calibreLabel);
         if (d.showEnvase) varLine.push(item.envase);
-        if (varLine.length) {
-          lines.push(`TEXT ${x},${y},"2",0,1,1,"${escTSPL(varLine.join(' | '))}"`);
-          y += 22;
-        }
-
         const tsplEmpTxt = this.resolveEmpacadorText(item, d.empacadorFormat, false);
         const tsplProdTxt = d.showProductor !== false ? this.resolveProducerText(item, d.productorFormat) : '';
 
-        if ((d.showEmpacador && tsplEmpTxt) || tsplProdTxt) {
-          if (d.showEmpacador && tsplEmpTxt && tsplProdTxt) {
-            const xRight = xOffsetDots + Math.max(padDots + 120, Math.round(widthDots * 0.52));
-            lines.push(`TEXT ${x},${y},"1",0,1,1,"${escTSPL(tsplEmpTxt)}"`);
-            lines.push(`TEXT ${xRight},${y},"1",0,1,1,"${escTSPL('| ' + tsplProdTxt)}"`);
-          } else {
-            lines.push(`TEXT ${x},${y},"1",0,1,1,"${escTSPL(d.showEmpacador ? tsplEmpTxt : tsplProdTxt)}"`);
+        if (varLine.length || tsplProdTxt) {
+          if (varLine.length) {
+            lines.push(`TEXT ${x},${y},"2",0,1,1,"${escTSPL(varLine.join(' | '))}"`);
           }
+          if (tsplProdTxt) {
+            const xRight = xOffsetDots + Math.max(padDots + 120, Math.round(widthDots * 0.54));
+            lines.push(`TEXT ${xRight},${y},"1",0,1,1,"${escTSPL(tsplProdTxt)}"`);
+          }
+          y += 22;
+        }
+
+        if (d.showEmpacador && tsplEmpTxt) {
+          lines.push(`TEXT ${x},${y},"1",0,1,1,"${escTSPL(tsplEmpTxt)}"`);
           y += 18;
         }
 

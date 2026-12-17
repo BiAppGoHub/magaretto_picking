@@ -27,7 +27,7 @@
     (function() {
       try {
         const isSecureOrLocal = window.location.protocol === 'https:' || window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
-        const TARGET_VERSION = 'v3.49.0';
+        const TARGET_VERSION = 'v3.50.0';
         if (localStorage.getItem('magaretto_ui_version') !== TARGET_VERSION) {
           localStorage.setItem('magaretto_ui_version', TARGET_VERSION);
           localStorage.setItem('magaretto_theme', 'dark');
@@ -1962,7 +1962,8 @@
               <thead>
                 <tr>
                   <th>Razón Social</th>
-                  <th>Nombre del Productor</th>
+                  <th>Nombre</th>
+                  <th>Apellido</th>
                   <th>Teléfono</th>
                   <th>Empaquetados Hoy</th>
                   <th>Total Histórico</th>
@@ -2259,7 +2260,7 @@
                       </div>
 
                       <div class="lbl-variant-row">
-                        <label class="lbl-check-inline"><input type="checkbox" id="lblDesignShowProductor" class="ui-checkbox" checked> Productor (a la derecha)</label>
+                        <label class="lbl-check-inline"><input type="checkbox" id="lblDesignShowProductor" class="ui-checkbox" checked> Productor (arriba derecha)</label>
                         <select id="lblDesignProductorFormat" class="form-control form-control-sm">
                           <option value="name">Nombre Completo</option>
                           <option value="razon_social">Razón Social</option>
@@ -3848,7 +3849,8 @@
                 <thead>
                   <tr>
                     <th>Razón Social</th>
-                    <th>Nombre del Productor</th>
+                    <th>Nombre</th>
+                    <th>Apellido</th>
                     <th>CUIT / DNI</th>
                     <th>Teléfono</th>
                     <th>Ubicación / Finca</th>
@@ -5227,9 +5229,15 @@
             <label class="form-label" for="prodFormRazonSocial">Razón Social</label>
             <input type="text" id="prodFormRazonSocial" class="form-control" placeholder="Ej: Agropecuaria El Sol S.A.">
           </div>
-          <div class="form-group">
-            <label class="form-label" for="prodFormNombre">Nombre del Productor</label>
-            <input type="text" id="prodFormNombre" class="form-control" placeholder="Nombre y apellido" required>
+          <div style="display:grid; grid-template-columns:1fr 1fr; gap:0.75rem;">
+            <div class="form-group">
+              <label class="form-label" for="prodFormNombre">Nombre</label>
+              <input type="text" id="prodFormNombre" class="form-control" placeholder="Ej: Juan" required>
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="prodFormApellido">Apellido</label>
+              <input type="text" id="prodFormApellido" class="form-control" placeholder="Ej: Pérez">
+            </div>
           </div>
           <div class="form-group">
             <label class="form-label" for="prodFormTel">Número de Teléfono</label>
@@ -5549,7 +5557,7 @@
   <div class="toast-container" id="toastContainer"></div>
 
   <!-- Script de la Aplicación -->
-  <script src="labels.js?v=1.0.20"></script>
-  <script src="app.js?v=3.47.0"></script>
+  <script src="labels.js?v=1.0.21"></script>
+  <script src="app.js?v=3.48.0"></script>
 </body>
 </html>

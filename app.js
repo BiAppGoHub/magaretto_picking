@@ -15607,14 +15607,17 @@ const FincaManager = window.FincaManager = {
     if (badge) badge.textContent = `${activeCount} Activos`;
 
     if (items.length === 0) {
-      tbody.innerHTML = `<tr><td colspan="8" style="text-align:center; padding:2rem; color:var(--text-muted);">No hay productores registrados.</td></tr>`;
+      tbody.innerHTML = `<tr><td colspan="9" style="text-align:center; padding:2rem; color:var(--text-muted);">No hay productores registrados.</td></tr>`;
       return;
     }
 
-    tbody.innerHTML = items.map(p => `
+    tbody.innerHTML = items.map(p => {
+      const parts = typeof ProducerModule !== 'undefined' ? ProducerModule.getProducerNameParts(p) : { nombre: p.nombre || '', apellido: p.apellido || '' };
+      return `
       <tr>
         <td style="color:var(--text-secondary);">${escapeHtml(p.razon_social || '-')}</td>
-        <td><strong style="color:var(--text-primary);">${escapeHtml(p.nombre)}</strong></td>
+        <td><strong style="color:var(--text-primary);">${escapeHtml(parts.nombre || '-')}</strong></td>
+        <td style="color:var(--text-primary); font-weight:600;">${escapeHtml(parts.apellido || '-')}</td>
         <td><span class="ui-kbd">${escapeHtml(p.cuit_dni || '-')}</span></td>
         <td>${escapeHtml(p.telefono || '-')}</td>
         <td>${escapeHtml(p.ubicacion || '-')}</td>
@@ -15638,7 +15641,8 @@ const FincaManager = window.FincaManager = {
           </div>
         </td>
       </tr>
-    `).join('');
+    `;
+    }).join('');
   },
 
   openProductorModal(prodId = null) {
@@ -15651,11 +15655,14 @@ const FincaManager = window.FincaManager = {
     if (prodId) {
       const p = AppState.finca.productores.find(x => x.id === prodId);
       if (!p) return;
+      const parts = typeof ProducerModule !== 'undefined' ? ProducerModule.getProducerNameParts(p) : { nombre: p.nombre || '', apellido: p.apellido || '' };
       if (title) title.innerHTML = '<span class="card-icon-badge"><i class="fa-solid fa-pen-to-square"></i></span><span>Editar Productor</span>';
       if (hiddenId) hiddenId.value = p.id;
       const rsEl = document.getElementById('prodFormRazonSocial');
       if (rsEl) rsEl.value = p.razon_social || '';
-      document.getElementById('prodFormNombre').value = p.nombre || '';
+      document.getElementById('prodFormNombre').value = parts.nombre || '';
+      const apeEl = document.getElementById('prodFormApellido');
+      if (apeEl) apeEl.value = parts.apellido || '';
       document.getElementById('prodFormCuit').value = p.cuit_dni || '';
       document.getElementById('prodFormTel').value = p.telefono || '';
       document.getElementById('prodFormUbicacion').value = p.ubicacion || '';
@@ -15671,8 +15678,10 @@ const FincaManager = window.FincaManager = {
   async saveProductor() {
     const prodId = document.getElementById('prodFormId')?.value;
     const razonSocial = document.getElementById('prodFormRazonSocial')?.value?.trim() || '';
-    const nombre = document.getElementById('prodFormNombre')?.value?.trim();
-    if (!nombre) {
+    const firstName = document.getElementById('prodFormNombre')?.value?.trim() || '';
+    const lastName = document.getElementById('prodFormApellido')?.value?.trim() || '';
+    const nombre = [firstName, lastName].filter(Boolean).join(' ');
+    if (!firstName) {
       showToast('Ingresa el nombre del productor.', 'error');
       return;
     }
@@ -15681,6 +15690,8 @@ const FincaManager = window.FincaManager = {
     const record = {
       id: tempId,
       razon_social: razonSocial,
+      nombre_pila: firstName,
+      apellido: lastName,
       nombre: nombre,
       cuit_dni: document.getElementById('prodFormCuit')?.value?.trim() || '',
       telefono: document.getElementById('prodFormTel')?.value?.trim() || '',
@@ -15695,6 +15706,8 @@ const FincaManager = window.FincaManager = {
         const isExistingUuid = prodId && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(prodId);
         const cloudPayload = {
           razon_social: razonSocial || null,
+          nombre_pila: firstName,
+          apellido: lastName || null,
           nombre,
           cuit_dni: record.cuit_dni,
           telefono: record.telefono,
@@ -18201,6 +18214,21 @@ const ProducerModule = {
     return Array.isArray(AppState?.finca?.productores) ? AppState.finca.productores : [];
   },
 
+  getProducerNameParts(prod) {
+    if (!prod || typeof prod !== 'object') return { nombre: '', apellido: '' };
+    const first = String(prod.nombre_pila || '').trim();
+    const last = String(prod.apellido || '').trim();
+    if (first || last) return { nombre: first, apellido: last };
+    const full = String(prod.nombre || '').trim();
+    const tokens = full.split(/\s+/).filter(Boolean);
+    if (tokens.length <= 1) return { nombre: full, apellido: '' };
+    const rs = String(prod.razon_social || '').trim().toLowerCase();
+    if (rs && tokens[0].toLowerCase() === rs && tokens[tokens.length - 1].toLowerCase() !== rs) {
+      return { nombre: tokens.slice(1).join(' '), apellido: tokens[0] };
+    }
+    return { nombre: tokens.slice(0, -1).join(' '), apellido: tokens[tokens.length - 1] };
+  },
+
   getActiveProducer() {
     return this.activeProducer && (this.activeProducer.id || this.activeProducer.nombre) ? this.activeProducer : null;
   },
@@ -18222,10 +18250,13 @@ const ProducerModule = {
 
     const found = this.getProducersList().find(p => String(p.id) === cleanId);
     if (!found) return;
+    const parts = this.getProducerNameParts(found);
 
     this.activeProducer = {
       id: found.id,
       nombre: found.nombre || '',
+      nombre_pila: parts.nombre || '',
+      apellido: parts.apellido || '',
       razon_social: found.razon_social || '',
       telefono: found.telefono || '',
       updatedAt: new Date().toISOString()
@@ -18238,7 +18269,7 @@ const ProducerModule = {
     }
     if (options.syncCloud !== false) await this.saveActiveToSupabase();
     if (!options.silentToast) {
-      const lbl = found.razon_social ? `${found.nombre} (${found.razon_social})` : found.nombre;
+      const lbl = found.razon_social || found.nombre;
       showToast(`🌱 Productor en proceso: ${lbl}`, 'success');
     }
   },
@@ -18249,11 +18280,13 @@ const ProducerModule = {
       ? {
           id: this.activeProducer.id || null,
           nombre: this.activeProducer.nombre || '',
+          nombre_pila: this.activeProducer.nombre_pila || '',
+          apellido: this.activeProducer.apellido || '',
           razon_social: this.activeProducer.razon_social || '',
           telefono: this.activeProducer.telefono || '',
           updatedAt: new Date().toISOString()
         }
-      : { id: null, nombre: '', razon_social: '', telefono: '', updatedAt: new Date().toISOString() };
+      : { id: null, nombre: '', nombre_pila: '', apellido: '', razon_social: '', telefono: '', updatedAt: new Date().toISOString() };
 
     try {
       await AppState.supabaseClient
@@ -18296,6 +18329,8 @@ const ProducerModule = {
       ? {
           id: nextId,
           nombre: parsed.nombre || '',
+          nombre_pila: parsed.nombre_pila || '',
+          apellido: parsed.apellido || '',
           razon_social: parsed.razon_social || '',
           telefono: parsed.telefono || '',
           updatedAt: parsed.updatedAt || new Date().toISOString()
@@ -18310,17 +18345,20 @@ const ProducerModule = {
       LabelStudio.generateBatch();
     }
 
-    if (!options.silent && prevId !== nextId && nextProd && nextProd.nombre) {
-      showToast(`🌱 Productor actualizado: ${nextProd.nombre}`, 'info');
+    if (!options.silent && prevId !== nextId && nextProd && (nextProd.razon_social || nextProd.nombre)) {
+      showToast(`🌱 Productor actualizado: ${nextProd.razon_social || nextProd.nombre}`, 'info');
     }
   },
 
   onProducerSaved(savedProd) {
     this.renderAll();
     if (this.activeProducer && savedProd && String(this.activeProducer.id) === String(savedProd.id)) {
+      const parts = this.getProducerNameParts(savedProd);
       this.activeProducer = {
         id: savedProd.id,
         nombre: savedProd.nombre || '',
+        nombre_pila: parts.nombre || '',
+        apellido: parts.apellido || '',
         razon_social: savedProd.razon_social || '',
         telefono: savedProd.telefono || '',
         updatedAt: new Date().toISOString()
@@ -18354,8 +18392,8 @@ const ProducerModule = {
       const currentVal = this.activeProducer?.id || '';
       sel.innerHTML = '<option value="">-- Sin productor asignado --</option>' +
         prods.map(p => {
-          const rs = p.razon_social ? ` — ${p.razon_social}` : '';
-          return `<option value="${escapeHtml(p.id)}">${escapeHtml(p.nombre)}${escapeHtml(rs)}</option>`;
+          const rsOnly = (p.razon_social || '').trim() || p.nombre || '';
+          return `<option value="${escapeHtml(p.id)}">${escapeHtml(rsOnly)}</option>`;
         }).join('');
       if (currentVal && prods.some(p => String(p.id) === String(currentVal))) {
         sel.value = currentVal;
@@ -18368,13 +18406,11 @@ const ProducerModule = {
     if (bar) bar.classList.toggle('has-producer', Boolean(active && active.id));
     if (btnPrev) btnPrev.disabled = !(active && active.id);
     if (hint) {
-      if (active && active.nombre) {
-        const parts = [`Empaquetando ahora: <strong>${escapeHtml(active.nombre)}</strong>`];
-        if (active.razon_social) parts.push(`Razón social: ${escapeHtml(active.razon_social)}`);
-        if (active.telefono) parts.push(`Tel: ${escapeHtml(active.telefono)}`);
-        hint.innerHTML = parts.join(' · ');
+      const activeDisplay = active ? ((active.razon_social || '').trim() || active.nombre || '') : '';
+      if (activeDisplay) {
+        hint.innerHTML = `Razón social: <strong>${escapeHtml(activeDisplay)}</strong>`;
       } else {
-        hint.textContent = 'Seleccioná el productor que se está empaquetando ahora (se muestra en el monitor TV).';
+        hint.textContent = 'Seleccioná la razón social del productor actual.';
       }
     }
   },
@@ -18408,6 +18444,8 @@ const ProducerModule = {
       if (!term) return true;
       return (
         (p.razon_social || '').toLowerCase().includes(term) ||
+        (p.nombre_pila || '').toLowerCase().includes(term) ||
+        (p.apellido || '').toLowerCase().includes(term) ||
         (p.nombre || '').toLowerCase().includes(term) ||
         (p.telefono || '').toLowerCase().includes(term) ||
         (p.cuit_dni || '').toLowerCase().includes(term)
@@ -18415,12 +18453,13 @@ const ProducerModule = {
     });
 
     if (filtered.length === 0) {
-      tbody.innerHTML = `<tr><td colspan="7" style="text-align:center; padding:2rem; color:var(--text-muted);">No se encontraron productores con ese criterio.</td></tr>`;
+      tbody.innerHTML = `<tr><td colspan="8" style="text-align:center; padding:2rem; color:var(--text-muted);">No se encontraron productores con ese criterio.</td></tr>`;
       return;
     }
 
     tbody.innerHTML = filtered.map(p => {
       const counts = this.countBoxesForProducer(p);
+      const parts = this.getProducerNameParts(p);
       const isCurrent = this.activeProducer && String(this.activeProducer.id) === String(p.id);
       const activeTag = isCurrent
         ? ' <span class="ui-badge ui-badge-success" style="margin-left:0.35rem; font-size:0.7rem;">En Proceso</span>'
@@ -18431,8 +18470,9 @@ const ProducerModule = {
 
       return `
         <tr>
-          <td style="color:var(--text-secondary);">${escapeHtml(p.razon_social || '-')}</td>
-          <td><strong style="color:var(--text-primary);">${escapeHtml(p.nombre)}</strong>${activeTag}</td>
+          <td style="color:var(--text-secondary);">${escapeHtml(p.razon_social || '-')}${activeTag}</td>
+          <td><strong style="color:var(--text-primary);">${escapeHtml(parts.nombre || '-')}</strong></td>
+          <td style="color:var(--text-primary); font-weight:600;">${escapeHtml(parts.apellido || '-')}</td>
           <td>${escapeHtml(p.telefono || '-')}</td>
           <td style="font-family:var(--font-mono); font-weight:700; color:var(--status-success);">${counts.today} cajas</td>
           <td style="font-family:var(--font-mono); font-weight:800; color:var(--accent-primary);">${counts.hist} cajas</td>
@@ -18474,22 +18514,23 @@ const ProducerModule = {
     document.getElementById('prodPrevTabDetalle')?.classList.remove('active');
 
     if (profileEl) {
+      const parts = this.getProducerNameParts(prod);
       profileEl.innerHTML = `
         <div class="producer-profile-item">
           <span class="producer-profile-label">Razón Social</span>
           <span class="producer-profile-val">${escapeHtml(prod.razon_social || '-')}</span>
         </div>
         <div class="producer-profile-item">
-          <span class="producer-profile-label">Nombre del Productor</span>
-          <span class="producer-profile-val">${escapeHtml(prod.nombre || '-')}</span>
+          <span class="producer-profile-label">Nombre</span>
+          <span class="producer-profile-val">${escapeHtml(parts.nombre || '-')}</span>
         </div>
         <div class="producer-profile-item">
-          <span class="producer-profile-label">Número de Teléfono</span>
-          <span class="producer-profile-val">${escapeHtml(prod.telefono || '-')}</span>
+          <span class="producer-profile-label">Apellido</span>
+          <span class="producer-profile-val">${escapeHtml(parts.apellido || '-')}</span>
         </div>
         <div class="producer-profile-item">
-          <span class="producer-profile-label">Ubicación / CUIT</span>
-          <span class="producer-profile-val">${escapeHtml([prod.ubicacion, prod.cuit_dni].filter(Boolean).join(' · ') || '-')}</span>
+          <span class="producer-profile-label">Teléfono / Ubicación</span>
+          <span class="producer-profile-val">${escapeHtml([prod.telefono, prod.ubicacion].filter(Boolean).join(' · ') || '-')}</span>
         </div>
       `;
     }

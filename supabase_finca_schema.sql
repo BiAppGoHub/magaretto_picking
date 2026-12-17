@@ -43,6 +43,8 @@ ON CONFLICT (nombre) DO NOTHING;
 CREATE TABLE IF NOT EXISTS public.finca_productores (
     id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
     razon_social TEXT,
+    nombre_pila TEXT,
+    apellido TEXT,
     nombre VARCHAR(150) NOT NULL UNIQUE,
     cuit_dni VARCHAR(30),
     telefono VARCHAR(50),
