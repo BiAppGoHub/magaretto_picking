@@ -268,7 +268,9 @@
       if (global.AppState && global.AppState.supabaseClient && global.AppState.supabaseConnected) {
         this.loadTemplatesFromSupabase();
         this.loadCorrelativosFromSupabase();
-        this.loadAuditData({ silent: true });
+        if (global.AppState.activeTab === 'tab-labels' && this.mainTab && this.mainTab !== 'designer') {
+          this.loadAuditData({ silent: true });
+        }
       }
     },
 
@@ -1877,8 +1879,16 @@
     },
 
     scheduleAuditRefresh(delayMs = 600) {
+      const isAuditActive = Boolean(
+        global.AppState &&
+        global.AppState.activeTab === 'tab-labels' &&
+        this.mainTab &&
+        this.mainTab !== 'designer'
+      );
+      if (!isAuditActive) return;
       if (this._auditRefreshTimer) clearTimeout(this._auditRefreshTimer);
       this._auditRefreshTimer = setTimeout(() => {
+        if (!global.AppState || global.AppState.activeTab !== 'tab-labels' || this.mainTab === 'designer') return;
         this.loadAuditData({ silent: true });
       }, delayMs);
     },

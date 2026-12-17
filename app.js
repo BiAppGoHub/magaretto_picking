@@ -2386,7 +2386,7 @@ const MultiZoneScannerManager = {
   stationStorageKey: 'magaretto_station_id_v1',
   remoteCacheKey: 'magaretto_remote_stations_v1',
   CLOUD_DOC_ID: 'multi_zone_scanners_v1',
-  REMOTE_LIVE_TTL_MS: 5 * 60 * 1000,
+  REMOTE_LIVE_TTL_MS: 6 * 60 * 1000,
   TOTAL_SCANNERS: 12,
   SCANNER_DEFS: [
     { id: 1,  code: '1L1', zoneId: 'zona_1', line: 1, side: 'Izquierda', position: 1, location: 'Línea 1 · Izquierda 1', shortLoc: 'Izq 1', legacyPrefix: 'S1' },
@@ -2431,6 +2431,8 @@ const MultiZoneScannerManager = {
   _reconnectTimeout: null,
   _cloudSyncTimer: null,
   _isSavingCloud: false,
+  _lastCloudSyncSignature: '',
+  _lastCloudSyncAt: 0,
   _portSeq: 0,
 
   getScannerDef(scannerIdOrCode) {
@@ -3164,14 +3166,28 @@ const MultiZoneScannerManager = {
     this.renderRemoteStationsBanner();
   },
 
+  getSnapshotSignature(snap) {
+    if (!snap || typeof snap !== 'object') return '';
+    return JSON.stringify({
+      connectedIds: Array.isArray(snap.connectedIds) ? snap.connectedIds : [],
+      pendingCount: Number(snap.pendingCount) || 0,
+      savedIds: Array.isArray(snap.savedIds) ? snap.savedIds : []
+    });
+  },
+
   startCloudHeartbeat() {
     if (this._heartbeatInterval) clearInterval(this._heartbeatInterval);
     this._heartbeatInterval = setInterval(() => {
-      const hasLocalActivity = this.portSessions.size > 0 ||
-        Object.keys(this.serialConnections || {}).length > 0 ||
-        Object.keys(this.config.serialAssignments || {}).length > 0;
-      if (this.canManageScanners() && hasLocalActivity && AppState.supabaseClient && AppState.supabaseConnected) {
-        this.saveToSupabase({ silent: true });
+      if (this.canManageScanners() && AppState.supabaseClient && AppState.supabaseConnected) {
+        const snap = this.buildLocalStationSnapshot();
+        const sig = this.getSnapshotSignature(snap);
+        const hasActivePorts = snap.connectedIds.length > 0 || snap.pendingCount > 0;
+        const hasAnyActivity = hasActivePorts || snap.savedIds.length > 0;
+        const sigChanged = sig !== this._lastCloudSyncSignature;
+        const keepaliveDue = hasActivePorts && (Date.now() - (this._lastCloudSyncAt || 0) >= 120000);
+        if ((sigChanged && (hasAnyActivity || Boolean(this._lastCloudSyncSignature))) || keepaliveDue) {
+          this.saveToSupabase({ silent: true });
+        }
       }
       this.renderPendingPortsBar();
       this.renderRemoteStationsBanner();
@@ -3459,6 +3475,9 @@ const MultiZoneScannerManager = {
         });
 
       if (!error) {
+        const savedSnap = mySnap || this.buildLocalStationSnapshot();
+        this._lastCloudSyncSignature = this.getSnapshotSignature(savedSnap);
+        this._lastCloudSyncAt = Date.now();
         this.remoteStations = mergedStations;
         try {
           localStorage.setItem(this.remoteCacheKey, JSON.stringify(mergedStations));
@@ -5201,14 +5220,20 @@ class DatabaseEngine {
     this._lastEmployeesFingerprint = '';
     this._realtimeChannel = null;
     this._realtimeRetryTimer = null;
+    this._needsResyncOnSubscribe = false;
+    this._lastTargetDateLocal = getLocalDateString(new Date());
     this.initSupabaseClient();
     this.initIndexedDb();
     this.startSyncWorker();
     if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+      window.addEventListener('offline', () => {
+        this._needsResyncOnSubscribe = true;
+      });
       window.addEventListener('online', () => {
         if (!AppState.supabaseConnected) {
           this.testConnection();
         } else {
+          this._needsResyncOnSubscribe = false;
           this.loadTodayScans(false);
           this.loadLocalEmployees({ onlyIfChanged: true });
           this.ensureRealtimeConnected();
@@ -5309,6 +5334,7 @@ class DatabaseEngine {
         await window.FincaManager.loadAllFromSupabase();
       }
       if (typeof ProducerModule !== 'undefined') ProducerModule.renderAll();
+      this._needsResyncOnSubscribe = false;
       this.setupRealtimeSubscriptions();
       this.startSyncWorker();
       return true;
@@ -6089,39 +6115,25 @@ class DatabaseEngine {
     return { data: allRows, error: null };
   }
 
-  // Worker en segundo plano: sincronización bidireccional continua PC <-> Celulares cada 3 seg
+  // Worker ligero de respaldo: verifica salud WebSocket y vacía cola offline SOLO si hay pendientes en IndexedDB
   startSyncWorker() {
     if (this._syncWorkerInterval) clearInterval(this._syncWorkerInterval);
-    this._syncTickCount = 0;
-    this._syncWorkerInterval = setInterval(async () => {
-      if (AppState.supabaseConnected && AppState.supabaseClient) {
-        // 1. Vaciar cola offline si hay registros pendientes
-        if (this.db && !this._isFlushing) {
-          this.flushPendingQueue();
-        }
-        if (!AppState.currentUser) return;
-        this._syncTickCount = (this._syncTickCount || 0) + 1;
-        // 2. Traer solo escaneos frescos de hoy (sin re-descargar todo el historial cada 3s)
-        await this.loadTodayScans(false);
-        // 3. Sincronizar el envase activo de la jornada si fue cambiado en otro dispositivo
-        await PackingOptions.loadFromSupabase();
-        // 4. Cada ~9 segundos refrescar padrón de empacadores (si cambió), estado de escáneres y parámetros
-        if (this._syncTickCount % 3 === 0) {
-          this.ensureRealtimeConnected();
-          await this.loadLocalEmployees({ onlyIfChanged: true });
-          await this.loadJornaleros({ onlyIfChanged: true });
-          if (typeof MultiZoneScannerManager !== 'undefined') {
-            await MultiZoneScannerManager.loadFromSupabase();
-          }
-          if (typeof OperativeParamsConfig !== 'undefined') {
-            await OperativeParamsConfig.loadFromSupabase();
-          }
-          if (typeof ProducerModule !== 'undefined') {
-            await ProducerModule.loadActiveFromSupabase();
-          }
-        }
+    this._syncWorkerInterval = setInterval(() => {
+      if (!AppState.supabaseConnected || !AppState.supabaseClient) return;
+      this.ensureRealtimeConnected();
+      if (this.db && !this._isFlushing) {
+        try {
+          const tx = this.db.transaction(['scans_queue'], 'readonly');
+          const store = tx.objectStore('scans_queue');
+          const countReq = store.count();
+          countReq.onsuccess = () => {
+            if ((countReq.result || 0) > 0) {
+              this.flushPendingQueue();
+            }
+          };
+        } catch (_) {}
       }
-    }, 3000);
+    }, 15000);
   }
 
   async flushPendingQueue() {
@@ -6207,6 +6219,7 @@ class DatabaseEngine {
       (chState === 'joined' || chState === 'joining')
     );
     if (!isHealthy) {
+      this._needsResyncOnSubscribe = true;
       if (this._realtimeChannel && typeof AppState.supabaseClient.removeChannel === 'function') {
         try { AppState.supabaseClient.removeChannel(this._realtimeChannel); } catch (_) {}
       }
@@ -6222,6 +6235,383 @@ class DatabaseEngine {
     }
   }
 
+  _adjustEmployeeBoxTotals(rec, delta) {
+    if (!rec || !delta) return;
+    if (!AppState.employeeBoxTotals) AppState.employeeBoxTotals = {};
+    const empTotals = AppState.employeeBoxTotals;
+    const empCode = rec.codigo_empleado_extraido || (typeof extractEmpCodeFromRecord === 'function' ? extractEmpCodeFromRecord(rec) : '');
+    const empName = (rec.empleado_nombre_snapshot || '').toLowerCase().trim();
+    if (rec.empleado_id) {
+      empTotals[rec.empleado_id] = Math.max(0, (empTotals[rec.empleado_id] || 0) + delta);
+    }
+    if (empCode) {
+      empTotals[empCode] = Math.max(0, (empTotals[empCode] || 0) + delta);
+    }
+    if (empName) {
+      empTotals[empName] = Math.max(0, (empTotals[empName] || 0) + delta);
+    }
+  }
+
+  _sortScansDesc(list) {
+    return list.sort((a, b) => new Date(b?.fecha_hora || 0).getTime() - new Date(a?.fecha_hora || 0).getTime());
+  }
+
+  scheduleRealtimeBoxUiRefresh() {
+    if (this._realtimeUiTimer) clearTimeout(this._realtimeUiTimer);
+    this._realtimeUiTimer = setTimeout(() => {
+      updateAllDashboardStats();
+      renderLiveScansList();
+      renderEmployeeAccumulatedList();
+      renderEmployeesTable();
+      if (AppState.activeTab === 'tab-productores' && typeof ProducerModule !== 'undefined') {
+        ProducerModule.renderTable();
+      }
+      if (AppState.activeTab === 'tab-waste' && typeof DescarteManager !== 'undefined' && typeof DescarteManager.renderTable === 'function') {
+        DescarteManager.renderTable();
+      }
+      if (AppState.activeTab === 'tab-box-history' && typeof BoxHistoryManager !== 'undefined' && BoxHistoryManager.currentPage === 1) {
+        BoxHistoryManager.loadPage(1, { silent: true });
+      }
+    }, 150);
+  }
+
+  applyRealtimeBoxChange(payload) {
+    if (!payload) return;
+    const eventType = String(payload.eventType || (payload.new ? 'INSERT' : (payload.old ? 'DELETE' : ''))).toUpperCase();
+    const today = new Date();
+    const utcDateStr = today.toISOString().split('T')[0];
+    const localDateStr = getLocalDateString(today);
+    const targetDates = new Set([utcDateStr, localDateStr]);
+
+    if (this._lastTargetDateLocal && this._lastTargetDateLocal !== localDateStr) {
+      AppState.todayScans = (AppState.todayScans || []).filter(r => r && (!r.fecha_dia || targetDates.has(String(r.fecha_dia).slice(0, 10))));
+    }
+    this._lastTargetDateLocal = localDateStr;
+
+    if (!Array.isArray(AppState.todayScans)) AppState.todayScans = [];
+    if (!Array.isArray(AppState.recentScans)) AppState.recentScans = [];
+    if (!Array.isArray(AppState.historicalScansMeta)) AppState.historicalScansMeta = [];
+
+    let histIndexNeedsRebuild = false;
+
+    if (eventType === 'INSERT') {
+      const rec = payload.new;
+      if (!rec || !rec.id) return;
+      const recId = String(rec.id);
+      if (this._pendingCloudScans) this._pendingCloudScans.delete(recId);
+
+      const rowDate = rec.fecha_dia ? String(rec.fecha_dia).slice(0, 10) : '';
+      const isToday = !rowDate || targetDates.has(rowDate);
+
+      if (isToday) {
+        const idxToday = AppState.todayScans.findIndex(r => r && (
+          String(r.id) === recId ||
+          ((String(r.id || '').startsWith('scan_') || String(r.id || '').startsWith('waste_')) &&
+            r.codigo_barra_leido === rec.codigo_barra_leido && r.fecha_hora === rec.fecha_hora)
+        ));
+        if (idxToday >= 0) {
+          AppState.todayScans[idxToday] = { ...AppState.todayScans[idxToday], ...rec };
+        } else {
+          const newTs = new Date(rec.fecha_hora || 0).getTime();
+          const headTs = AppState.todayScans.length > 0 ? new Date(AppState.todayScans[0]?.fecha_hora || 0).getTime() : 0;
+          AppState.todayScans.unshift(rec);
+          if (AppState.todayScans.length > 1 && newTs < headTs) {
+            this._sortScansDesc(AppState.todayScans);
+          }
+        }
+      }
+
+      const idxRecent = AppState.recentScans.findIndex(r => r && String(r.id) === recId);
+      if (idxRecent >= 0) {
+        AppState.recentScans[idxRecent] = { ...AppState.recentScans[idxRecent], ...rec };
+      } else {
+        AppState.recentScans.unshift(rec);
+        this._sortScansDesc(AppState.recentScans);
+        if (AppState.recentScans.length > 30) {
+          AppState.recentScans = AppState.recentScans.slice(0, 30);
+        }
+      }
+
+      const idxHist = AppState.historicalScansMeta.findIndex(r => r && String(r.id) === recId);
+      if (idxHist >= 0) {
+        AppState.historicalScansMeta[idxHist] = { ...AppState.historicalScansMeta[idxHist], ...rec };
+      } else {
+        AppState.historicalScansMeta.unshift(rec);
+        AppState.totalHistoricalScans = (AppState.totalHistoricalScans || 0) + 1;
+        this._adjustEmployeeBoxTotals(rec, 1);
+        if (typeof PickingCatalogConfig !== 'undefined') {
+          PickingCatalogConfig.indexCorrelativoRecord(rec);
+        }
+      }
+
+      if (typeof DescarteManager !== 'undefined' && typeof DescarteManager.applyRealtimeChange === 'function') {
+        DescarteManager.applyRealtimeChange('INSERT', rec, null);
+      }
+    } else if (eventType === 'UPDATE') {
+      const rec = payload.new;
+      const oldRec = payload.old || {};
+      const recId = rec && rec.id ? String(rec.id) : (oldRec.id ? String(oldRec.id) : '');
+      if (!recId || !rec) return;
+
+      const rowDate = rec.fecha_dia ? String(rec.fecha_dia).slice(0, 10) : '';
+      const isToday = !rowDate || targetDates.has(rowDate);
+      const idxToday = AppState.todayScans.findIndex(r => r && String(r.id) === recId);
+      if (isToday) {
+        if (idxToday >= 0) {
+          AppState.todayScans[idxToday] = { ...AppState.todayScans[idxToday], ...rec };
+        } else {
+          AppState.todayScans.unshift(rec);
+          this._sortScansDesc(AppState.todayScans);
+        }
+      } else if (idxToday >= 0) {
+        AppState.todayScans.splice(idxToday, 1);
+      }
+
+      const idxRecent = AppState.recentScans.findIndex(r => r && String(r.id) === recId);
+      if (idxRecent >= 0) {
+        AppState.recentScans[idxRecent] = { ...AppState.recentScans[idxRecent], ...rec };
+        this._sortScansDesc(AppState.recentScans);
+      }
+
+      const idxHist = AppState.historicalScansMeta.findIndex(r => r && String(r.id) === recId);
+      if (idxHist >= 0) {
+        const prevHist = AppState.historicalScansMeta[idxHist];
+        if (
+          prevHist.empleado_id !== rec.empleado_id ||
+          prevHist.codigo_empleado_extraido !== rec.codigo_empleado_extraido ||
+          prevHist.empleado_nombre_snapshot !== rec.empleado_nombre_snapshot
+        ) {
+          this._adjustEmployeeBoxTotals(prevHist, -1);
+          this._adjustEmployeeBoxTotals(rec, 1);
+        }
+        AppState.historicalScansMeta[idxHist] = { ...prevHist, ...rec };
+        histIndexNeedsRebuild = true;
+      }
+
+      if (typeof DescarteManager !== 'undefined' && typeof DescarteManager.applyRealtimeChange === 'function') {
+        DescarteManager.applyRealtimeChange('UPDATE', rec, oldRec);
+      }
+    } else if (eventType === 'DELETE') {
+      const oldRec = payload.old || {};
+      const recId = oldRec.id ? String(oldRec.id) : '';
+      if (!recId) return;
+
+      const prevToday = AppState.todayScans.find(r => r && String(r.id) === recId);
+      const prevRecent = AppState.recentScans.find(r => r && String(r.id) === recId);
+      const idxHist = AppState.historicalScansMeta.findIndex(r => r && String(r.id) === recId);
+      const prevHist = idxHist >= 0 ? AppState.historicalScansMeta[idxHist] : null;
+      const sampleRec = prevHist || prevToday || prevRecent || oldRec;
+
+      AppState.todayScans = AppState.todayScans.filter(r => r && String(r.id) !== recId);
+      AppState.recentScans = AppState.recentScans.filter(r => r && String(r.id) !== recId);
+
+      if (idxHist >= 0) {
+        AppState.historicalScansMeta.splice(idxHist, 1);
+        AppState.totalHistoricalScans = Math.max(0, (AppState.totalHistoricalScans || 0) - 1);
+        this._adjustEmployeeBoxTotals(prevHist, -1);
+        histIndexNeedsRebuild = true;
+      }
+
+      if (typeof PickingCatalogConfig !== 'undefined' && sampleRec) {
+        const det = PickingCatalogConfig.extractRecordDetails(sampleRec);
+        PickingCatalogConfig.clearCorrelativoGuard(det.empCode, det.correlativo);
+      }
+
+      if (typeof DescarteManager !== 'undefined' && typeof DescarteManager.applyRealtimeChange === 'function') {
+        DescarteManager.applyRealtimeChange('DELETE', null, oldRec);
+      }
+    }
+
+    if (typeof PickingCatalogConfig !== 'undefined') {
+      PickingCatalogConfig.rebuildCorrelativoIndex(histIndexNeedsRebuild ? 'both' : 'dia');
+    }
+
+    this.scheduleRealtimeBoxUiRefresh();
+    if (AppState.activeTab === 'tab-labels' && typeof LabelStudio !== 'undefined' && LabelStudio.mainTab !== 'designer' && typeof LabelStudio.scheduleAuditRefresh === 'function') {
+      LabelStudio.scheduleAuditRefresh(2500);
+    }
+  }
+
+  applyRealtimeEmployeeChange(payload) {
+    if (!payload) return;
+    const eventType = String(payload.eventType || (payload.new ? 'INSERT' : (payload.old ? 'DELETE' : ''))).toUpperCase();
+    if (!Array.isArray(AppState.employees)) AppState.employees = [];
+
+    if (eventType === 'DELETE') {
+      const oldId = payload.old && payload.old.id ? String(payload.old.id) : '';
+      if (!oldId) {
+        this.loadLocalEmployees();
+        return;
+      }
+      AppState.employees = AppState.employees.filter(e => e && String(e.id) !== oldId);
+    } else {
+      const rec = payload.new;
+      if (!rec || !rec.id) {
+        this.loadLocalEmployees();
+        return;
+      }
+      const recId = String(rec.id);
+      const normCode = normalizeEmployeeCode(rec.codigo_empleado);
+      if (normCode && this._missingEmpCache) this._missingEmpCache.delete(normCode);
+      const idx = AppState.employees.findIndex(e => e && (
+        String(e.id) === recId ||
+        (String(e.id || '').startsWith('local_') && normCode && normalizeEmployeeCode(e.codigo_empleado) === normCode)
+      ));
+      if (idx >= 0) {
+        AppState.employees[idx] = { ...AppState.employees[idx], ...rec };
+      } else {
+        AppState.employees.push(rec);
+      }
+      AppState.employees.sort((a, b) => String(a?.nombre_completo || '').localeCompare(String(b?.nombre_completo || '')));
+    }
+
+    this._lastEmployeesFingerprint = this.buildEmployeesFingerprint(AppState.employees);
+    this.saveEmployeesToLocalStorage(AppState.employees);
+    renderEmployeesTable();
+    populateEmployeeSelects();
+    renderEmployeeAccumulatedList();
+    if (typeof DescarteManager !== 'undefined') DescarteManager.populateEmployees();
+    if (typeof DashboardManager !== 'undefined') DashboardManager.populateEmployeeFilter();
+    if (typeof LabelStudio !== 'undefined' && LabelStudio.initialized) {
+      LabelStudio.refreshVariantSelectors();
+      LabelStudio.generateBatch();
+    }
+  }
+
+  applyRealtimeJornaleroChange(payload) {
+    if (!payload) return;
+    const eventType = String(payload.eventType || (payload.new ? 'INSERT' : (payload.old ? 'DELETE' : ''))).toUpperCase();
+    if (!Array.isArray(AppState.jornaleros)) AppState.jornaleros = [];
+
+    if (eventType === 'DELETE') {
+      const oldId = payload.old && payload.old.id ? String(payload.old.id) : '';
+      if (!oldId) {
+        this.loadJornaleros({ forceCloud: true });
+        return;
+      }
+      AppState.jornaleros = AppState.jornaleros.filter(j => j && String(j.id) !== oldId);
+    } else {
+      const rec = payload.new;
+      if (!rec || !rec.id) {
+        this.loadJornaleros({ forceCloud: true });
+        return;
+      }
+      const recId = String(rec.id);
+      const idx = AppState.jornaleros.findIndex(j => j && String(j.id) === recId);
+      if (idx >= 0) {
+        AppState.jornaleros[idx] = { ...AppState.jornaleros[idx], ...rec };
+      } else {
+        AppState.jornaleros.push(rec);
+      }
+      AppState.jornaleros.sort((a, b) => String(a?.nombre_completo || '').localeCompare(String(b?.nombre_completo || '')));
+    }
+
+    this._lastJornalerosFingerprint = this.buildJornalerosFingerprint(AppState.jornaleros);
+    try { localStorage.setItem('magaretto_cached_jornaleros', JSON.stringify(AppState.jornaleros)); } catch (_) {}
+    renderJornalerosTable();
+    if (typeof AsistenciaManager !== 'undefined') AsistenciaManager.renderEmployeeOptions();
+  }
+
+  applyRealtimeProductorChange(payload) {
+    if (!payload || typeof AppState.finca === 'undefined') return;
+    const eventType = String(payload.eventType || (payload.new ? 'INSERT' : (payload.old ? 'DELETE' : ''))).toUpperCase();
+    if (!Array.isArray(AppState.finca.productores)) AppState.finca.productores = [];
+
+    if (eventType === 'DELETE') {
+      const oldId = payload.old && payload.old.id ? String(payload.old.id) : '';
+      if (!oldId) {
+        if (typeof FincaManager !== 'undefined' && typeof FincaManager.loadProductoresFromSupabase === 'function') {
+          FincaManager.loadProductoresFromSupabase();
+        }
+        return;
+      }
+      AppState.finca.productores = AppState.finca.productores.filter(p => p && String(p.id) !== oldId);
+      if (typeof FincaManager !== 'undefined') {
+        FincaManager.saveToLocalStorage();
+        FincaManager.populateSelects();
+        FincaManager.renderProductoresTable();
+      }
+      if (typeof ProducerModule !== 'undefined') {
+        if (ProducerModule.activeProducer && String(ProducerModule.activeProducer.id) === oldId) {
+          ProducerModule.activeProducer = null;
+          ProducerModule.saveLocalActiveProducer(null);
+        }
+        ProducerModule.renderAll();
+      }
+      return;
+    }
+
+    const rec = payload.new;
+    if (!rec || !rec.id) {
+      if (typeof FincaManager !== 'undefined' && typeof FincaManager.loadProductoresFromSupabase === 'function') {
+        FincaManager.loadProductoresFromSupabase();
+      }
+      return;
+    }
+    const recId = String(rec.id);
+    const idx = AppState.finca.productores.findIndex(p => p && String(p.id) === recId);
+    if (idx >= 0) {
+      AppState.finca.productores[idx] = { ...AppState.finca.productores[idx], ...rec };
+    } else {
+      AppState.finca.productores.push(rec);
+    }
+    AppState.finca.productores.sort((a, b) => String(a?.nombre || '').localeCompare(String(b?.nombre || '')));
+
+    if (typeof FincaManager !== 'undefined') {
+      FincaManager.saveToLocalStorage();
+      FincaManager.populateSelects();
+      FincaManager.renderProductoresTable();
+    }
+    if (typeof ProducerModule !== 'undefined') {
+      ProducerModule.onProducerSaved(rec);
+    }
+  }
+
+  applyRealtimeUserChange(payload) {
+    if (!AppState.currentUser || !isAdminLikeRole(AppState.currentUser.rol)) return;
+    if (!payload) return;
+    const eventType = String(payload.eventType || (payload.new ? 'INSERT' : (payload.old ? 'DELETE' : ''))).toUpperCase();
+    if (!Array.isArray(AppState.users)) AppState.users = [];
+
+    if (eventType === 'DELETE') {
+      const oldId = payload.old && payload.old.id ? String(payload.old.id) : '';
+      if (!oldId) {
+        this.loadUsers();
+        return;
+      }
+      AppState.users = AppState.users.filter(u => u && String(u.id) !== oldId);
+    } else {
+      const rec = payload.new;
+      if (!rec || !rec.id) {
+        this.loadUsers();
+        return;
+      }
+      const safeUser = {
+        id: rec.id,
+        username: rec.username,
+        nombre_completo: rec.nombre_completo,
+        rol: rec.rol,
+        activo: rec.activo,
+        created_at: rec.created_at
+      };
+      const recId = String(rec.id);
+      const uname = String(rec.username || '').toLowerCase();
+      const idx = AppState.users.findIndex(u => u && (
+        String(u.id) === recId ||
+        (uname && String(u.username || '').toLowerCase() === uname && (String(u.id || '').startsWith('local_') || String(u.id || '').startsWith('user-')))
+      ));
+      if (idx >= 0) {
+        AppState.users[idx] = { ...AppState.users[idx], ...safeUser };
+      } else {
+        AppState.users.push(safeUser);
+      }
+      AppState.users.sort((a, b) => new Date(a?.created_at || 0).getTime() - new Date(b?.created_at || 0).getTime());
+    }
+
+    this.saveUsersToLocalStorage(AppState.users);
+    renderUsersTable();
+  }
+
   // Supabase Realtime para que todos los dispositivos reflejen cambios instantáneamente
   setupRealtimeSubscriptions() {
     if (!AppState.supabaseClient || this._realtimeSubscribed) return;
@@ -6234,18 +6624,7 @@ class DatabaseEngine {
           'postgres_changes',
           { event: '*', schema: 'public', table: 'registros_cajas' },
           (payload) => {
-            // Debounce de 1s para agrupar ráfagas de lecturas simultáneas sin saturar la red
-            if (this._realtimeTodayTimer) clearTimeout(this._realtimeTodayTimer);
-            this._realtimeTodayTimer = setTimeout(() => {
-              console.log('⚡ Realtime: sincronizando escaneos de hoy tras cambios:', payload?.eventType);
-              this.loadTodayScans(false);
-              if (AppState.activeTab === 'tab-box-history' && typeof BoxHistoryManager !== 'undefined' && BoxHistoryManager.currentPage === 1) {
-                BoxHistoryManager.loadPage(1, { silent: true });
-              }
-              if (AppState.activeTab === 'tab-labels' && typeof LabelStudio !== 'undefined' && typeof LabelStudio.scheduleAuditRefresh === 'function') {
-                LabelStudio.scheduleAuditRefresh(800);
-              }
-            }, 1000);
+            this.applyRealtimeBoxChange(payload);
           }
         )
         .on(
@@ -6288,7 +6667,7 @@ class DatabaseEngine {
             if (typeof ObservedScansManager !== 'undefined') {
               ObservedScansManager.loadFromSupabase({ silent: true });
             }
-            if (AppState.activeTab === 'tab-labels' && typeof LabelStudio !== 'undefined' && typeof LabelStudio.scheduleAuditRefresh === 'function') {
+            if (AppState.activeTab === 'tab-labels' && typeof LabelStudio !== 'undefined' && LabelStudio.mainTab !== 'designer' && typeof LabelStudio.scheduleAuditRefresh === 'function') {
               LabelStudio.scheduleAuditRefresh(600);
             }
           }
@@ -6297,7 +6676,7 @@ class DatabaseEngine {
           'postgres_changes',
           { event: '*', schema: 'public', table: 'etiquetas_lotes_impresion' },
           () => {
-            if (typeof LabelStudio !== 'undefined' && typeof LabelStudio.scheduleAuditRefresh === 'function') {
+            if (AppState.activeTab === 'tab-labels' && typeof LabelStudio !== 'undefined' && LabelStudio.mainTab !== 'designer' && typeof LabelStudio.scheduleAuditRefresh === 'function') {
               LabelStudio.scheduleAuditRefresh(400);
             }
           }
@@ -6306,7 +6685,7 @@ class DatabaseEngine {
           'postgres_changes',
           { event: '*', schema: 'public', table: 'etiquetas_emitidas' },
           () => {
-            if (AppState.activeTab === 'tab-labels' && typeof LabelStudio !== 'undefined' && typeof LabelStudio.scheduleAuditRefresh === 'function') {
+            if (AppState.activeTab === 'tab-labels' && typeof LabelStudio !== 'undefined' && LabelStudio.mainTab !== 'designer' && typeof LabelStudio.scheduleAuditRefresh === 'function') {
               LabelStudio.scheduleAuditRefresh(400);
             }
           }
@@ -6314,51 +6693,48 @@ class DatabaseEngine {
         .on(
           'postgres_changes',
           { event: '*', schema: 'public', table: 'empleados' },
-          () => {
-            console.log('⚡ Realtime: cambio en empleados detectado');
-            this.loadLocalEmployees();
+          (payload) => {
+            this.applyRealtimeEmployeeChange(payload);
           }
         )
         .on(
           'postgres_changes',
           { event: '*', schema: 'public', table: 'jornaleros' },
-          () => {
-            console.log('⚡ Realtime: cambio en jornaleros detectado');
-            this.loadJornaleros({ forceCloud: true });
+          (payload) => {
+            this.applyRealtimeJornaleroChange(payload);
           }
         )
         .on(
           'postgres_changes',
           { event: '*', schema: 'public', table: 'finca_productores' },
-          async () => {
-            if (typeof FincaManager !== 'undefined' && typeof FincaManager.loadProductoresFromSupabase === 'function') {
-              await FincaManager.loadProductoresFromSupabase();
-            }
-            if (typeof ProducerModule !== 'undefined') ProducerModule.renderAll();
+          (payload) => {
+            this.applyRealtimeProductorChange(payload);
           }
         )
         .on(
           'postgres_changes',
           { event: '*', schema: 'public', table: 'usuarios_sistema' },
-          () => {
-            if (AppState.currentUser && isAdminLikeRole(AppState.currentUser.rol)) {
-              this.loadUsers();
-            }
+          (payload) => {
+            this.applyRealtimeUserChange(payload);
           }
         )
         .subscribe((status) => {
           console.log('📡 Supabase Realtime Channel Status:', status);
           if (status === 'SUBSCRIBED') {
-            this.loadTodayScans(false);
-            this.loadLocalEmployees({ onlyIfChanged: true });
-            if (typeof PackingOptions !== 'undefined') PackingOptions.loadFromSupabase();
-            if (typeof ProducerModule !== 'undefined') ProducerModule.loadActiveFromSupabase();
-            if (typeof OperativeParamsConfig !== 'undefined') OperativeParamsConfig.loadFromSupabase();
-            if (typeof MultiZoneScannerManager !== 'undefined') MultiZoneScannerManager.loadFromSupabase();
-            if (typeof ObservedScansManager !== 'undefined') {
-              ObservedScansManager.loadFromSupabase({ silent: true });
+            if (this._needsResyncOnSubscribe) {
+              this._needsResyncOnSubscribe = false;
+              this.loadTodayScans(false);
+              this.loadLocalEmployees({ onlyIfChanged: true });
+              if (typeof PackingOptions !== 'undefined') PackingOptions.loadFromSupabase();
+              if (typeof ProducerModule !== 'undefined') ProducerModule.loadActiveFromSupabase();
+              if (typeof OperativeParamsConfig !== 'undefined') OperativeParamsConfig.loadFromSupabase();
+              if (typeof MultiZoneScannerManager !== 'undefined') MultiZoneScannerManager.loadFromSupabase();
+              if (typeof ObservedScansManager !== 'undefined') {
+                ObservedScansManager.loadFromSupabase({ silent: true });
+              }
             }
           } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') {
+            this._needsResyncOnSubscribe = true;
             this._realtimeSubscribed = false;
             if (this._realtimeChannel && AppState.supabaseClient && typeof AppState.supabaseClient.removeChannel === 'function') {
               try { AppState.supabaseClient.removeChannel(this._realtimeChannel); } catch (_) {}
@@ -6385,6 +6761,8 @@ class DatabaseEngine {
     const utcDateStr = today.toISOString().split('T')[0];
     const localDateStr = getLocalDateString(today);
     const targetDates = Array.from(new Set([utcDateStr, localDateStr]));
+    this._lastTargetDateLocal = localDateStr;
+    const todayScanColumns = 'id, empleado_id, codigo_barra_leido, codigo_empleado_extraido, codigo_calidad, nombre_calidad, calibre, codigo_tipo_caja, nombre_tipo_caja, numero_correlativo, empleado_nombre_snapshot, tarifa_aplicada, fecha_hora, fecha_dia, turno, linea_empaque, origen_dispositivo, productor_id, productor_nombre, duplicado_historico_previo';
 
     try {
       if (AppState.supabaseConnected && AppState.supabaseClient) {
@@ -6392,7 +6770,7 @@ class DatabaseEngine {
         const { data: todayData, error: todayErr } = await this.fetchAllSupabaseRows(() =>
           AppState.supabaseClient
             .from('registros_cajas')
-            .select('*')
+            .select(todayScanColumns)
             .in('fecha_dia', targetDates)
             .order('fecha_hora', { ascending: false })
         );
@@ -6428,7 +6806,7 @@ class DatabaseEngine {
         // 2. Últimos escaneos globales recientes (para mostrar actividad real si hoy aún no se escaneó)
         const { data: recentData, error: recentErr } = await AppState.supabaseClient
           .from('registros_cajas')
-          .select('*')
+          .select(todayScanColumns)
           .order('fecha_hora', { ascending: false })
           .limit(30);
 
@@ -6451,12 +6829,8 @@ class DatabaseEngine {
           ProducerModule.renderTable();
         }
 
-        if (typeof DescarteManager !== 'undefined') {
-          if (typeof DescarteManager.loadWasteRecords === 'function') {
-            DescarteManager.loadWasteRecords();
-          } else if (typeof DescarteManager.renderTable === 'function') {
-            DescarteManager.renderTable();
-          }
+        if (typeof DescarteManager !== 'undefined' && typeof DescarteManager.renderTable === 'function') {
+          DescarteManager.renderTable();
         }
 
         if (AppState.todayScans.length > 0) {
@@ -8991,7 +9365,7 @@ function switchTab(targetTabId) {
         if (typeof LabelStudio.loadCorrelativosFromSupabase === 'function') {
           LabelStudio.loadCorrelativosFromSupabase();
         }
-        if (typeof LabelStudio.loadAuditData === 'function') {
+        if (LabelStudio.mainTab !== 'designer' && typeof LabelStudio.loadAuditData === 'function') {
           LabelStudio.loadAuditData({ silent: true });
         }
       }
@@ -9792,6 +10166,63 @@ const DescarteManager = window.DescarteManager = {
     return [];
   },
 
+  isWasteScan(s) {
+    if (!s) return false;
+    const cal = String(s.codigo_calidad || '').trim().toUpperCase();
+    return (
+      cal === 'DESCARTE' ||
+      cal === 'DS' ||
+      String(s.nombre_calidad || '').toLowerCase().includes('descarte') ||
+      String(s.nombre_tipo_caja || '').toLowerCase().includes('descarte') ||
+      String(s.origen_dispositivo || '').toLowerCase().includes('descarte')
+    );
+  },
+
+  applyRealtimeChange(eventType, newRec, oldRec) {
+    const type = String(eventType || '').toUpperCase();
+    if (!Array.isArray(this.wasteRecords)) {
+      this.wasteRecords = this.loadWasteFromLocalStorage();
+    }
+
+    if (type === 'DELETE') {
+      const targetId = oldRec && oldRec.id ? String(oldRec.id) : '';
+      if (!targetId) return false;
+      const before = this.wasteRecords.length;
+      this.wasteRecords = this.wasteRecords.filter(w => w && String(w.id) !== targetId);
+      if (this.wasteRecords.length !== before) {
+        this.saveWasteToLocalStorage();
+        return true;
+      }
+      return false;
+    }
+
+    if (!newRec || !newRec.id) return false;
+    const targetId = String(newRec.id);
+    const isWaste = this.isWasteScan(newRec);
+    const existingIdx = this.wasteRecords.findIndex(w => w && String(w.id) === targetId);
+
+    if (isWaste) {
+      if (existingIdx >= 0) {
+        this.wasteRecords[existingIdx] = { ...this.wasteRecords[existingIdx], ...newRec };
+      } else {
+        this.wasteRecords.unshift(newRec);
+      }
+      this.wasteRecords.sort((a, b) => new Date(b.fecha_hora || 0) - new Date(a.fecha_hora || 0));
+      if (this.wasteRecords.length > 200) {
+        this.wasteRecords = this.wasteRecords.slice(0, 200);
+      }
+      this.saveWasteToLocalStorage();
+      return true;
+    }
+
+    if (existingIdx >= 0) {
+      this.wasteRecords.splice(existingIdx, 1);
+      this.saveWasteToLocalStorage();
+      return true;
+    }
+    return false;
+  },
+
   async loadWasteRecords() {
     if (!this.wasteRecords || this.wasteRecords.length === 0) {
       this.wasteRecords = this.loadWasteFromLocalStorage();
@@ -9808,6 +10239,7 @@ const DescarteManager = window.DescarteManager = {
           .limit(100);
 
         if (!error && Array.isArray(data)) {
+          this._wasteLoadedFromCloud = true;
           const map = new Map();
           data.forEach(d => map.set(d.id, d));
           (this.wasteRecords || []).forEach(w => {
@@ -9863,7 +10295,7 @@ const DescarteManager = window.DescarteManager = {
     this.populateEmployees();
     this.setupSearchFilter();
     this.setupForm();
-    this.loadWasteRecords();
+    this.wasteRecords = this.loadWasteFromLocalStorage();
     this.renderTable();
   },
 
@@ -10070,6 +10502,14 @@ const DescarteManager = window.DescarteManager = {
         for (const rec of records) {
           await DB.recordScan(rec);
           this.wasteRecords.unshift(rec);
+          if (typeof DB !== 'undefined' && typeof DB._adjustEmployeeBoxTotals === 'function') {
+            if (!Array.isArray(AppState.historicalScansMeta)) AppState.historicalScansMeta = [];
+            if (!rec.id || !AppState.historicalScansMeta.some(r => r && String(r.id) === String(rec.id))) {
+              AppState.historicalScansMeta.unshift(rec);
+              AppState.totalHistoricalScans = (AppState.totalHistoricalScans || 0) + 1;
+              DB._adjustEmployeeBoxTotals(rec, 1);
+            }
+          }
         }
         this.saveWasteToLocalStorage();
 
@@ -10082,7 +10522,6 @@ const DescarteManager = window.DescarteManager = {
 
         // Recargar registros frescos de Supabase para obtener IDs oficiales y sincronizar el Tablero
         await this.loadWasteRecords();
-        await DB.loadTodayScans();
         if (typeof DashboardManager !== 'undefined') {
           DashboardManager.loadDataAndRender(true);
         }
@@ -10099,8 +10538,11 @@ const DescarteManager = window.DescarteManager = {
   renderView() {
     this.setupDateAndTimeDefaults(true); // Siempre refresca con la fecha de hoy y hora exacta actual al entrar
     this.populateEmployees();
-    this.loadWasteRecords();
-    this.renderTable();
+    if (!this._wasteLoadedFromCloud) {
+      this.loadWasteRecords();
+    } else {
+      this.renderTable();
+    }
   },
 
   renderTable() {
@@ -12484,6 +12926,7 @@ const FincaManager = window.FincaManager = {
 
     window.addEventListener('offline', () => {
       console.log('📴 Finca: Señal de internet perdida. Modo Offline activo.');
+      this._needsResyncOnSubscribe = true;
       this.updateSyncUI();
     });
   },
@@ -12713,9 +13156,46 @@ const FincaManager = window.FincaManager = {
       if (AppState.activeTab === 'tab-finca-dashboard' || document.getElementById('tab-finca-dashboard')?.classList.contains('active')) {
         this.renderDashboard();
       }
+      this._needsResyncOnSubscribe = false;
       this.setupRealtime();
     } catch (err) {
       console.warn('Tablas de Finca pendientes en Supabase, utilizando datos locales:', err);
+    }
+  },
+
+  applyRealtimeMovimientoChange(payload) {
+    if (!payload || !AppState.finca) return;
+    const eventType = String(payload.eventType || (payload.new ? 'INSERT' : (payload.old ? 'DELETE' : ''))).toUpperCase();
+    if (!Array.isArray(AppState.finca.movimientos)) AppState.finca.movimientos = [];
+
+    if (eventType === 'DELETE') {
+      const oldId = payload.old && payload.old.id ? String(payload.old.id) : '';
+      if (!oldId) return;
+      AppState.finca.movimientos = AppState.finca.movimientos.filter(m => m && String(m.id) !== oldId);
+    } else {
+      const rec = payload.new;
+      if (!rec || !rec.id) return;
+      const recId = String(rec.id);
+      const nextRec = { ...rec, synced: true };
+      const idx = AppState.finca.movimientos.findIndex(m => m && String(m.id) === recId);
+      if (idx >= 0) {
+        AppState.finca.movimientos[idx] = { ...AppState.finca.movimientos[idx], ...nextRec };
+      } else {
+        AppState.finca.movimientos.unshift(nextRec);
+      }
+      AppState.finca.movimientos.sort((a, b) => {
+        const da = String(a?.fecha_movimiento || '');
+        const db = String(b?.fecha_movimiento || '');
+        if (db !== da) return db.localeCompare(da);
+        return new Date(b?.created_at || 0).getTime() - new Date(a?.created_at || 0).getTime();
+      });
+    }
+
+    this.saveToLocalStorage();
+    this.renderKPIs();
+    this.renderMovimientosTable();
+    if (AppState.activeTab === 'tab-finca-dashboard' || document.getElementById('tab-finca-dashboard')?.classList.contains('active')) {
+      this.renderDashboard();
     }
   },
 
@@ -12726,6 +13206,7 @@ const FincaManager = window.FincaManager = {
       try { AppState.supabaseClient.removeChannel(this._realtimeChannel); } catch (_) {}
       this._realtimeChannel = null;
       this._realtimeSubscribed = false;
+      this._needsResyncOnSubscribe = true;
     }
     const chState = this._realtimeChannel && this._realtimeChannel.state;
     if (this._realtimeSubscribed && this._realtimeChannel && (chState === 'joined' || chState === 'joining')) return;
@@ -12736,27 +13217,18 @@ const FincaManager = window.FincaManager = {
         .on(
           'postgres_changes',
           { event: '*', schema: 'public', table: 'finca_movimientos' },
-          async (payload) => {
-            console.log('⚡ Finca Realtime:', payload);
-            const { data } = await DB.fetchAllSupabaseRows(() =>
-              AppState.supabaseClient
-                .from('finca_movimientos')
-                .select('*')
-                .order('fecha_movimiento', { ascending: false })
-            );
-            if (data) {
-              AppState.finca.movimientos = data;
-              this.saveToLocalStorage();
-              this.renderKPIs();
-              this.renderMovimientosTable();
-              if (AppState.activeTab === 'tab-finca-dashboard' || document.getElementById('tab-finca-dashboard')?.classList.contains('active')) {
-                this.renderDashboard();
-              }
-            }
+          (payload) => {
+            this.applyRealtimeMovimientoChange(payload);
           }
         )
         .subscribe((status) => {
-          if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') {
+          if (status === 'SUBSCRIBED') {
+            if (this._needsResyncOnSubscribe) {
+              this._needsResyncOnSubscribe = false;
+              this.loadAllFromSupabase();
+            }
+          } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') {
+            this._needsResyncOnSubscribe = true;
             this._realtimeSubscribed = false;
             if (this._realtimeChannel && AppState.supabaseClient && typeof AppState.supabaseClient.removeChannel === 'function') {
               try { AppState.supabaseClient.removeChannel(this._realtimeChannel); } catch (_) {}
@@ -16183,6 +16655,8 @@ const AsistenciaManager = {
         });
         merged.sort((a, b) => new Date(b.timestamp_iso || 0) - new Date(a.timestamp_iso || 0));
         AppState.asistencia.registros = merged;
+        this._hasLoadedFromCloud = true;
+        this._needsResyncOnSubscribe = false;
         this.saveToLocalStorage();
         this.renderTodayTable();
         this.renderDashboard();
@@ -16194,24 +16668,63 @@ const AsistenciaManager = {
     }
   },
 
+  applyRealtimeChange(payload) {
+    if (!payload || !AppState.asistencia) return;
+    const eventType = String(payload.eventType || (payload.new ? 'INSERT' : (payload.old ? 'DELETE' : ''))).toUpperCase();
+    if (!Array.isArray(AppState.asistencia.registros)) AppState.asistencia.registros = [];
+
+    if (eventType === 'DELETE') {
+      const oldId = payload.old && payload.old.id ? String(payload.old.id) : '';
+      if (!oldId) {
+        this.loadFromSupabase();
+        return;
+      }
+      AppState.asistencia.registros = AppState.asistencia.registros.filter(r => r && String(r.id) !== oldId);
+    } else {
+      const rec = payload.new;
+      if (!rec || !rec.id) {
+        this.loadFromSupabase();
+        return;
+      }
+      const recId = String(rec.id);
+      const idx = AppState.asistencia.registros.findIndex(r => r && String(r.id) === recId);
+      if (idx >= 0) {
+        AppState.asistencia.registros[idx] = { ...AppState.asistencia.registros[idx], ...rec };
+      } else {
+        AppState.asistencia.registros.unshift(rec);
+      }
+      AppState.asistencia.registros.sort((a, b) => new Date(b?.timestamp_iso || 0) - new Date(a?.timestamp_iso || 0));
+    }
+
+    this.saveToLocalStorage();
+    this.renderTodayTable();
+    this.renderDashboard();
+    this.updateBadge();
+  },
+
   setupRealtime(forceReset = false) {
     if (!AppState.supabaseClient || !AppState.supabaseConnected) return;
     if (forceReset && this._realtimeSub && typeof AppState.supabaseClient.removeChannel === 'function') {
       try { AppState.supabaseClient.removeChannel(this._realtimeSub); } catch (_) {}
       this._realtimeSub = null;
+      this._needsResyncOnSubscribe = true;
     }
     const chState = this._realtimeSub && this._realtimeSub.state;
     if (this._realtimeSub && (chState === 'joined' || chState === 'joining')) return;
     try {
       this._realtimeSub = AppState.supabaseClient
         .channel('asistencia-personal-changes')
-        .on('postgres_changes', { event: '*', schema: 'public', table: 'asistencia_personal' }, () => {
-          this.loadFromSupabase();
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'asistencia_personal' }, (payload) => {
+          this.applyRealtimeChange(payload);
         })
         .subscribe((status) => {
           if (status === 'SUBSCRIBED') {
-            this.loadFromSupabase();
+            if (!this._hasLoadedFromCloud || this._needsResyncOnSubscribe) {
+              this._needsResyncOnSubscribe = false;
+              this.loadFromSupabase();
+            }
           } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') {
+            this._needsResyncOnSubscribe = true;
             if (this._realtimeSub && AppState.supabaseClient && typeof AppState.supabaseClient.removeChannel === 'function') {
               try { AppState.supabaseClient.removeChannel(this._realtimeSub); } catch (_) {}
             }

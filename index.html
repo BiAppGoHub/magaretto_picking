@@ -27,7 +27,7 @@
     (function() {
       try {
         const isSecureOrLocal = window.location.protocol === 'https:' || window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
-        const TARGET_VERSION = 'v3.50.0';
+        const TARGET_VERSION = 'v3.51.0';
         if (localStorage.getItem('magaretto_ui_version') !== TARGET_VERSION) {
           localStorage.setItem('magaretto_ui_version', TARGET_VERSION);
           localStorage.setItem('magaretto_theme', 'dark');
@@ -5557,7 +5557,7 @@
   <div class="toast-container" id="toastContainer"></div>
 
   <!-- Script de la Aplicación -->
-  <script src="labels.js?v=1.0.21"></script>
-  <script src="app.js?v=3.48.0"></script>
+  <script src="labels.js?v=1.0.22"></script>
+  <script src="app.js?v=3.49.0"></script>
 </body>
 </html>
