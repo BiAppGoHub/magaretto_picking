@@ -297,7 +297,7 @@ const DEFAULT_BARCODE_SCHEMA = {
     correlativo: 4
   },
   validateCalibre: true,
-  correlativoDupScope: 'dia', // 'dia' | 'historico' | 'ms_only'
+  correlativoDupScope: 'historico', // Bloqueo obligatorio por empacador en todo el histórico
   legacyFallback: true
 };
 
@@ -405,9 +405,7 @@ const PickingCatalogConfig = window.PickingCatalogConfig = {
           correlativo: Math.max(0, Math.min(8, isNaN(parseInt(rawLens.correlativo, 10)) ? 4 : parseInt(rawLens.correlativo, 10)))
         },
         validateCalibre: cfg.schema.validateCalibre !== false,
-        correlativoDupScope: ['dia', 'historico', 'ms_only'].includes(cfg.schema.correlativoDupScope)
-          ? cfg.schema.correlativoDupScope
-          : 'dia',
+        correlativoDupScope: 'historico',
         legacyFallback: cfg.schema.legacyFallback !== false
       };
     }
@@ -612,7 +610,10 @@ const PickingCatalogConfig = window.PickingCatalogConfig = {
   _sessionCorrGuard: new Map(),
 
   _buildCorrelativoKey(rec) {
-    if (!rec || rec.es_prueba) return null;
+    if (!rec || rec.es_prueba || rec.duplicado_historico_previo) return null;
+    if (rec.fecha_dia && String(rec.fecha_dia).slice(0, 10) >= '2099-01-01') return null;
+    const origen = String(rec.origen_dispositivo || '').trim().toLowerCase();
+    if (origen.startsWith('manual')) return null;
     const calCode = String(rec.codigo_calidad || '').trim().toUpperCase();
     const calName = String(rec.nombre_calidad || '').toLowerCase();
     const boxName = String(rec.nombre_tipo_caja || '').toLowerCase();
@@ -687,9 +688,6 @@ const PickingCatalogConfig = window.PickingCatalogConfig = {
   },
 
   findDuplicateCorrelativo(empCode, correlativo) {
-    const scope = this.schema.correlativoDupScope || 'dia';
-    if (scope === 'ms_only') return null;
-
     const normEmp = String(empCode || '').replace(/\D/g, '').padStart(4, '0');
     const normCorr = String(correlativo || '').trim().toUpperCase();
     if (!normEmp || !normCorr) return null;
@@ -708,10 +706,7 @@ const PickingCatalogConfig = window.PickingCatalogConfig = {
       return directToday;
     }
 
-    if (scope === 'historico') {
-      return this._histCorrIndex.get(key) || null;
-    }
-    return null;
+    return this._histCorrIndex.get(key) || null;
   },
 
   getSampleBarcode() {
@@ -738,7 +733,7 @@ const PickingCatalogConfig = window.PickingCatalogConfig = {
     setVal('cfgSegLenEmpacador', L.empacador);
     setVal('cfgSegLenCorrelativo', L.correlativo);
     setVal('cfgBarcodeOrderPreset', this.schema.order.join(','));
-    setVal('cfgCorrelativoDupScope', this.schema.correlativoDupScope || 'dia');
+    setVal('cfgCorrelativoDupScope', 'historico');
 
     const chkValCal = document.getElementById('cfgValidateCalibre');
     if (chkValCal) chkValCal.checked = this.schema.validateCalibre !== false;
@@ -876,7 +871,7 @@ const PickingCatalogConfig = window.PickingCatalogConfig = {
     const lenCalibre = Math.max(0, Math.min(4, parseInt(document.getElementById('cfgSegLenCalibre')?.value, 10) ?? 2));
     const lenEmp = Math.max(1, Math.min(6, parseInt(document.getElementById('cfgSegLenEmpacador')?.value, 10) || 4));
     const lenCorr = Math.max(0, Math.min(8, parseInt(document.getElementById('cfgSegLenCorrelativo')?.value, 10) ?? 4));
-    const dupScope = document.getElementById('cfgCorrelativoDupScope')?.value || 'dia';
+    const dupScope = 'historico';
     const validateCalibre = document.getElementById('cfgValidateCalibre')?.checked !== false;
     const legacyFallback = document.getElementById('cfgLegacyBarcodeFallback')?.checked !== false;
 
@@ -6882,7 +6877,7 @@ class DatabaseEngine {
       const { data, error } = await this.fetchAllSupabaseRows(() =>
         AppState.supabaseClient
           .from('registros_cajas')
-          .select('id, empleado_id, codigo_empleado_extraido, codigo_barra_leido, empleado_nombre_snapshot, fecha_dia, fecha_hora, numero_correlativo, codigo_calidad, nombre_calidad, nombre_tipo_caja, productor_id, productor_nombre')
+          .select('id, empleado_id, codigo_empleado_extraido, codigo_barra_leido, empleado_nombre_snapshot, fecha_dia, fecha_hora, numero_correlativo, codigo_calidad, nombre_calidad, nombre_tipo_caja, origen_dispositivo, duplicado_historico_previo, productor_id, productor_nombre')
           .order('fecha_hora', { ascending: false })
       );
 
@@ -7049,13 +7044,18 @@ async function handleBarcodeScanned(barcode, options = {}) {
   }
 
   // NIVEL 1: Bloqueo inmediato y sincrónico en memoria compartido entre todos los escáneres (independiente de fecha)
-  // Se agrega el ID único de la caja antes de cualquier operación asincrónica y se libera siempre en finally.
+  // Se bloquea por código de caja completo y también por (empacador, correlativo) antes de cualquier await.
   const todayDia = getLocalDateString(currentDate);
+  const parsed = parseVeteBarcode(cleanCode);
   const boxLockKey = cleanCode;
-  if (!options.ignoreDuplicate && IN_FLIGHT_PICKING_BOX_IDS.has(boxLockKey)) {
+  const corrLockKey = (!APP_CONFIG.MODO_PRUEBA && !options.ignoreDuplicate && parsed.empCode && parsed.correlativo)
+    ? `corr__${String(parsed.empCode).replace(/\D/g, '').padStart(4, '0')}__${String(parsed.correlativo).trim().toUpperCase()}`
+    : null;
+  if (!options.ignoreDuplicate && (IN_FLIGHT_PICKING_BOX_IDS.has(boxLockKey) || (corrLockKey && IN_FLIGHT_PICKING_BOX_IDS.has(corrLockKey)))) {
     return { status: 'ignored_in_flight', boxId: cleanCode };
   }
   IN_FLIGHT_PICKING_BOX_IDS.add(boxLockKey);
+  if (corrLockKey) IN_FLIGHT_PICKING_BOX_IDS.add(corrLockKey);
 
   try {
     // Resolver Zona de Marcado (Zona 1/2/3), Escáner y Clave Anti-Duplicado
@@ -7074,8 +7074,7 @@ async function handleBarcodeScanned(barcode, options = {}) {
     // Si el modal de alerta previa estaba en pantalla, descartarlo
     dismissDuplicateAlertModal();
 
-    // 1. PARSEAR ESTRUCTURA CONFIGURABLE (Por defecto: [1d Calidad][2d Calibre][4d Empacador][4d Correlativo])
-    const parsed = parseVeteBarcode(cleanCode);
+    // 1. PARSEAR ESTRUCTURA CONFIGURABLE (ya parseada en `parsed` arriba)
 
     // 2. FILTRO ANTI-DUPLICADO POR REBOTE DE SENSORES EN MILISEGUNDOS (IGNORAR SILENCIOSAMENTE)
     const configuredTolMs = (typeof APP_CONFIG.TOLERANCIA_DUPLICADO_MS === 'number' && !isNaN(APP_CONFIG.TOLERANCIA_DUPLICADO_MS) && APP_CONFIG.TOLERANCIA_DUPLICADO_MS >= 0)
@@ -7360,6 +7359,7 @@ async function handleBarcodeScanned(barcode, options = {}) {
     };
   } finally {
     IN_FLIGHT_PICKING_BOX_IDS.delete(boxLockKey);
+    if (corrLockKey) IN_FLIGHT_PICKING_BOX_IDS.delete(corrLockKey);
   }
 }
 
@@ -17841,12 +17841,9 @@ const BoxHistoryManager = {
         }
 
         if (this.filters.calibre) {
-          if (this.filters.calibre === 'SIN_CALIBRE') {
-            query = query.or('calibre.is.null,calibre.eq.,calibre.eq.00');
-          } else {
-            const variants = this.getCalibreVariantsForFilter(this.filters.calibre);
-            if (variants.length > 0) query = query.in('calibre', variants);
-          }
+          // La tabla registros_cajas no posee columna física calibre; resolver desde el código en memoria
+          this.loadLocalFallback(targetPage);
+          return;
         }
 
         if (this.filters.envase) {
@@ -17918,10 +17915,12 @@ const BoxHistoryManager = {
       if (this.filters.dateFrom && dia < this.filters.dateFrom) return false;
       if (this.filters.dateTo && dia > this.filters.dateTo) return false;
       if (qualCodes && !qualCodes.has(String(r.codigo_calidad || '').toUpperCase())) return false;
+      const det = typeof PickingCatalogConfig !== 'undefined' ? PickingCatalogConfig.extractRecordDetails(r) : null;
+      const recCal = String(r.calibre || det?.calibreCode || '').trim().toUpperCase();
       if (this.filters.calibre === 'SIN_CALIBRE') {
-        if (r.calibre && r.calibre !== '00') return false;
+        if (recCal && recCal !== '00') return false;
       } else if (calVariants) {
-        if (!calVariants.has(String(r.calibre || '').trim().toUpperCase())) return false;
+        if (!calVariants.has(recCal)) return false;
       }
       if (this.filters.envase) {
         const envTxt = `${r.nombre_tipo_caja || ''} ${r.codigo_tipo_caja || ''}`.toLowerCase();
@@ -19740,7 +19739,10 @@ function initializeApp() {
       }
 
       modalManual.classList.remove('open');
-      showToast(`Colocadas ${count} cajas manualmente en ${zoneMeta.name} para ${emp.nombre_completo}.`, 'success');
+      const corrReminder = reason === 'correccion'
+        ? ' Recordá eliminar del Historial la lectura errónea si la caja ya había sido escaneada.'
+        : '';
+      showToast(`Colocadas ${count} cajas manualmente en ${zoneMeta.name} para ${emp.nombre_completo}.${corrReminder}`, reason === 'correccion' ? 'info' : 'success');
     });
   }
 

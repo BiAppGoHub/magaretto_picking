@@ -27,7 +27,7 @@
     (function() {
       try {
         const isSecureOrLocal = window.location.protocol === 'https:' || window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
-        const TARGET_VERSION = 'v3.53.0';
+        const TARGET_VERSION = 'v3.54.0';
         window.__MAGARETTO_VERSION__ = TARGET_VERSION;
         if (localStorage.getItem('magaretto_ui_version') !== TARGET_VERSION) {
           localStorage.setItem('magaretto_ui_version', TARGET_VERSION);
@@ -489,7 +489,7 @@
 
         <!-- Versión Opcional -->
         <div class="sidebar-version">
-          <span id="sidebarAppVersion">v3.53.0</span>
+          <span id="sidebarAppVersion">v3.54.0</span>
         </div>
         <script>
           (function() {
@@ -2827,10 +2827,8 @@
 
                   <div class="form-group" style="margin-bottom:0;">
                     <label class="form-label" for="cfgCorrelativoDupScope">Control de Correlativo Duplicado</label>
-                    <select id="cfgCorrelativoDupScope" class="form-control">
-                      <option value="dia" selected>Bloquear por Empacador en la Jornada (Hoy)</option>
-                      <option value="historico">Bloquear por Empacador en Todo el Histórico</option>
-                      <option value="ms_only">Solo Anti-Rebote (Milisegundos)</option>
+                    <select id="cfgCorrelativoDupScope" class="form-control" disabled title="Control histórico permanente activado en cliente y base de datos">
+                      <option value="historico" selected>Bloquear por Empacador en Todo el Histórico (Obligatorio)</option>
                     </select>
                   </div>
                 </div>
@@ -5567,6 +5565,6 @@
 
   <!-- Script de la Aplicación -->
   <script src="labels.js?v=1.0.22"></script>
-  <script src="app.js?v=3.50.0"></script>
+  <script src="app.js?v=3.51.0"></script>
 </body>
 </html>
