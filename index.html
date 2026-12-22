@@ -27,7 +27,7 @@
     (function() {
       try {
         const isSecureOrLocal = window.location.protocol === 'https:' || window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
-        const TARGET_VERSION = 'v3.54.0';
+        const TARGET_VERSION = 'v3.55.0';
         window.__MAGARETTO_VERSION__ = TARGET_VERSION;
         if (localStorage.getItem('magaretto_ui_version') !== TARGET_VERSION) {
           localStorage.setItem('magaretto_ui_version', TARGET_VERSION);
@@ -105,7 +105,7 @@
   </script>
 
   <!-- Custom Styles -->
-  <link rel="stylesheet" href="styles.css?v=3.44.0">
+  <link rel="stylesheet" href="styles.css?v=3.45.0">
 
   <!-- Estilos embebidos de máxima prioridad: Filtros de Dashboard Finca en una sola línea horizontal -->
   <style id="dash-finca-filters-inline-style">
@@ -325,6 +325,15 @@
               <span class="nav-tab-badge" id="navProductoresBadge">0</span>
             </span>
           </button>
+          <button class="nav-tab" data-tab="tab-stock-cargas" data-roles="Administrador,Admin Escáneres,Ejecutivo,RRHH" role="tab" title="Stock en Galpón y Cargas de Camión">
+            <span class="nav-tab-main">
+              <i class="fa-solid fa-boxes-packing"></i>
+              <span class="nav-tab-label">Stock y Cargas</span>
+            </span>
+            <span class="nav-tab-side">
+              <span class="nav-tab-badge" id="navStockGalponBadge">0</span>
+            </span>
+          </button>
         </div>
 
         <div class="sidebar-group" data-sidebar-group="analisis">
@@ -489,7 +498,7 @@
 
         <!-- Versión Opcional -->
         <div class="sidebar-version">
-          <span id="sidebarAppVersion">v3.54.0</span>
+          <span id="sidebarAppVersion">v3.55.0</span>
         </div>
         <script>
           (function() {
@@ -1989,6 +1998,149 @@
         </div>
 
         <!-- ====================================================================
+             TAB 2D: MÓDULO DE STOCK EN GALPÓN Y CARGAS DE CAMIÓN
+             ==================================================================== -->
+        <div class="tab-content" id="tab-stock-cargas" style="display:none;">
+          <div class="section-actions-bar">
+            <div class="section-title-group">
+              <div class="card-icon-badge"><i class="fa-solid fa-boxes-packing"></i></div>
+              <div>
+                <span class="section-heading-text">Stock en Galpón y Cargas de Camión</span>
+                <div style="font-size:0.78rem; color:var(--text-muted);">Control en vivo de cajas empaquetadas menos cajas cargadas en camiones</div>
+              </div>
+            </div>
+
+            <div class="section-controls-group">
+              <label style="display:inline-flex; align-items:center; gap:6px; font-size:0.8rem; color:var(--text-secondary);">
+                <span>Desde:</span>
+                <input type="date" id="stockStartDateInput" class="form-control" style="width:auto; min-width:145px; padding:0.38rem 0.55rem;" value="2026-12-14">
+              </label>
+              <input type="file" id="stockExcelFileInput" accept=".xlsx,.xls,.csv" style="display:none;">
+              <button type="button" class="btn-secondary" id="btnStockImportExcel" title="Importar cargas previas desde Excel (columnas Fecha, Carga N°, Productor, Calidad, Calibre, Cajas)">
+                <i class="fa-solid fa-file-import"></i> Importar Excel
+              </button>
+              <button type="button" class="btn-secondary" id="btnStockExportExcel" title="Exportar resumen de stock en galpón y cargas a Excel">
+                <i class="fa-solid fa-file-excel"></i> Exportar Excel
+              </button>
+              <button type="button" class="btn-primary" id="btnNewStockCarga">
+                <i class="fa-solid fa-truck-loading"></i> Nueva Carga de Camión
+              </button>
+            </div>
+          </div>
+
+          <!-- KPIs Resumen -->
+          <div class="stock-kpi-grid">
+            <div class="stock-kpi-card">
+              <span class="stock-kpi-label">Empacado Total (Sistema)</span>
+              <strong class="stock-kpi-val" id="stockKpiPacked">0</strong>
+              <span class="stock-kpi-sub" id="stockKpiPackedSub">Sin descartes</span>
+            </div>
+            <div class="stock-kpi-card">
+              <span class="stock-kpi-label">Cargado en Camiones</span>
+              <strong class="stock-kpi-val stock-kpi-loaded" id="stockKpiLoaded">0</strong>
+              <span class="stock-kpi-sub" id="stockKpiTrucksCount">0 cargas registradas</span>
+            </div>
+            <div class="stock-kpi-card stock-kpi-highlight">
+              <span class="stock-kpi-label">Queda en Galpón (Disponible)</span>
+              <strong class="stock-kpi-val stock-kpi-remaining" id="stockKpiInGalpon">0</strong>
+              <span class="stock-kpi-sub">Empacado menos cargado</span>
+            </div>
+            <div class="stock-kpi-card">
+              <span class="stock-kpi-label">Última Carga</span>
+              <strong class="stock-kpi-val stock-kpi-sm" id="stockKpiLastLoad">-</strong>
+              <span class="stock-kpi-sub" id="stockKpiLastLoadMeta">Sin cargas aún</span>
+            </div>
+          </div>
+
+          <!-- Sub-pestañas -->
+          <div class="finca-subtabs-bar" role="tablist" style="margin: 1rem 0;">
+            <button type="button" class="finca-subtab-btn active" id="stockTabInventory" role="tab" aria-selected="true">
+              <i class="fa-solid fa-warehouse"></i> Lo que queda en Galpón
+            </button>
+            <button type="button" class="finca-subtab-btn" id="stockTabLoads" role="tab" aria-selected="false">
+              <i class="fa-solid fa-truck"></i> Cargas de Camión
+            </button>
+          </div>
+
+          <!-- PANEL 1: STOCK EN GALPÓN -->
+          <div id="stockPanelInventory">
+            <div class="stock-quality-bar" id="stockQualitySummaryBar"></div>
+
+            <div class="stock-filters-bar">
+              <div class="search-input-wrapper" style="flex:1; min-width:210px;">
+                <i class="fa-solid fa-magnifying-glass search-icon"></i>
+                <input type="text" id="stockSearchInput" class="search-input" placeholder="Buscar productor, calidad o calibre...">
+              </div>
+              <select id="stockFilterProducer" class="filter-select" aria-label="Filtrar por productor">
+                <option value="">Todos los productores</option>
+              </select>
+              <select id="stockFilterQuality" class="filter-select" aria-label="Filtrar por calidad">
+                <option value="">Todas las calidades</option>
+              </select>
+              <select id="stockFilterCalibre" class="filter-select" aria-label="Filtrar por calibre">
+                <option value="">Todos los calibres</option>
+              </select>
+              <label style="display:inline-flex; align-items:center; gap:6px; font-size:0.82rem; color:var(--text-secondary); cursor:pointer;">
+                <input type="checkbox" id="stockHideZeroToggle" class="ui-checkbox">
+                <span>Ocultar en 0</span>
+              </label>
+            </div>
+
+            <div class="table-responsive">
+              <table class="data-table" id="stockInventoryTable">
+                <thead>
+                  <tr>
+                    <th>Productor</th>
+                    <th>Calidad</th>
+                    <th>Calibre</th>
+                    <th class="text-right">Empacado</th>
+                    <th class="text-right">Cargado</th>
+                    <th class="text-right">En Galpón</th>
+                    <th>Estado</th>
+                  </tr>
+                </thead>
+                <tbody id="stockInventoryTableBody">
+                  <tr><td colspan="7" class="box-history-empty-cell">Calculando stock en galpón...</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <!-- PANEL 2: HISTORIAL DE CARGAS DE CAMIÓN -->
+          <div id="stockPanelLoads" style="display:none;">
+            <div class="stock-filters-bar">
+              <div class="search-input-wrapper" style="flex:1; min-width:220px;">
+                <i class="fa-solid fa-magnifying-glass search-icon"></i>
+                <input type="text" id="stockLoadsSearchInput" class="search-input" placeholder="Buscar por N° carga, remito, destino o productor...">
+              </div>
+              <select id="stockLoadsFilterProducer" class="filter-select" aria-label="Filtrar cargas por productor">
+                <option value="">Todos los productores</option>
+              </select>
+            </div>
+
+            <div class="table-responsive">
+              <table class="data-table" id="stockLoadsTable">
+                <thead>
+                  <tr>
+                    <th>Carga N°</th>
+                    <th>Fecha</th>
+                    <th>Tipo</th>
+                    <th>Remito</th>
+                    <th>Destino / Cliente</th>
+                    <th>Detalle (Productores / Calidades)</th>
+                    <th class="text-right">Total Cajas</th>
+                    <th class="text-right">Acciones</th>
+                  </tr>
+                </thead>
+                <tbody id="stockLoadsTableBody">
+                  <tr><td colspan="8" class="box-history-empty-cell">Sin cargas registradas.</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <!-- ====================================================================
              TAB 2B: GENERADOR Y DISEÑADOR DE ETIQUETAS TÉRMICAS (SCH-TEC)
              ==================================================================== -->
         <div class="tab-content" id="tab-labels">
@@ -2639,6 +2791,149 @@
             </table>
           </div>
 
+        </div>
+
+        <!-- ====================================================================
+             TAB 2D: MÓDULO DE STOCK EN GALPÓN Y CARGAS DE CAMIÓN
+             ==================================================================== -->
+        <div class="tab-content" id="tab-stock-cargas" style="display:none;">
+          <div class="section-actions-bar">
+            <div class="section-title-group">
+              <div class="card-icon-badge"><i class="fa-solid fa-boxes-packing"></i></div>
+              <div>
+                <span class="section-heading-text">Stock en Galpón y Cargas de Camión</span>
+                <div style="font-size:0.78rem; color:var(--text-muted);">Control en vivo de cajas empaquetadas menos cajas cargadas en camiones</div>
+              </div>
+            </div>
+
+            <div class="section-controls-group">
+              <label style="display:inline-flex; align-items:center; gap:6px; font-size:0.8rem; color:var(--text-secondary);">
+                <span>Desde:</span>
+                <input type="date" id="stockStartDateInput" class="form-control" style="width:auto; min-width:145px; padding:0.38rem 0.55rem;" value="2026-12-14">
+              </label>
+              <input type="file" id="stockExcelFileInput" accept=".xlsx,.xls,.csv" style="display:none;">
+              <button type="button" class="btn-secondary" id="btnStockImportExcel" title="Importar cargas previas desde Excel (columnas Fecha, Carga N°, Productor, Calidad, Calibre, Cajas)">
+                <i class="fa-solid fa-file-import"></i> Importar Excel
+              </button>
+              <button type="button" class="btn-secondary" id="btnStockExportExcel" title="Exportar resumen de stock en galpón y cargas a Excel">
+                <i class="fa-solid fa-file-excel"></i> Exportar Excel
+              </button>
+              <button type="button" class="btn-primary" id="btnNewStockCarga">
+                <i class="fa-solid fa-truck-loading"></i> Nueva Carga de Camión
+              </button>
+            </div>
+          </div>
+
+          <!-- KPIs Resumen -->
+          <div class="stock-kpi-grid">
+            <div class="stock-kpi-card">
+              <span class="stock-kpi-label">Empacado Total (Sistema)</span>
+              <strong class="stock-kpi-val" id="stockKpiPacked">0</strong>
+              <span class="stock-kpi-sub" id="stockKpiPackedSub">Sin descartes</span>
+            </div>
+            <div class="stock-kpi-card">
+              <span class="stock-kpi-label">Cargado en Camiones</span>
+              <strong class="stock-kpi-val stock-kpi-loaded" id="stockKpiLoaded">0</strong>
+              <span class="stock-kpi-sub" id="stockKpiTrucksCount">0 cargas registradas</span>
+            </div>
+            <div class="stock-kpi-card stock-kpi-highlight">
+              <span class="stock-kpi-label">Queda en Galpón (Disponible)</span>
+              <strong class="stock-kpi-val stock-kpi-remaining" id="stockKpiInGalpon">0</strong>
+              <span class="stock-kpi-sub">Empacado menos cargado</span>
+            </div>
+            <div class="stock-kpi-card">
+              <span class="stock-kpi-label">Última Carga</span>
+              <strong class="stock-kpi-val stock-kpi-sm" id="stockKpiLastLoad">-</strong>
+              <span class="stock-kpi-sub" id="stockKpiLastLoadMeta">Sin cargas aún</span>
+            </div>
+          </div>
+
+          <!-- Sub-pestañas -->
+          <div class="finca-subtabs-bar" role="tablist" style="margin: 1rem 0;">
+            <button type="button" class="finca-subtab-btn active" id="stockTabInventory" role="tab" aria-selected="true">
+              <i class="fa-solid fa-warehouse"></i> Lo que queda en Galpón
+            </button>
+            <button type="button" class="finca-subtab-btn" id="stockTabLoads" role="tab" aria-selected="false">
+              <i class="fa-solid fa-truck"></i> Cargas de Camión
+            </button>
+          </div>
+
+          <!-- PANEL 1: STOCK EN GALPÓN -->
+          <div id="stockPanelInventory">
+            <div class="stock-quality-bar" id="stockQualitySummaryBar"></div>
+
+            <div class="stock-filters-bar">
+              <div class="search-input-wrapper" style="flex:1; min-width:210px;">
+                <i class="fa-solid fa-magnifying-glass search-icon"></i>
+                <input type="text" id="stockSearchInput" class="search-input" placeholder="Buscar productor, calidad o calibre...">
+              </div>
+              <select id="stockFilterProducer" class="filter-select" aria-label="Filtrar por productor">
+                <option value="">Todos los productores</option>
+              </select>
+              <select id="stockFilterQuality" class="filter-select" aria-label="Filtrar por calidad">
+                <option value="">Todas las calidades</option>
+              </select>
+              <select id="stockFilterCalibre" class="filter-select" aria-label="Filtrar por calibre">
+                <option value="">Todos los calibres</option>
+              </select>
+              <label style="display:inline-flex; align-items:center; gap:6px; font-size:0.82rem; color:var(--text-secondary); cursor:pointer;">
+                <input type="checkbox" id="stockHideZeroToggle" class="ui-checkbox">
+                <span>Ocultar en 0</span>
+              </label>
+            </div>
+
+            <div class="table-responsive">
+              <table class="data-table" id="stockInventoryTable">
+                <thead>
+                  <tr>
+                    <th>Productor</th>
+                    <th>Calidad</th>
+                    <th>Calibre</th>
+                    <th class="text-right">Empacado</th>
+                    <th class="text-right">Cargado</th>
+                    <th class="text-right">En Galpón</th>
+                    <th>Estado</th>
+                  </tr>
+                </thead>
+                <tbody id="stockInventoryTableBody">
+                  <tr><td colspan="7" class="box-history-empty-cell">Calculando stock en galpón...</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <!-- PANEL 2: HISTORIAL DE CARGAS DE CAMIÓN -->
+          <div id="stockPanelLoads" style="display:none;">
+            <div class="stock-filters-bar">
+              <div class="search-input-wrapper" style="flex:1; min-width:220px;">
+                <i class="fa-solid fa-magnifying-glass search-icon"></i>
+                <input type="text" id="stockLoadsSearchInput" class="search-input" placeholder="Buscar por N° carga, remito, destino o productor...">
+              </div>
+              <select id="stockLoadsFilterProducer" class="filter-select" aria-label="Filtrar cargas por productor">
+                <option value="">Todos los productores</option>
+              </select>
+            </div>
+
+            <div class="table-responsive">
+              <table class="data-table" id="stockLoadsTable">
+                <thead>
+                  <tr>
+                    <th>Carga N°</th>
+                    <th>Fecha</th>
+                    <th>Tipo</th>
+                    <th>Remito</th>
+                    <th>Destino / Cliente</th>
+                    <th>Detalle (Productores / Calidades)</th>
+                    <th class="text-right">Total Cajas</th>
+                    <th class="text-right">Acciones</th>
+                  </tr>
+                </thead>
+                <tbody id="stockLoadsTableBody">
+                  <tr><td colspan="8" class="box-history-empty-cell">Sin cargas registradas.</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
         </div>
 
         <!-- ====================================================================
@@ -3636,6 +3931,149 @@
             </table>
           </div>
 
+        </div>
+
+        <!-- ====================================================================
+             TAB 2D: MÓDULO DE STOCK EN GALPÓN Y CARGAS DE CAMIÓN
+             ==================================================================== -->
+        <div class="tab-content" id="tab-stock-cargas" style="display:none;">
+          <div class="section-actions-bar">
+            <div class="section-title-group">
+              <div class="card-icon-badge"><i class="fa-solid fa-boxes-packing"></i></div>
+              <div>
+                <span class="section-heading-text">Stock en Galpón y Cargas de Camión</span>
+                <div style="font-size:0.78rem; color:var(--text-muted);">Control en vivo de cajas empaquetadas menos cajas cargadas en camiones</div>
+              </div>
+            </div>
+
+            <div class="section-controls-group">
+              <label style="display:inline-flex; align-items:center; gap:6px; font-size:0.8rem; color:var(--text-secondary);">
+                <span>Desde:</span>
+                <input type="date" id="stockStartDateInput" class="form-control" style="width:auto; min-width:145px; padding:0.38rem 0.55rem;" value="2026-12-14">
+              </label>
+              <input type="file" id="stockExcelFileInput" accept=".xlsx,.xls,.csv" style="display:none;">
+              <button type="button" class="btn-secondary" id="btnStockImportExcel" title="Importar cargas previas desde Excel (columnas Fecha, Carga N°, Productor, Calidad, Calibre, Cajas)">
+                <i class="fa-solid fa-file-import"></i> Importar Excel
+              </button>
+              <button type="button" class="btn-secondary" id="btnStockExportExcel" title="Exportar resumen de stock en galpón y cargas a Excel">
+                <i class="fa-solid fa-file-excel"></i> Exportar Excel
+              </button>
+              <button type="button" class="btn-primary" id="btnNewStockCarga">
+                <i class="fa-solid fa-truck-loading"></i> Nueva Carga de Camión
+              </button>
+            </div>
+          </div>
+
+          <!-- KPIs Resumen -->
+          <div class="stock-kpi-grid">
+            <div class="stock-kpi-card">
+              <span class="stock-kpi-label">Empacado Total (Sistema)</span>
+              <strong class="stock-kpi-val" id="stockKpiPacked">0</strong>
+              <span class="stock-kpi-sub" id="stockKpiPackedSub">Sin descartes</span>
+            </div>
+            <div class="stock-kpi-card">
+              <span class="stock-kpi-label">Cargado en Camiones</span>
+              <strong class="stock-kpi-val stock-kpi-loaded" id="stockKpiLoaded">0</strong>
+              <span class="stock-kpi-sub" id="stockKpiTrucksCount">0 cargas registradas</span>
+            </div>
+            <div class="stock-kpi-card stock-kpi-highlight">
+              <span class="stock-kpi-label">Queda en Galpón (Disponible)</span>
+              <strong class="stock-kpi-val stock-kpi-remaining" id="stockKpiInGalpon">0</strong>
+              <span class="stock-kpi-sub">Empacado menos cargado</span>
+            </div>
+            <div class="stock-kpi-card">
+              <span class="stock-kpi-label">Última Carga</span>
+              <strong class="stock-kpi-val stock-kpi-sm" id="stockKpiLastLoad">-</strong>
+              <span class="stock-kpi-sub" id="stockKpiLastLoadMeta">Sin cargas aún</span>
+            </div>
+          </div>
+
+          <!-- Sub-pestañas -->
+          <div class="finca-subtabs-bar" role="tablist" style="margin: 1rem 0;">
+            <button type="button" class="finca-subtab-btn active" id="stockTabInventory" role="tab" aria-selected="true">
+              <i class="fa-solid fa-warehouse"></i> Lo que queda en Galpón
+            </button>
+            <button type="button" class="finca-subtab-btn" id="stockTabLoads" role="tab" aria-selected="false">
+              <i class="fa-solid fa-truck"></i> Cargas de Camión
+            </button>
+          </div>
+
+          <!-- PANEL 1: STOCK EN GALPÓN -->
+          <div id="stockPanelInventory">
+            <div class="stock-quality-bar" id="stockQualitySummaryBar"></div>
+
+            <div class="stock-filters-bar">
+              <div class="search-input-wrapper" style="flex:1; min-width:210px;">
+                <i class="fa-solid fa-magnifying-glass search-icon"></i>
+                <input type="text" id="stockSearchInput" class="search-input" placeholder="Buscar productor, calidad o calibre...">
+              </div>
+              <select id="stockFilterProducer" class="filter-select" aria-label="Filtrar por productor">
+                <option value="">Todos los productores</option>
+              </select>
+              <select id="stockFilterQuality" class="filter-select" aria-label="Filtrar por calidad">
+                <option value="">Todas las calidades</option>
+              </select>
+              <select id="stockFilterCalibre" class="filter-select" aria-label="Filtrar por calibre">
+                <option value="">Todos los calibres</option>
+              </select>
+              <label style="display:inline-flex; align-items:center; gap:6px; font-size:0.82rem; color:var(--text-secondary); cursor:pointer;">
+                <input type="checkbox" id="stockHideZeroToggle" class="ui-checkbox">
+                <span>Ocultar en 0</span>
+              </label>
+            </div>
+
+            <div class="table-responsive">
+              <table class="data-table" id="stockInventoryTable">
+                <thead>
+                  <tr>
+                    <th>Productor</th>
+                    <th>Calidad</th>
+                    <th>Calibre</th>
+                    <th class="text-right">Empacado</th>
+                    <th class="text-right">Cargado</th>
+                    <th class="text-right">En Galpón</th>
+                    <th>Estado</th>
+                  </tr>
+                </thead>
+                <tbody id="stockInventoryTableBody">
+                  <tr><td colspan="7" class="box-history-empty-cell">Calculando stock en galpón...</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <!-- PANEL 2: HISTORIAL DE CARGAS DE CAMIÓN -->
+          <div id="stockPanelLoads" style="display:none;">
+            <div class="stock-filters-bar">
+              <div class="search-input-wrapper" style="flex:1; min-width:220px;">
+                <i class="fa-solid fa-magnifying-glass search-icon"></i>
+                <input type="text" id="stockLoadsSearchInput" class="search-input" placeholder="Buscar por N° carga, remito, destino o productor...">
+              </div>
+              <select id="stockLoadsFilterProducer" class="filter-select" aria-label="Filtrar cargas por productor">
+                <option value="">Todos los productores</option>
+              </select>
+            </div>
+
+            <div class="table-responsive">
+              <table class="data-table" id="stockLoadsTable">
+                <thead>
+                  <tr>
+                    <th>Carga N°</th>
+                    <th>Fecha</th>
+                    <th>Tipo</th>
+                    <th>Remito</th>
+                    <th>Destino / Cliente</th>
+                    <th>Detalle (Productores / Calidades)</th>
+                    <th class="text-right">Total Cajas</th>
+                    <th class="text-right">Acciones</th>
+                  </tr>
+                </thead>
+                <tbody id="stockLoadsTableBody">
+                  <tr><td colspan="8" class="box-history-empty-cell">Sin cargas registradas.</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
         </div>
 
         <!-- ====================================================================
@@ -5532,6 +5970,123 @@
   </div>
 
   <!-- ========================================================================
+       MODAL: NUEVA / EDITAR CARGA DE CAMIÓN O AJUSTE DE STOCK
+       ======================================================================== -->
+  <div class="modal-backdrop" id="modalStockCarga" role="dialog" aria-modal="true">
+    <div class="modal-card modal-card-wide" style="max-width: 880px; max-height: 92vh; overflow-y: auto;">
+      <div class="modal-header">
+        <h3 class="modal-title-group">
+          <span class="card-icon-badge"><i class="fa-solid fa-truck-loading"></i></span>
+          <span id="stockCargaModalTitle">Nueva Carga de Camión</span>
+        </h3>
+        <button type="button" class="btn-close-modal" aria-label="Cerrar modal" onclick="StockGalponManager.closeCargaModal()">&times;</button>
+      </div>
+      <div class="modal-body" style="display:flex; flex-direction:column; gap:1rem;">
+        <div class="stock-modal-grid">
+          <div class="form-group">
+            <label class="form-label" for="stockCargaType">Tipo de Registro</label>
+            <select id="stockCargaType" class="form-control">
+              <option value="carga">Carga de Camión (Despacho)</option>
+              <option value="ajuste">Ajuste / Saldo Inicial</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="stockCargaNumero">Carga N°</label>
+            <input type="text" id="stockCargaNumero" class="form-control" placeholder="Ej: 7" required>
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="stockCargaFecha">Fecha de Carga</label>
+            <input type="date" id="stockCargaFecha" class="form-control" required>
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="stockCargaRemito">N° Remito (Opcional)</label>
+            <input type="text" id="stockCargaRemito" class="form-control" placeholder="Ej: R-0001">
+          </div>
+        </div>
+
+        <div class="stock-modal-grid-2">
+          <div class="form-group">
+            <label class="form-label" for="stockCargaDestino">Destino / Cliente</label>
+            <input type="text" id="stockCargaDestino" class="form-control" list="stockDestinosList" placeholder="Ej: Mercado Central / Cliente...">
+            <datalist id="stockDestinosList"></datalist>
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="stockCargaObservaciones">Observaciones (Opcional)</label>
+            <input type="text" id="stockCargaObservaciones" class="form-control" placeholder="Patente, chofer o notas de carga...">
+          </div>
+        </div>
+
+        <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:0.5rem;">
+          <strong style="font-size:0.9rem; color:var(--text-primary);">Detalle de Cajas Cargadas</strong>
+          <button type="button" class="btn-secondary" id="btnAddStockCargaItem" style="padding:0.38rem 0.75rem; font-size:0.82rem;">
+            <i class="fa-solid fa-plus"></i> Agregar fila
+          </button>
+        </div>
+
+        <div class="table-responsive">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Productor</th>
+                <th>Calidad</th>
+                <th>Calibre</th>
+                <th class="text-right">En Galpón</th>
+                <th style="width:130px;">Cajas</th>
+                <th class="text-right" style="width:52px;"></th>
+              </tr>
+            </thead>
+            <tbody id="stockCargaItemsBody"></tbody>
+          </table>
+        </div>
+
+        <div class="stock-modal-total-bar">
+          <span>Total en esta carga:</span>
+          <strong id="stockCargaTotalBoxes" style="font-family:var(--font-mono); font-size:1.15rem; color:var(--accent-primary);">0 cajas</strong>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn-secondary" onclick="StockGalponManager.closeCargaModal()">Cancelar</button>
+        <button type="button" class="btn-primary" id="btnSaveStockCarga"><i class="fa-solid fa-floppy-disk"></i> Guardar Carga</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ========================================================================
+       MODAL: DETALLE DE CARGA DE CAMIÓN
+       ======================================================================== -->
+  <div class="modal-backdrop" id="modalStockCargaDetail" role="dialog" aria-modal="true">
+    <div class="modal-card modal-card-wide" style="max-width: 760px; max-height: 90vh; overflow-y: auto;">
+      <div class="modal-header">
+        <h3 class="modal-title-group">
+          <span class="card-icon-badge"><i class="fa-solid fa-truck"></i></span>
+          <span id="stockDetailModalTitle">Detalle de Carga</span>
+        </h3>
+        <button type="button" class="btn-close-modal" aria-label="Cerrar modal" onclick="StockGalponManager.closeDetailModal()">&times;</button>
+      </div>
+      <div class="modal-body" style="display:flex; flex-direction:column; gap:0.9rem;">
+        <div id="stockDetailMeta" class="producer-preview-profile"></div>
+        <div class="table-responsive">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Productor</th>
+                <th>Calidad</th>
+                <th>Calibre</th>
+                <th class="text-right">Cajas</th>
+              </tr>
+            </thead>
+            <tbody id="stockDetailItemsBody"></tbody>
+          </table>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn-secondary" id="btnStockDetailEdit"><i class="fa-solid fa-pen-to-square"></i> Editar Carga</button>
+        <button type="button" class="btn-primary" onclick="StockGalponManager.closeDetailModal()">Cerrar</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ========================================================================
        PALETA DE BÚSQUEDA RÁPIDA (⌘K / Ctrl+K)
        ======================================================================== -->
   <div class="search-palette-overlay" id="searchPaletteModal" style="display:none;" role="dialog" aria-modal="true" aria-label="Búsqueda rápida">
@@ -5565,6 +6120,6 @@
 
   <!-- Script de la Aplicación -->
   <script src="labels.js?v=1.0.22"></script>
-  <script src="app.js?v=3.51.0"></script>
+  <script src="app.js?v=3.52.0"></script>
 </body>
 </html>

@@ -5333,7 +5333,11 @@ class DatabaseEngine {
       if (typeof window !== 'undefined' && window.FincaManager) {
         await window.FincaManager.loadAllFromSupabase();
       }
+      if (typeof StockGalponManager !== 'undefined') {
+        await StockGalponManager.loadFromSupabase();
+      }
       if (typeof ProducerModule !== 'undefined') ProducerModule.renderAll();
+      if (typeof StockGalponManager !== 'undefined') StockGalponManager.renderAll();
       this._needsResyncOnSubscribe = false;
       this.setupRealtimeSubscriptions();
       this.startSyncWorker();
@@ -6297,6 +6301,13 @@ class DatabaseEngine {
       if (AppState.activeTab === 'tab-productores' && typeof ProducerModule !== 'undefined') {
         ProducerModule.renderTable();
       }
+      if (typeof StockGalponManager !== 'undefined') {
+        if (AppState.activeTab === 'tab-stock-cargas') {
+          StockGalponManager.renderAll();
+        } else {
+          StockGalponManager.updateSidebarBadge();
+        }
+      }
       if (AppState.activeTab === 'tab-waste' && typeof DescarteManager !== 'undefined' && typeof DescarteManager.renderTable === 'function') {
         DescarteManager.renderTable();
       }
@@ -6675,6 +6686,8 @@ class DatabaseEngine {
               MultiZoneScannerManager.handleRemoteUpdate(payload.new.nombre_empresa);
             } else if (typeof OperativeParamsConfig !== 'undefined' && payload.new && payload.new.id === OperativeParamsConfig.CLOUD_DOC_ID) {
               OperativeParamsConfig.handleRemoteUpdate(payload.new.nombre_empresa);
+            } else if (typeof StockGalponManager !== 'undefined' && payload.new && payload.new.id === StockGalponManager.CLOUD_DOC_ID) {
+              StockGalponManager.handleRemoteUpdate(payload.new.nombre_empresa);
             }
           }
         )
@@ -6756,6 +6769,7 @@ class DatabaseEngine {
               if (typeof ProducerModule !== 'undefined') ProducerModule.loadActiveFromSupabase();
               if (typeof OperativeParamsConfig !== 'undefined') OperativeParamsConfig.loadFromSupabase();
               if (typeof MultiZoneScannerManager !== 'undefined') MultiZoneScannerManager.loadFromSupabase();
+              if (typeof StockGalponManager !== 'undefined') StockGalponManager.loadFromSupabase();
               if (typeof ObservedScansManager !== 'undefined') {
                 ObservedScansManager.loadFromSupabase({ silent: true });
               }
@@ -6855,6 +6869,13 @@ class DatabaseEngine {
         if (AppState.activeTab === 'tab-productores' && typeof ProducerModule !== 'undefined') {
           ProducerModule.renderTable();
         }
+        if (typeof StockGalponManager !== 'undefined') {
+          if (AppState.activeTab === 'tab-stock-cargas') {
+            StockGalponManager.renderAll();
+          } else {
+            StockGalponManager.updateSidebarBadge();
+          }
+        }
 
         if (typeof DescarteManager !== 'undefined' && typeof DescarteManager.renderTable === 'function') {
           DescarteManager.renderTable();
@@ -6877,7 +6898,7 @@ class DatabaseEngine {
       const { data, error } = await this.fetchAllSupabaseRows(() =>
         AppState.supabaseClient
           .from('registros_cajas')
-          .select('id, empleado_id, codigo_empleado_extraido, codigo_barra_leido, empleado_nombre_snapshot, fecha_dia, fecha_hora, numero_correlativo, codigo_calidad, nombre_calidad, nombre_tipo_caja, origen_dispositivo, duplicado_historico_previo, productor_id, productor_nombre')
+          .select('id, empleado_id, codigo_empleado_extraido, codigo_barra_leido, empleado_nombre_snapshot, fecha_dia, fecha_hora, numero_correlativo, codigo_calidad, nombre_calidad, nombre_tipo_caja, origen_dispositivo, duplicado_historico_previo, productor_id, productor_nombre, es_prueba')
           .order('fecha_hora', { ascending: false })
       );
 
@@ -9329,6 +9350,7 @@ function switchTab(targetTabId) {
     'tab-box-history': { title: 'Historial de Cajas', subtitle: 'Listado paginado de cajas registradas con filtros y eliminación (solo administradores)' },
     'tab-observed': { title: 'Lecturas Observadas', subtitle: 'Lecturas rechazadas resguardadas en Supabase para revisar y reprocesar desde cualquier PC' },
     'tab-productores': { title: 'Productores', subtitle: 'Registro de productores, razón social y previsualización del historial de empaquetados' },
+    'tab-stock-cargas': { title: 'Stock en Galpón y Cargas', subtitle: 'Control en vivo de cajas empaquetadas menos cajas cargadas en camiones' },
     'tab-dashboard': { title: 'Tablero / Dashboard', subtitle: 'Métricas generales, avances y gráficos de empaque' },
     'tab-employees': { title: 'Padrón de Personal', subtitle: 'Gestión de empacadores y tarifas personalizadas' },
     'tab-labels': { title: 'Etiquetas y Códigos de Barra', subtitle: 'Diseño de etiquetas térmicas por variantes e impresión SCH-TEC' },
@@ -9373,6 +9395,8 @@ function switchTab(targetTabId) {
     if (typeof ObservedScansManager !== 'undefined') ObservedScansManager.onTabActivated();
   } else if (targetTabId === 'tab-productores') {
     if (typeof ProducerModule !== 'undefined') ProducerModule.renderAll();
+  } else if (targetTabId === 'tab-stock-cargas') {
+    if (typeof StockGalponManager !== 'undefined') StockGalponManager.renderAll();
   } else if (targetTabId === 'tab-dashboard') {
     DashboardManager.renderView();
   } else if (targetTabId === 'tab-payroll') {
@@ -12709,6 +12733,28 @@ const SearchPaletteManager = window.SearchPaletteManager = {
           if (typeof FincaManager !== 'undefined') FincaManager.openProductorModal(null);
         }
       });
+    }
+    const stockBtn = document.querySelector('.nav-tab[data-tab="tab-stock-cargas"]');
+    if (stockBtn && stockBtn.style.display !== 'none') {
+      entries.push({
+        title: 'Ver Stock en Galpón',
+        meta: 'Stock y Cargas',
+        icon: 'fa-solid fa-warehouse',
+        action: () => {
+          switchTab('tab-stock-cargas');
+        }
+      });
+      if (role !== 'Ejecutivo') {
+        entries.push({
+          title: 'Nueva Carga de Camión',
+          meta: 'Stock y Cargas',
+          icon: 'fa-solid fa-truck-loading',
+          action: () => {
+            switchTab('tab-stock-cargas');
+            if (typeof StockGalponManager !== 'undefined') StockGalponManager.openCargaModal(null);
+          }
+        });
+      }
     }
 
     // 3. Empacadores activos
@@ -19373,6 +19419,1516 @@ const ProducerModule = {
 window.ProducerModule = ProducerModule;
 
 // ==============================================================================
+// MÓDULO DE STOCK EN GALPÓN Y CARGAS DE CAMIÓN (MAGARETTO)
+// ==============================================================================
+const StockGalponManager = {
+  CLOUD_DOC_ID: 'stock_cargas_v1',
+  STORAGE_KEY: 'magaretto_stock_cargas_v1',
+  DEFAULT_START_DATE: '2026-12-14',
+
+  data: {
+    startDate: '2026-12-14',
+    cargas: [],
+    updatedAt: null
+  },
+
+  subTab: 'inventory',
+  editingCargaId: null,
+  detailCargaId: null,
+  draftItems: [],
+  _isSaving: false,
+  _pendingSave: false,
+  _bound: false,
+  _lastInventorySnapshot: null,
+
+  init() {
+    this.loadFromLocalStorage();
+    this.bindEvents();
+    this.renderAll();
+  },
+
+  normalizeText(val) {
+    return String(val || '')
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toUpperCase()
+      .replace(/[^A-Z0-9\s]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+  },
+
+  levenshtein(a, b) {
+    const s = String(a || '');
+    const t = String(b || '');
+    if (s === t) return 0;
+    if (!s.length) return t.length;
+    if (!t.length) return s.length;
+    const dp = Array.from({ length: s.length + 1 }, () => new Array(t.length + 1).fill(0));
+    for (let i = 0; i <= s.length; i++) dp[i][0] = i;
+    for (let j = 0; j <= t.length; j++) dp[0][j] = j;
+    for (let i = 1; i <= s.length; i++) {
+      for (let j = 1; j <= t.length; j++) {
+        const cost = s[i - 1] === t[j - 1] ? 0 : 1;
+        dp[i][j] = Math.min(dp[i - 1][j] + 1, dp[i][j - 1] + 1, dp[i - 1][j - 1] + cost);
+      }
+    }
+    return dp[s.length][t.length];
+  },
+
+  createId(prefix = 'carga') {
+    if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+      return `${prefix}_${crypto.randomUUID()}`;
+    }
+    return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+  },
+
+  getCatalogProducers() {
+    const prods = (typeof AppState !== 'undefined' && AppState.finca && Array.isArray(AppState.finca.productores))
+      ? AppState.finca.productores
+      : [];
+    return prods.filter(Boolean).map(p => {
+      const razon = String(p.razon_social || '').trim();
+      const nombre = String(p.nombre || '').trim();
+      const pila = String(p.nombre_pila || '').trim();
+      const apellido = String(p.apellido || '').trim();
+      const label = razon || nombre || [pila, apellido].filter(Boolean).join(' ') || 'Sin Nombre';
+      const variants = [razon, nombre, pila, apellido, [pila, apellido].filter(Boolean).join(' ')]
+        .map(v => this.normalizeText(v))
+        .filter(Boolean);
+      return {
+        key: String(p.id || `NAME:${this.normalizeText(label)}`),
+        id: p.id ? String(p.id) : '',
+        label,
+        activo: p.activo !== false,
+        variants: Array.from(new Set(variants))
+      };
+    });
+  },
+
+  resolveProducer(rawId, rawName) {
+    const catalog = this.getCatalogProducers();
+    const idStr = String(rawId || '').trim();
+    if (idStr) {
+      const byId = catalog.find(p => p.id === idStr || p.key === idStr);
+      if (byId) return { key: byId.key, id: byId.id, label: byId.label };
+    }
+
+    const norm = this.normalizeText(rawName);
+    if (!norm || norm === 'SIN PRODUCTOR' || norm === 'S P' || norm === 'NINGUNO' || norm === 'NO ASIGNADO') {
+      return { key: 'SIN_PRODUCTOR', id: '', label: 'Sin Productor' };
+    }
+
+    // Coincidencia exacta por razón social, nombre o apellido
+    for (const p of catalog) {
+      if (p.variants.includes(norm)) {
+        return { key: p.key, id: p.id, label: p.label };
+      }
+    }
+
+    // Coincidencia por tokens o tolerancia tipográfica (ej: SGOBA -> FINCA SGOBBA)
+    const inputTokens = norm.split(' ').filter(t => t.length >= 3);
+    let bestMatch = null;
+    let bestScore = Infinity;
+    for (const p of catalog) {
+      for (const variant of p.variants) {
+        if (variant.includes(norm) || norm.includes(variant)) {
+          return { key: p.key, id: p.id, label: p.label };
+        }
+        const varTokens = variant.split(' ').filter(t => t.length >= 3);
+        for (const it of inputTokens) {
+          for (const vt of varTokens) {
+            const dist = this.levenshtein(it, vt);
+            if (dist <= 1 && dist < bestScore && Math.min(it.length, vt.length) >= 4) {
+              bestScore = dist;
+              bestMatch = p;
+            }
+          }
+        }
+      }
+    }
+    if (bestMatch) {
+      return { key: bestMatch.key, id: bestMatch.id, label: bestMatch.label };
+    }
+
+    return {
+      key: `NAME:${norm}`,
+      id: '',
+      label: String(rawName || norm).trim()
+    };
+  },
+
+  resolveQuality(rawQuality) {
+    const cleanRaw = String(rawQuality || '').trim();
+    const norm = this.normalizeText(cleanRaw);
+
+    if (typeof PickingCatalogConfig !== 'undefined') {
+      const direct = PickingCatalogConfig.getQualityByCode(cleanRaw, true);
+      if (direct) {
+        return {
+          code: String(direct.code).trim().toUpperCase(),
+          label: String(direct.name || direct.shortName || `Calidad ${direct.code}`).trim()
+        };
+      }
+      const catalogQ = (PickingCatalogConfig.qualities || []).find(q => {
+        const qn = this.normalizeText(q.name);
+        const qs = this.normalizeText(q.shortName);
+        return qn === norm || qs === norm || q.code === norm;
+      });
+      if (catalogQ) {
+        return {
+          code: String(catalogQ.code).trim().toUpperCase(),
+          label: String(catalogQ.name || catalogQ.shortName).trim()
+        };
+      }
+    }
+
+    if (!norm || norm === 'SIN CALIDAD') return { code: '1', label: 'Categoría 1' };
+    if (norm.includes('PRIMERA') || norm === '1' || norm === 'CAT 1' || norm === 'CATEGORIA 1' || norm.includes('PRIM')) {
+      return this.resolveQuality('1');
+    }
+    if (norm.includes('SEGUNDA') || norm === '2' || norm === 'CAT 2' || norm === 'CATEGORIA 2' || norm.includes('SEG')) {
+      return this.resolveQuality('2');
+    }
+    if (norm.includes('ARANITA') || norm.includes('ARANADITA') || norm === '3' || norm === 'CAT 3' || norm === 'CATEGORIA 3' || norm.includes('ARAN')) {
+      return this.resolveQuality('3');
+    }
+    if (norm.includes('INDUSTRIA') || norm === '4' || norm === 'CAT 4' || norm === 'CATEGORIA 4' || norm === 'IND') {
+      return this.resolveQuality('4');
+    }
+    return { code: norm || '1', label: cleanRaw || norm || 'Categoría 1' };
+  },
+
+  resolveCalibre(rawCalibre) {
+    const clean = String(rawCalibre || '').trim();
+    const norm = this.normalizeText(clean);
+    if (!norm || norm === 'SC' || norm === 'S C' || norm === 'SIN CALIBRE' || norm === '0' || norm === '00' || norm === 'NA' || norm === 'N A') {
+      return { code: 'SC', label: 'Sin Calibre' };
+    }
+
+    const numMatch = norm.match(/\d+/);
+    if (numMatch) {
+      const n = parseInt(numMatch[0], 10);
+      if (n <= 0) return { code: 'SC', label: 'Sin Calibre' };
+      const padded = String(n).padStart(2, '0');
+      if (typeof PickingCatalogConfig !== 'undefined') {
+        const calObj = PickingCatalogConfig.getCalibreByCode(padded) || PickingCatalogConfig.getCalibreByCode(String(n));
+        if (calObj) {
+          return { code: String(calObj.code).trim().toUpperCase(), label: String(calObj.label || `Calibre ${n}`).trim() };
+        }
+      }
+      return { code: padded, label: `Calibre ${n}` };
+    }
+
+    if (typeof PickingCatalogConfig !== 'undefined') {
+      const calObj = PickingCatalogConfig.getCalibreByCode(clean);
+      if (calObj) {
+        return { code: String(calObj.code).trim().toUpperCase(), label: String(calObj.label || clean).trim() };
+      }
+    }
+    return { code: norm, label: clean };
+  },
+
+  normalizeCargaRecord(raw) {
+    if (!raw || typeof raw !== 'object') return null;
+    const tipo = raw.tipo === 'ajuste' ? 'ajuste' : 'carga';
+    const numero = String(raw.numero || '').trim() || '1';
+    const fecha = this.normalizeDateStr(raw.fecha) || (typeof getLocalDateString === 'function' ? getLocalDateString(new Date()) : new Date().toISOString().slice(0, 10));
+    const itemsRaw = Array.isArray(raw.items) ? raw.items : [];
+    const items = itemsRaw
+      .filter(it => it && Number(it.cantidad) !== 0)
+      .map(it => {
+        const prod = this.resolveProducer(it.productorId || it.productorKey, it.productorLabel || it.productorNombre || it.productor);
+        const qual = this.resolveQuality(it.calidadCode || it.calidadLabel || it.calidad);
+        const cal = this.resolveCalibre(it.calibreCode || it.calibreLabel || it.calibre);
+        const qtyNum = parseInt(it.cantidad, 10) || 0;
+        return {
+          productorKey: prod.key,
+          productorId: prod.id,
+          productorLabel: prod.label,
+          calidadCode: qual.code,
+          calidadLabel: qual.label,
+          calibreCode: cal.code,
+          calibreLabel: cal.label,
+          cantidad: qtyNum
+        };
+      })
+      .filter(it => it.cantidad !== 0);
+
+    return {
+      id: String(raw.id || this.createId(tipo)),
+      tipo,
+      numero,
+      fecha,
+      remito: String(raw.remito || '').trim(),
+      destino: String(raw.destino || '').trim(),
+      observaciones: String(raw.observaciones || '').trim(),
+      items,
+      createdBy: String(raw.createdBy || '').trim(),
+      createdAt: raw.createdAt || new Date().toISOString(),
+      updatedAt: raw.updatedAt || new Date().toISOString()
+    };
+  },
+
+  normalizeDateStr(val) {
+    if (!val) return '';
+    if (val instanceof Date && !isNaN(val.getTime())) {
+      return typeof getLocalDateString === 'function' ? getLocalDateString(val) : val.toISOString().slice(0, 10);
+    }
+    if (typeof val === 'number' && val > 20000 && val < 80000) {
+      const utcDays = Math.floor(val - 25569);
+      const dt = new Date(utcDays * 86400 * 1000);
+      return dt.toISOString().slice(0, 10);
+    }
+    const str = String(val).trim();
+    if (/^\d{4}-\d{2}-\d{2}$/.test(str)) return str;
+    const dmy = str.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{2,4})$/);
+    if (dmy) {
+      const d = dmy[1].padStart(2, '0');
+      const m = dmy[2].padStart(2, '0');
+      let y = dmy[3];
+      if (y.length === 2) y = `20${y}`;
+      return `${y}-${m}-${d}`;
+    }
+    const d = new Date(str);
+    if (!isNaN(d.getTime())) return d.toISOString().slice(0, 10);
+    return '';
+  },
+
+  loadFromLocalStorage() {
+    try {
+      const raw = localStorage.getItem(this.STORAGE_KEY);
+      if (raw) {
+        this.applyRemoteObject(JSON.parse(raw), { persistLocal: false });
+      }
+    } catch (e) {
+      console.warn('Error leyendo stock/cargas desde localStorage:', e);
+    }
+  },
+
+  saveToLocalStorage() {
+    try {
+      localStorage.setItem(this.STORAGE_KEY, JSON.stringify(this.data));
+    } catch (e) {
+      console.warn('Error guardando stock/cargas en localStorage:', e);
+    }
+  },
+
+  applyRemoteObject(obj, { persistLocal = true } = {}) {
+    if (!obj || typeof obj !== 'object') return;
+    const startDate = this.normalizeDateStr(obj.startDate) || this.DEFAULT_START_DATE;
+    const rawCargas = Array.isArray(obj.cargas) ? obj.cargas : [];
+    const normalizedCargas = rawCargas.map(c => this.normalizeCargaRecord(c)).filter(Boolean);
+    this.data = {
+      startDate,
+      cargas: normalizedCargas,
+      updatedAt: obj.updatedAt || new Date().toISOString()
+    };
+    if (persistLocal) this.saveToLocalStorage();
+  },
+
+  handleRemoteUpdate(rawVal) {
+    if (!rawVal) return;
+    try {
+      const parsed = typeof rawVal === 'string' ? JSON.parse(rawVal) : rawVal;
+      this.applyRemoteObject(parsed, { persistLocal: true });
+      this.renderAll();
+    } catch (e) {
+      console.warn('Error procesando actualización remota de stock/cargas:', e);
+    }
+  },
+
+  async loadFromSupabase() {
+    if (!AppState.supabaseClient || !AppState.supabaseConnected) return false;
+    try {
+      const { data, error } = await AppState.supabaseClient
+        .from('configuracion')
+        .select('id, nombre_empresa')
+        .eq('id', this.CLOUD_DOC_ID)
+        .maybeSingle();
+
+      if (!error && data && data.nombre_empresa) {
+        this.handleRemoteUpdate(data.nombre_empresa);
+        return true;
+      }
+      return false;
+    } catch (e) {
+      console.warn('Error leyendo stock/cargas desde Supabase:', e);
+      return false;
+    }
+  },
+
+  async saveToSupabase() {
+    this.data.updatedAt = new Date().toISOString();
+    this.saveToLocalStorage();
+
+    if (!AppState.supabaseClient || !AppState.supabaseConnected) return false;
+    if (this._isSaving) {
+      this._pendingSave = true;
+      return false;
+    }
+    this._isSaving = true;
+    try {
+      const payloadStr = JSON.stringify(this.data);
+      const { error } = await AppState.supabaseClient
+        .from('configuracion')
+        .upsert({
+          id: this.CLOUD_DOC_ID,
+          nombre_empresa: payloadStr,
+          updated_at: this.data.updatedAt
+        });
+      if (error) {
+        console.warn('Error guardando stock/cargas en Supabase:', error);
+        return false;
+      }
+      return true;
+    } catch (e) {
+      console.warn('Excepción guardando stock/cargas en Supabase:', e);
+      return false;
+    } finally {
+      this._isSaving = false;
+      if (this._pendingSave) {
+        this._pendingSave = false;
+        this.saveToSupabase();
+      }
+    }
+  },
+
+  getCombinedPackedRecords() {
+    const startDate = this.data.startDate || this.DEFAULT_START_DATE;
+    const hist = Array.isArray(AppState.historicalScansMeta) ? AppState.historicalScansMeta : [];
+    const today = Array.isArray(AppState.todayScans) ? AppState.todayScans : [];
+    const combined = [...hist, ...today];
+    const seenIds = new Set();
+    const seenSigs = new Set();
+    const result = [];
+
+    for (const r of combined) {
+      if (!r || r.es_prueba) continue;
+      const id = r.id ? String(r.id) : '';
+      const isTempId = id.startsWith('temp_');
+      if (id && !isTempId) {
+        if (seenIds.has(id)) continue;
+        seenIds.add(id);
+      }
+      const sig = `${r.codigo_barra_leido || ''}|${r.fecha_hora || ''}`;
+      if (r.codigo_barra_leido && r.fecha_hora) {
+        if (seenSigs.has(sig)) continue;
+        seenSigs.add(sig);
+      }
+
+      const calRaw = String(r.codigo_calidad || '').trim().toUpperCase();
+      if (calRaw === 'DS' || calRaw === 'DESCARTE') continue;
+
+      let fechaDia = String(r.fecha_dia || '').trim();
+      if (!fechaDia && r.fecha_hora) {
+        const dt = new Date(r.fecha_hora);
+        if (!isNaN(dt.getTime())) {
+          fechaDia = typeof getLocalDateString === 'function' ? getLocalDateString(dt) : dt.toISOString().slice(0, 10);
+        }
+      }
+      if (fechaDia && fechaDia >= '2099-01-01') continue;
+      if (startDate && fechaDia && fechaDia < startDate) continue;
+
+      result.push(r);
+    }
+
+    return result;
+  },
+
+  computeInventory({ excludeCargaId = null } = {}) {
+    const startDate = this.data.startDate || this.DEFAULT_START_DATE;
+    const rowsMap = new Map();
+    const qualityTotals = new Map();
+
+    const ensureRow = (prod, qual, cal) => {
+      const key = `${prod.key}||${qual.code}||${cal.code}`;
+      let row = rowsMap.get(key);
+      if (!row) {
+        row = {
+          key,
+          productorKey: prod.key,
+          productorId: prod.id || '',
+          productorLabel: prod.label,
+          calidadCode: qual.code,
+          calidadLabel: qual.label,
+          calibreCode: cal.code,
+          calibreLabel: cal.label,
+          empacado: 0,
+          ajustado: 0,
+          cargado: 0,
+          enGalpon: 0
+        };
+        rowsMap.set(key, row);
+      }
+      return row;
+    };
+
+    const packedRecords = this.getCombinedPackedRecords();
+    for (const r of packedRecords) {
+      const prod = this.resolveProducer(r.productor_id, r.productor_nombre);
+      const details = (typeof PickingCatalogConfig !== 'undefined')
+        ? PickingCatalogConfig.extractRecordDetails(r)
+        : { qualityCode: r.codigo_calidad || '1', qualityName: r.nombre_calidad || 'Categoría 1', calibreCode: '' };
+      const qual = this.resolveQuality(details.qualityCode || r.codigo_calidad || r.nombre_calidad);
+      const cal = this.resolveCalibre(details.calibreCode || details.calibreLabel);
+
+      const row = ensureRow(prod, qual, cal);
+      row.empacado += 1;
+    }
+
+    let totalTrucks = 0;
+    let totalAdjustments = 0;
+    const activeCargas = (this.data.cargas || []).filter(c => {
+      if (!c || (excludeCargaId && c.id === excludeCargaId)) return false;
+      if (startDate && c.fecha && c.fecha < startDate) return false;
+      return true;
+    });
+
+    for (const c of activeCargas) {
+      if (c.tipo === 'ajuste') totalAdjustments += 1;
+      else totalTrucks += 1;
+
+      for (const it of (c.items || [])) {
+        const prod = this.resolveProducer(it.productorId || it.productorKey, it.productorLabel);
+        const qual = this.resolveQuality(it.calidadCode || it.calidadLabel);
+        const cal = this.resolveCalibre(it.calibreCode || it.calibreLabel);
+        const qty = parseInt(it.cantidad, 10) || 0;
+        if (qty === 0) continue;
+
+        const row = ensureRow(prod, qual, cal);
+        if (c.tipo === 'ajuste') {
+          row.ajustado += qty;
+        } else {
+          row.cargado += qty;
+        }
+      }
+    }
+
+    let totalPacked = 0;
+    let totalLoaded = 0;
+    let totalAdjusted = 0;
+    let totalInGalpon = 0;
+
+    const rows = Array.from(rowsMap.values()).map(row => {
+      row.enGalpon = row.empacado + row.ajustado - row.cargado;
+      totalPacked += row.empacado;
+      totalAdjusted += row.ajustado;
+      totalLoaded += row.cargado;
+      totalInGalpon += row.enGalpon;
+
+      const qKey = row.calidadCode;
+      const qAgg = qualityTotals.get(qKey) || { code: qKey, label: row.calidadLabel, empacado: 0, cargado: 0, ajustado: 0, enGalpon: 0 };
+      qAgg.empacado += row.empacado;
+      qAgg.ajustado += row.ajustado;
+      qAgg.cargado += row.cargado;
+      qAgg.enGalpon += row.enGalpon;
+      qualityTotals.set(qKey, qAgg);
+      return row;
+    });
+
+    rows.sort((a, b) => {
+      const pCmp = a.productorLabel.localeCompare(b.productorLabel, 'es');
+      if (pCmp !== 0) return pCmp;
+      const qCmp = String(a.calidadCode).localeCompare(String(b.calidadCode), 'es', { numeric: true });
+      if (qCmp !== 0) return qCmp;
+      return String(a.calibreCode).localeCompare(String(b.calibreCode), 'es', { numeric: true });
+    });
+
+    const sortedLoads = [...activeCargas]
+      .filter(c => c.tipo !== 'ajuste')
+      .sort((a, b) => {
+        const dCmp = String(b.fecha || '').localeCompare(String(a.fecha || ''));
+        if (dCmp !== 0) return dCmp;
+        return String(b.numero || '').localeCompare(String(a.numero || ''), 'es', { numeric: true });
+      });
+
+    const lastLoad = sortedLoads[0] || null;
+    const lastLoadTotal = lastLoad ? (lastLoad.items || []).reduce((acc, it) => acc + (parseInt(it.cantidad, 10) || 0), 0) : 0;
+
+    return {
+      rows,
+      qualitySummary: Array.from(qualityTotals.values()).sort((a, b) => String(a.code).localeCompare(String(b.code), 'es', { numeric: true })),
+      totalPacked,
+      totalAdjusted,
+      totalLoaded,
+      totalInGalpon,
+      totalTrucks,
+      totalAdjustments,
+      lastLoad,
+      lastLoadTotal
+    };
+  },
+
+  updateSidebarBadge(snapshot = null) {
+    const snap = snapshot || this.computeInventory();
+    const badge = document.getElementById('navStockGalponBadge');
+    if (badge) {
+      badge.textContent = Number(snap.totalInGalpon || 0).toLocaleString('es-AR');
+    }
+    return snap;
+  },
+
+  renderAll() {
+    const snap = this.computeInventory();
+    this._lastInventorySnapshot = snap;
+    this.updateSidebarBadge(snap);
+
+    const startInput = document.getElementById('stockStartDateInput');
+    if (startInput && startInput.value !== (this.data.startDate || this.DEFAULT_START_DATE)) {
+      startInput.value = this.data.startDate || this.DEFAULT_START_DATE;
+    }
+
+    const elPacked = document.getElementById('stockKpiPacked');
+    const elPackedSub = document.getElementById('stockKpiPackedSub');
+    const elLoaded = document.getElementById('stockKpiLoaded');
+    const elTrucks = document.getElementById('stockKpiTrucksCount');
+    const elGalpon = document.getElementById('stockKpiInGalpon');
+    const elLastLoad = document.getElementById('stockKpiLastLoad');
+    const elLastMeta = document.getElementById('stockKpiLastLoadMeta');
+
+    if (elPacked) elPacked.textContent = snap.totalPacked.toLocaleString('es-AR');
+    if (elPackedSub) {
+      elPackedSub.textContent = snap.totalAdjusted !== 0
+        ? `Desde ${this.formatDateAR(this.data.startDate)} · Saldo/Aj: ${snap.totalAdjusted >= 0 ? '+' : ''}${snap.totalAdjusted.toLocaleString('es-AR')}`
+        : `Desde ${this.formatDateAR(this.data.startDate)} (sin descartes)`;
+    }
+    if (elLoaded) elLoaded.textContent = snap.totalLoaded.toLocaleString('es-AR');
+    if (elTrucks) {
+      const adjStr = snap.totalAdjustments > 0 ? ` · ${snap.totalAdjustments} ajuste(s)` : '';
+      elTrucks.textContent = `${snap.totalTrucks} carga(s) registrada(s)${adjStr}`;
+    }
+    if (elGalpon) {
+      elGalpon.textContent = snap.totalInGalpon.toLocaleString('es-AR');
+      elGalpon.classList.toggle('is-negative', snap.totalInGalpon < 0);
+    }
+    if (elLastLoad) {
+      elLastLoad.textContent = snap.lastLoad
+        ? `Carga #${snap.lastLoad.numero} (${snap.lastLoadTotal.toLocaleString('es-AR')} cjs)`
+        : '-';
+    }
+    if (elLastMeta) {
+      elLastMeta.textContent = snap.lastLoad
+        ? `${this.formatDateAR(snap.lastLoad.fecha)}${snap.lastLoad.destino ? ' · ' + snap.lastLoad.destino : ''}`
+        : 'Sin cargas registradas aún';
+    }
+
+    const canWrite = !AppState.currentUser || AppState.currentUser.rol !== 'Ejecutivo';
+    const btnNew = document.getElementById('btnNewStockCarga');
+    const btnImp = document.getElementById('btnStockImportExcel');
+    if (btnNew) btnNew.style.display = canWrite ? '' : 'none';
+    if (btnImp) btnImp.style.display = canWrite ? '' : 'none';
+
+    this.populateFilterSelects(snap);
+    this.renderQualitySummaryBar(snap);
+    this.renderInventoryTable(snap);
+    this.renderLoadsTable();
+  },
+
+  formatDateAR(iso) {
+    if (!iso) return '-';
+    const m = String(iso).match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    return m ? `${m[3]}/${m[2]}/${m[1]}` : iso;
+  },
+
+  populateFilterSelects(snap) {
+    const prodMap = new Map();
+    for (const p of this.getCatalogProducers()) {
+      prodMap.set(p.key, p.label);
+    }
+    for (const r of (snap?.rows || [])) {
+      if (!prodMap.has(r.productorKey)) prodMap.set(r.productorKey, r.productorLabel);
+    }
+    const sortedProds = Array.from(prodMap.entries()).sort((a, b) => a[1].localeCompare(b[1], 'es'));
+
+    ['stockFilterProducer', 'stockLoadsFilterProducer'].forEach(selId => {
+      const sel = document.getElementById(selId);
+      if (!sel) return;
+      const prev = sel.value;
+      sel.innerHTML = `<option value="">Todos los productores</option>` +
+        sortedProds.map(([k, lbl]) => `<option value="${escapeHtml(k)}">${escapeHtml(lbl)}</option>`).join('');
+      if (prev && prodMap.has(prev)) sel.value = prev;
+    });
+
+    const qualMap = new Map();
+    if (typeof PickingCatalogConfig !== 'undefined') {
+      PickingCatalogConfig.getActiveQualities().forEach(q => qualMap.set(q.code, q.name));
+    }
+    for (const r of (snap?.rows || [])) {
+      if (!qualMap.has(r.calidadCode)) qualMap.set(r.calidadCode, r.calidadLabel);
+    }
+    const qSel = document.getElementById('stockFilterQuality');
+    if (qSel) {
+      const prevQ = qSel.value;
+      qSel.innerHTML = `<option value="">Todas las calidades</option>` +
+        Array.from(qualMap.entries())
+          .sort((a, b) => String(a[0]).localeCompare(String(b[0]), 'es', { numeric: true }))
+          .map(([c, n]) => `<option value="${escapeHtml(c)}">${escapeHtml(n)}</option>`)
+          .join('');
+      if (prevQ && qualMap.has(prevQ)) qSel.value = prevQ;
+    }
+
+    const calMap = new Map();
+    if (typeof PickingCatalogConfig !== 'undefined') {
+      PickingCatalogConfig.getActiveCalibres().forEach(c => calMap.set(c.code, c.label));
+    }
+    for (const r of (snap?.rows || [])) {
+      if (!calMap.has(r.calibreCode)) calMap.set(r.calibreCode, r.calibreLabel);
+    }
+    const cSel = document.getElementById('stockFilterCalibre');
+    if (cSel) {
+      const prevC = cSel.value;
+      cSel.innerHTML = `<option value="">Todos los calibres</option>` +
+        Array.from(calMap.entries())
+          .sort((a, b) => String(a[0]).localeCompare(String(b[0]), 'es', { numeric: true }))
+          .map(([c, l]) => `<option value="${escapeHtml(c)}">${escapeHtml(l)}</option>`)
+          .join('');
+      if (prevC && calMap.has(prevC)) cSel.value = prevC;
+    }
+  },
+
+  renderQualitySummaryBar(snap) {
+    const bar = document.getElementById('stockQualitySummaryBar');
+    if (!bar) return;
+    if (!snap || !snap.qualitySummary || snap.qualitySummary.length === 0) {
+      bar.innerHTML = '';
+      return;
+    }
+    bar.innerHTML = snap.qualitySummary.map(q => {
+      const negCls = q.enGalpon < 0 ? ' stock-neg' : '';
+      return `
+        <div class="stock-quality-pill">
+          <span class="sqp-title">${escapeHtml(q.label)}</span>
+          <strong class="sqp-val${negCls}">${q.enGalpon.toLocaleString('es-AR')} en galpón</strong>
+          <span class="sqp-sub">Emp: ${q.empacado.toLocaleString('es-AR')} · Carg: ${q.cargado.toLocaleString('es-AR')}</span>
+        </div>
+      `;
+    }).join('');
+  },
+
+  renderInventoryTable(snap = null) {
+    const tbody = document.getElementById('stockInventoryTableBody');
+    if (!tbody) return;
+    const data = snap || this._lastInventorySnapshot || this.computeInventory();
+
+    const search = this.normalizeText(document.getElementById('stockSearchInput')?.value || '');
+    const prodFilter = document.getElementById('stockFilterProducer')?.value || '';
+    const qualFilter = document.getElementById('stockFilterQuality')?.value || '';
+    const calFilter = document.getElementById('stockFilterCalibre')?.value || '';
+    const hideZero = Boolean(document.getElementById('stockHideZeroToggle')?.checked);
+
+    const filtered = data.rows.filter(r => {
+      if (prodFilter && r.productorKey !== prodFilter) return false;
+      if (qualFilter && r.calidadCode !== qualFilter) return false;
+      if (calFilter && r.calibreCode !== calFilter) return false;
+      if (hideZero && r.enGalpon === 0) return false;
+      if (search) {
+        const hay = this.normalizeText(`${r.productorLabel} ${r.calidadLabel} ${r.calibreLabel}`);
+        if (!hay.includes(search)) return false;
+      }
+      return true;
+    });
+
+    if (filtered.length === 0) {
+      tbody.innerHTML = `<tr><td colspan="7" class="box-history-empty-cell">No hay filas de stock que coincidan con el filtro actual.</td></tr>`;
+      return;
+    }
+
+    let subPacked = 0;
+    let subAdj = 0;
+    let subLoaded = 0;
+    let subGalpon = 0;
+
+    const rowsHtml = filtered.map(r => {
+      subPacked += r.empacado;
+      subAdj += r.ajustado;
+      subLoaded += r.cargado;
+      subGalpon += r.enGalpon;
+
+      let statusHtml = '<span class="badge-active">Disponible</span>';
+      let galponColor = 'var(--status-success)';
+      if (r.enGalpon === 0) {
+        statusHtml = '<span class="badge-inactive">Despachado (0)</span>';
+        galponColor = 'var(--text-muted)';
+      } else if (r.enGalpon < 0) {
+        statusHtml = '<span class="ui-badge ui-badge-danger"><i class="fa-solid fa-triangle-exclamation"></i> Excede empaque</span>';
+        galponColor = 'var(--status-error)';
+      }
+
+      const adjSub = r.ajustado !== 0
+        ? `<div style="font-size:0.7rem; color:var(--text-muted);">Aj: ${r.ajustado >= 0 ? '+' : ''}${r.ajustado}</div>`
+        : '';
+
+      return `
+        <tr>
+          <td><strong>${escapeHtml(r.productorLabel)}</strong></td>
+          <td>${escapeHtml(r.calidadLabel)}</td>
+          <td>${escapeHtml(r.calibreLabel)}</td>
+          <td class="text-right" style="font-family:var(--font-mono);">${r.empacado.toLocaleString('es-AR')}${adjSub}</td>
+          <td class="text-right" style="font-family:var(--font-mono); color:var(--text-secondary);">${r.cargado.toLocaleString('es-AR')}</td>
+          <td class="text-right" style="font-family:var(--font-mono); font-weight:800; color:${galponColor};">${r.enGalpon.toLocaleString('es-AR')}</td>
+          <td>${statusHtml}</td>
+        </tr>
+      `;
+    }).join('');
+
+    const totalRowHtml = `
+      <tr class="stock-total-row">
+        <td colspan="3"><strong>TOTAL FILTRADO (${filtered.length} combinaciones)</strong></td>
+        <td class="text-right" style="font-family:var(--font-mono); font-weight:800;">${subPacked.toLocaleString('es-AR')}${subAdj !== 0 ? ` (${subAdj >= 0 ? '+' : ''}${subAdj})` : ''}</td>
+        <td class="text-right" style="font-family:var(--font-mono); font-weight:800;">${subLoaded.toLocaleString('es-AR')}</td>
+        <td class="text-right" style="font-family:var(--font-mono); font-weight:900; color:${subGalpon < 0 ? 'var(--status-error)' : 'var(--accent-primary)'};">${subGalpon.toLocaleString('es-AR')}</td>
+        <td></td>
+      </tr>
+    `;
+
+    tbody.innerHTML = rowsHtml + totalRowHtml;
+  },
+
+  renderLoadsTable() {
+    const tbody = document.getElementById('stockLoadsTableBody');
+    if (!tbody) return;
+
+    const search = this.normalizeText(document.getElementById('stockLoadsSearchInput')?.value || '');
+    const prodFilter = document.getElementById('stockLoadsFilterProducer')?.value || '';
+    const startDate = this.data.startDate || this.DEFAULT_START_DATE;
+
+    const cargas = [...(this.data.cargas || [])]
+      .filter(c => {
+        if (startDate && c.fecha && c.fecha < startDate) return false;
+        if (prodFilter && !(c.items || []).some(it => it.productorKey === prodFilter)) return false;
+        if (search) {
+          const itemsStr = (c.items || []).map(it => `${it.productorLabel} ${it.calidadLabel} ${it.calibreLabel}`).join(' ');
+          const hay = this.normalizeText(`${c.numero} ${c.remito} ${c.destino} ${c.observaciones} ${itemsStr}`);
+          if (!hay.includes(search)) return false;
+        }
+        return true;
+      })
+      .sort((a, b) => {
+        const dCmp = String(b.fecha || '').localeCompare(String(a.fecha || ''));
+        if (dCmp !== 0) return dCmp;
+        return String(b.numero || '').localeCompare(String(a.numero || ''), 'es', { numeric: true });
+      });
+
+    if (cargas.length === 0) {
+      tbody.innerHTML = `<tr><td colspan="8" class="box-history-empty-cell">No hay cargas de camión o ajustes registrados para el período seleccionado.</td></tr>`;
+      return;
+    }
+
+    const canWrite = !AppState.currentUser || AppState.currentUser.rol !== 'Ejecutivo';
+
+    tbody.innerHTML = cargas.map(c => {
+      const totalBoxes = (c.items || []).reduce((acc, it) => acc + (parseInt(it.cantidad, 10) || 0), 0);
+      const prodNames = Array.from(new Set((c.items || []).map(it => it.productorLabel))).slice(0, 3).join(', ');
+      const extraProds = Array.from(new Set((c.items || []).map(it => it.productorLabel))).length > 3 ? '…' : '';
+      const typeBadge = c.tipo === 'ajuste'
+        ? '<span class="ui-badge ui-badge-warning">Ajuste / Saldo</span>'
+        : '<span class="ui-badge ui-badge-info">Carga Camión</span>';
+
+      const actionsHtml = canWrite
+        ? `
+          <button type="button" class="btn-secondary" style="padding:0.3rem 0.6rem; font-size:0.76rem; display:inline-flex;" onclick="StockGalponManager.openDetailModal('${escapeHtml(c.id)}')" title="Ver detalle">
+            <i class="fa-solid fa-eye"></i>
+          </button>
+          <button type="button" class="btn-action-sm btn-edit-user" onclick="StockGalponManager.openCargaModal('${escapeHtml(c.id)}')" title="Editar carga">
+            <i class="fa-solid fa-pen-to-square"></i>
+          </button>
+          <button type="button" class="btn-action-sm btn-delete-user" onclick="StockGalponManager.deleteCarga('${escapeHtml(c.id)}')" title="Eliminar carga">
+            <i class="fa-solid fa-trash-can"></i>
+          </button>
+        `
+        : `
+          <button type="button" class="btn-secondary" style="padding:0.3rem 0.6rem; font-size:0.76rem; display:inline-flex;" onclick="StockGalponManager.openDetailModal('${escapeHtml(c.id)}')" title="Ver detalle">
+            <i class="fa-solid fa-eye"></i> Ver
+          </button>
+        `;
+
+      return `
+        <tr>
+          <td style="font-family:var(--font-mono); font-weight:800; color:var(--accent-primary);">#${escapeHtml(c.numero)}</td>
+          <td style="font-family:var(--font-mono);">${escapeHtml(this.formatDateAR(c.fecha))}</td>
+          <td>${typeBadge}</td>
+          <td>${escapeHtml(c.remito || '-')}</td>
+          <td>${escapeHtml(c.destino || '-')}</td>
+          <td style="font-size:0.84rem; color:var(--text-secondary);">${escapeHtml(prodNames + extraProds)} <span style="opacity:0.75;">(${(c.items || []).length} ítems)</span></td>
+          <td class="text-right" style="font-family:var(--font-mono); font-weight:800;">${totalBoxes.toLocaleString('es-AR')}</td>
+          <td class="text-right"><div style="display:inline-flex; gap:0.35rem; justify-content:flex-end;">${actionsHtml}</div></td>
+        </tr>
+      `;
+    }).join('');
+  },
+
+  switchSubTab(tab) {
+    this.subTab = tab === 'loads' ? 'loads' : 'inventory';
+    const invBtn = document.getElementById('stockTabInventory');
+    const loadsBtn = document.getElementById('stockTabLoads');
+    const invPanel = document.getElementById('stockPanelInventory');
+    const loadsPanel = document.getElementById('stockPanelLoads');
+
+    if (invBtn) {
+      invBtn.classList.toggle('active', this.subTab === 'inventory');
+      invBtn.setAttribute('aria-selected', this.subTab === 'inventory' ? 'true' : 'false');
+    }
+    if (loadsBtn) {
+      loadsBtn.classList.toggle('active', this.subTab === 'loads');
+      loadsBtn.setAttribute('aria-selected', this.subTab === 'loads' ? 'true' : 'false');
+    }
+    if (invPanel) invPanel.style.display = this.subTab === 'inventory' ? '' : 'none';
+    if (loadsPanel) loadsPanel.style.display = this.subTab === 'loads' ? '' : 'none';
+  },
+
+  populateDestinosDatalist() {
+    const dl = document.getElementById('stockDestinosList');
+    if (!dl) return;
+    const set = new Set();
+    if (AppState.finca && Array.isArray(AppState.finca.destinos)) {
+      AppState.finca.destinos.forEach(d => {
+        if (d && d.nombre && d.activo !== false) set.add(String(d.nombre).trim());
+      });
+    }
+    (this.data.cargas || []).forEach(c => {
+      if (c && c.destino) set.add(String(c.destino).trim());
+    });
+    dl.innerHTML = Array.from(set).sort((a, b) => a.localeCompare(b, 'es')).map(d => `<option value="${escapeHtml(d)}">`).join('');
+  },
+
+  suggestNextCargaNumero() {
+    let maxN = 0;
+    for (const c of (this.data.cargas || [])) {
+      if (!c || c.tipo === 'ajuste') continue;
+      const m = String(c.numero || '').match(/\d+/);
+      if (m) maxN = Math.max(maxN, parseInt(m[0], 10) || 0);
+    }
+    return String(maxN + 1);
+  },
+
+  openCargaModal(cargaId = null) {
+    this.editingCargaId = cargaId || null;
+    this.populateDestinosDatalist();
+
+    const modal = document.getElementById('modalStockCarga');
+    const titleEl = document.getElementById('stockCargaModalTitle');
+    const typeEl = document.getElementById('stockCargaType');
+    const numEl = document.getElementById('stockCargaNumero');
+    const fechaEl = document.getElementById('stockCargaFecha');
+    const remitoEl = document.getElementById('stockCargaRemito');
+    const destinoEl = document.getElementById('stockCargaDestino');
+    const obsEl = document.getElementById('stockCargaObservaciones');
+
+    const todayStr = typeof getLocalDateString === 'function' ? getLocalDateString(new Date()) : new Date().toISOString().slice(0, 10);
+
+    if (cargaId) {
+      const existing = (this.data.cargas || []).find(c => c.id === cargaId);
+      if (existing) {
+        if (titleEl) titleEl.textContent = existing.tipo === 'ajuste' ? `Editar Ajuste #${existing.numero}` : `Editar Carga #${existing.numero}`;
+        if (typeEl) typeEl.value = existing.tipo;
+        if (numEl) numEl.value = existing.numero;
+        if (fechaEl) fechaEl.value = existing.fecha || todayStr;
+        if (remitoEl) remitoEl.value = existing.remito || '';
+        if (destinoEl) destinoEl.value = existing.destino || '';
+        if (obsEl) obsEl.value = existing.observaciones || '';
+        this.draftItems = (existing.items || []).map(it => ({ ...it }));
+      }
+    } else {
+      if (titleEl) titleEl.textContent = 'Nueva Carga de Camión';
+      if (typeEl) typeEl.value = 'carga';
+      if (numEl) numEl.value = this.suggestNextCargaNumero();
+      if (fechaEl) fechaEl.value = todayStr;
+      if (remitoEl) remitoEl.value = '';
+      if (destinoEl) destinoEl.value = '';
+      if (obsEl) obsEl.value = '';
+      this.draftItems = [this.createDefaultDraftItem()];
+    }
+
+    if (this.draftItems.length === 0) this.draftItems = [this.createDefaultDraftItem()];
+    this.renderDraftItems();
+    if (modal) modal.classList.add('open');
+  },
+
+  closeCargaModal() {
+    document.getElementById('modalStockCarga')?.classList.remove('open');
+    this.editingCargaId = null;
+    this.draftItems = [];
+  },
+
+  createDefaultDraftItem() {
+    const prods = this.getCatalogProducers();
+    const activeProd = (typeof ProducerModule !== 'undefined' && ProducerModule.getActiveProducer) ? ProducerModule.getActiveProducer() : null;
+    const defaultProd = activeProd
+      ? this.resolveProducer(activeProd.id, activeProd.razon_social || activeProd.nombre)
+      : (prods[0] ? { key: prods[0].key, id: prods[0].id, label: prods[0].label } : { key: 'SIN_PRODUCTOR', id: '', label: 'Sin Productor' });
+    const quals = (typeof PickingCatalogConfig !== 'undefined') ? PickingCatalogConfig.getActiveQualities() : [{ code: '1', name: 'Categoría 1' }];
+    const cals = (typeof PickingCatalogConfig !== 'undefined') ? PickingCatalogConfig.getActiveCalibres() : [{ code: '03', label: 'Calibre 3' }];
+    const q = quals[0] || { code: '1', name: 'Categoría 1' };
+    const c = cals[0] || { code: 'SC', label: 'Sin Calibre' };
+    return {
+      productorKey: defaultProd.key,
+      productorId: defaultProd.id,
+      productorLabel: defaultProd.label,
+      calidadCode: q.code,
+      calidadLabel: q.name,
+      calibreCode: c.code,
+      calibreLabel: c.label,
+      cantidad: ''
+    };
+  },
+
+  addDraftItem() {
+    const last = this.draftItems[this.draftItems.length - 1];
+    const next = last ? { ...last, cantidad: '' } : this.createDefaultDraftItem();
+    this.draftItems.push(next);
+    this.renderDraftItems();
+  },
+
+  removeDraftItem(idx) {
+    if (this.draftItems.length <= 1) {
+      this.draftItems[0].cantidad = '';
+    } else {
+      this.draftItems.splice(idx, 1);
+    }
+    this.renderDraftItems();
+  },
+
+  getAvailableForItem(item, preSnap) {
+    const snap = preSnap || this.computeInventory({ excludeCargaId: this.editingCargaId });
+    const key = `${item.productorKey}||${item.calidadCode}||${item.calibreCode}`;
+    const found = (snap.rows || []).find(r => r.key === key);
+    return found ? found.enGalpon : 0;
+  },
+
+  renderDraftItems() {
+    const tbody = document.getElementById('stockCargaItemsBody');
+    const totalEl = document.getElementById('stockCargaTotalBoxes');
+    if (!tbody) return;
+
+    const preSnap = this.computeInventory({ excludeCargaId: this.editingCargaId });
+    const tipo = document.getElementById('stockCargaType')?.value || 'carga';
+
+    const prodsMap = new Map();
+    for (const p of this.getCatalogProducers()) prodsMap.set(p.key, p);
+    for (const r of (preSnap.rows || [])) {
+      if (!prodsMap.has(r.productorKey)) prodsMap.set(r.productorKey, { key: r.productorKey, id: r.productorId, label: r.productorLabel });
+    }
+    for (const it of this.draftItems) {
+      if (it.productorKey && !prodsMap.has(it.productorKey)) prodsMap.set(it.productorKey, { key: it.productorKey, id: it.productorId, label: it.productorLabel });
+    }
+    if (prodsMap.size === 0) prodsMap.set('SIN_PRODUCTOR', { key: 'SIN_PRODUCTOR', id: '', label: 'Sin Productor' });
+    const prodOpts = Array.from(prodsMap.values()).sort((a, b) => a.label.localeCompare(b.label, 'es'));
+
+    const qualsList = (typeof PickingCatalogConfig !== 'undefined') ? PickingCatalogConfig.getActiveQualities() : [{ code: '1', name: 'Categoría 1' }];
+    const calsList = [
+      ...(typeof PickingCatalogConfig !== 'undefined' ? PickingCatalogConfig.getActiveCalibres() : []),
+      { code: 'SC', label: 'Sin Calibre' }
+    ];
+
+    tbody.innerHTML = this.draftItems.map((it, idx) => {
+      const avail = this.getAvailableForItem(it, preSnap);
+      const qtyVal = it.cantidad === '' || it.cantidad === null || it.cantidad === undefined ? '' : Number(it.cantidad);
+      const qtyNum = parseInt(qtyVal, 10) || 0;
+      const after = tipo === 'ajuste' ? (avail + qtyNum) : (avail - qtyNum);
+      const availColor = after < 0 ? 'var(--status-error)' : (avail > 0 ? 'var(--status-success)' : 'var(--text-muted)');
+
+      const pSelectHtml = prodOpts.map(p =>
+        `<option value="${escapeHtml(p.key)}" ${p.key === it.productorKey ? 'selected' : ''}>${escapeHtml(p.label)}</option>`
+      ).join('');
+      const qSelectHtml = qualsList.map(q =>
+        `<option value="${escapeHtml(q.code)}" ${q.code === it.calidadCode ? 'selected' : ''}>${escapeHtml(q.name)}</option>`
+      ).join('');
+      const cSelectHtml = calsList.map(c =>
+        `<option value="${escapeHtml(c.code)}" ${c.code === it.calibreCode ? 'selected' : ''}>${escapeHtml(c.label)}</option>`
+      ).join('');
+
+      return `
+        <tr data-draft-idx="${idx}">
+          <td>
+            <select class="form-control stock-draft-prod" data-idx="${idx}" style="min-width:150px;">${pSelectHtml}</select>
+          </td>
+          <td>
+            <select class="form-control stock-draft-qual" data-idx="${idx}" style="min-width:125px;">${qSelectHtml}</select>
+          </td>
+          <td>
+            <select class="form-control stock-draft-cal" data-idx="${idx}" style="min-width:115px;">${cSelectHtml}</select>
+          </td>
+          <td class="text-right stock-draft-avail" data-idx="${idx}" style="font-family:var(--font-mono); font-weight:700; color:${availColor};" title="Disponible previo en galpón: ${avail}">
+            ${avail.toLocaleString('es-AR')}
+          </td>
+          <td>
+            <input type="number" class="form-control stock-draft-qty" data-idx="${idx}" value="${qtyVal}" min="${tipo === 'ajuste' ? -99999 : 1}" max="99999" placeholder="0" style="text-align:right; font-family:var(--font-mono); font-weight:700;">
+          </td>
+          <td class="text-right">
+            <button type="button" class="btn-action-sm btn-delete-user stock-draft-remove" data-idx="${idx}" title="Quitar fila">
+              <i class="fa-solid fa-xmark"></i>
+            </button>
+          </td>
+        </tr>
+      `;
+    }).join('');
+
+    this.updateDraftTotal(preSnap);
+  },
+
+  updateDraftTotal(preSnap = null) {
+    const snap = preSnap || this.computeInventory({ excludeCargaId: this.editingCargaId });
+    const tipo = document.getElementById('stockCargaType')?.value || 'carga';
+    const totalEl = document.getElementById('stockCargaTotalBoxes');
+    let total = 0;
+
+    this.draftItems.forEach((it, idx) => {
+      const q = parseInt(it.cantidad, 10) || 0;
+      total += q;
+      const availCell = document.querySelector(`.stock-draft-avail[data-idx="${idx}"]`);
+      if (availCell) {
+        const avail = this.getAvailableForItem(it, snap);
+        const after = tipo === 'ajuste' ? (avail + q) : (avail - q);
+        availCell.textContent = avail.toLocaleString('es-AR');
+        availCell.style.color = after < 0 ? 'var(--status-error)' : (avail > 0 ? 'var(--status-success)' : 'var(--text-muted)');
+        availCell.title = `En galpón antes de guardar: ${avail} · Quedarán: ${after}`;
+      }
+    });
+
+    if (totalEl) {
+      totalEl.textContent = `${total.toLocaleString('es-AR')} cajas`;
+    }
+  },
+
+  async saveCargaFromModal() {
+    const tipo = document.getElementById('stockCargaType')?.value === 'ajuste' ? 'ajuste' : 'carga';
+    const numero = String(document.getElementById('stockCargaNumero')?.value || '').trim();
+    const fecha = String(document.getElementById('stockCargaFecha')?.value || '').trim();
+    const remito = String(document.getElementById('stockCargaRemito')?.value || '').trim();
+    const destino = String(document.getElementById('stockCargaDestino')?.value || '').trim();
+    const observaciones = String(document.getElementById('stockCargaObservaciones')?.value || '').trim();
+
+    if (!numero) {
+      showToast('Ingresá el N° de Carga.', 'warning');
+      return;
+    }
+    if (!fecha) {
+      showToast('Seleccioná la fecha de carga.', 'warning');
+      return;
+    }
+
+    const cleanItems = this.draftItems
+      .map(it => ({ ...it, cantidad: parseInt(it.cantidad, 10) || 0 }))
+      .filter(it => it.cantidad !== 0);
+
+    if (cleanItems.length === 0) {
+      showToast('Ingresá al menos una fila con cantidad de cajas distinta de 0.', 'warning');
+      return;
+    }
+    if (tipo === 'carga' && cleanItems.some(it => it.cantidad < 0)) {
+      showToast('En una Carga de Camión las cantidades deben ser positivas.', 'warning');
+      return;
+    }
+
+    const record = this.normalizeCargaRecord({
+      id: this.editingCargaId || this.createId(tipo),
+      tipo,
+      numero,
+      fecha,
+      remito,
+      destino,
+      observaciones,
+      items: cleanItems,
+      createdBy: (AppState.currentUser && (AppState.currentUser.nombre || AppState.currentUser.username)) || '',
+      updatedAt: new Date().toISOString()
+    });
+
+    const idx = (this.data.cargas || []).findIndex(c => c.id === record.id);
+    if (idx !== -1) {
+      record.createdAt = this.data.cargas[idx].createdAt || record.createdAt;
+      this.data.cargas[idx] = record;
+    } else {
+      this.data.cargas.push(record);
+    }
+
+    await this.saveToSupabase();
+    this.renderAll();
+    this.closeCargaModal();
+    showToast(`${tipo === 'ajuste' ? 'Ajuste' : 'Carga #' + numero} guardado correctamente.`, 'success');
+  },
+
+  async deleteCarga(cargaId) {
+    const existing = (this.data.cargas || []).find(c => c.id === cargaId);
+    if (!existing) return;
+    const total = (existing.items || []).reduce((acc, it) => acc + (parseInt(it.cantidad, 10) || 0), 0);
+    const label = existing.tipo === 'ajuste' ? `el ajuste #${existing.numero}` : `la Carga #${existing.numero}`;
+    if (!window.confirm(`¿Eliminar ${label} (${total} cajas del ${this.formatDateAR(existing.fecha)})?`)) {
+      return;
+    }
+    this.data.cargas = (this.data.cargas || []).filter(c => c.id !== cargaId);
+    await this.saveToSupabase();
+    this.renderAll();
+    showToast(`Registro eliminado del historial de cargas.`, 'info');
+  },
+
+  openDetailModal(cargaId) {
+    const carga = (this.data.cargas || []).find(c => c.id === cargaId);
+    if (!carga) return;
+    this.detailCargaId = carga.id;
+
+    const modal = document.getElementById('modalStockCargaDetail');
+    const titleEl = document.getElementById('stockDetailModalTitle');
+    const metaEl = document.getElementById('stockDetailMeta');
+    const tbody = document.getElementById('stockDetailItemsBody');
+    const editBtn = document.getElementById('btnStockDetailEdit');
+
+    const total = (carga.items || []).reduce((acc, it) => acc + (parseInt(it.cantidad, 10) || 0), 0);
+    if (titleEl) {
+      titleEl.textContent = carga.tipo === 'ajuste'
+        ? `Ajuste / Saldo #${carga.numero}`
+        : `Carga de Camión #${carga.numero}`;
+    }
+    if (metaEl) {
+      metaEl.innerHTML = `
+        <div class="producer-profile-item">
+          <span class="producer-profile-label">Fecha</span>
+          <span class="producer-profile-val">${escapeHtml(this.formatDateAR(carga.fecha))}</span>
+        </div>
+        <div class="producer-profile-item">
+          <span class="producer-profile-label">Remito</span>
+          <span class="producer-profile-val">${escapeHtml(carga.remito || '-')}</span>
+        </div>
+        <div class="producer-profile-item">
+          <span class="producer-profile-label">Destino / Cliente</span>
+          <span class="producer-profile-val">${escapeHtml(carga.destino || '-')}</span>
+        </div>
+        <div class="producer-profile-item">
+          <span class="producer-profile-label">Total Cajas</span>
+          <span class="producer-profile-val" style="color:var(--accent-primary); font-family:var(--font-mono);">${total.toLocaleString('es-AR')} cajas</span>
+        </div>
+      `;
+    }
+    if (tbody) {
+      tbody.innerHTML = (carga.items || []).map(it => `
+        <tr>
+          <td><strong>${escapeHtml(it.productorLabel)}</strong></td>
+          <td>${escapeHtml(it.calidadLabel)}</td>
+          <td>${escapeHtml(it.calibreLabel)}</td>
+          <td class="text-right" style="font-family:var(--font-mono); font-weight:800;">${Number(it.cantidad || 0).toLocaleString('es-AR')}</td>
+        </tr>
+      `).join('');
+    }
+    if (editBtn) {
+      const canWrite = !AppState.currentUser || AppState.currentUser.rol !== 'Ejecutivo';
+      editBtn.style.display = canWrite ? '' : 'none';
+      editBtn.onclick = () => {
+        this.closeDetailModal();
+        this.openCargaModal(carga.id);
+      };
+    }
+    if (modal) modal.classList.add('open');
+  },
+
+  closeDetailModal() {
+    document.getElementById('modalStockCargaDetail')?.classList.remove('open');
+    this.detailCargaId = null;
+  },
+
+  parseExcelRowsToCargas(aoaRows) {
+    if (!Array.isArray(aoaRows) || aoaRows.length === 0) return [];
+
+    // Encontrar fila de encabezado
+    let headerIdx = -1;
+    let colMap = {};
+    for (let i = 0; i < Math.min(aoaRows.length, 20); i++) {
+      const row = aoaRows[i];
+      if (!Array.isArray(row)) continue;
+      const norms = row.map(cell => this.normalizeText(cell));
+      const hasQty = norms.some(n => n === 'CAJAS' || n === 'CANTIDAD' || n === 'CANT' || n === 'BULTOS');
+      const hasProdOrQual = norms.some(n => n.includes('PRODUCTOR') || n.includes('CALIDAD') || n.includes('RAZON SOCIAL'));
+      if (hasQty && hasProdOrQual) {
+        headerIdx = i;
+        norms.forEach((n, col) => {
+          if (!n) return;
+          if (n === 'FECHA' || n.includes('FECHA')) colMap.fecha = col;
+          else if (n === 'CARGA N' || n === 'CARGA' || n === 'N CARGA' || n === 'NUMERO' || n === 'CAMION') colMap.numero = col;
+          else if (n === 'TIPO') colMap.tipo = col;
+          else if (n.includes('REMITO')) colMap.remito = col;
+          else if (n.includes('DESTINO') || n.includes('CLIENTE')) colMap.destino = col;
+          else if (n.includes('OBSERV') || n === 'OBS' || n === 'NOTAS') colMap.observaciones = col;
+          else if (n.includes('PRODUCTOR') || n.includes('RAZON SOCIAL') || n.includes('FINCA')) colMap.productor = col;
+          else if (n.includes('CALIDAD') || n.includes('CATEGORIA') || n === 'CAT') colMap.calidad = col;
+          else if (n.includes('CALIBRE') || n === 'CAL') colMap.calibre = col;
+          else if (n === 'CAJAS' || n === 'CANTIDAD' || n === 'CANT' || n === 'BULTOS' || n === 'UNIDADES') colMap.cajas = col;
+        });
+        break;
+      }
+    }
+
+    if (headerIdx === -1 || colMap.cajas === undefined) {
+      return null;
+    }
+
+    const grouped = new Map();
+    let fallbackNum = 1;
+
+    for (let i = headerIdx + 1; i < aoaRows.length; i++) {
+      const row = aoaRows[i];
+      if (!Array.isArray(row)) continue;
+
+      const rawCajas = row[colMap.cajas];
+      const qty = parseInt(String(rawCajas ?? '').replace(/[^\d\-]/g, ''), 10) || 0;
+      if (qty === 0) continue;
+
+      const rawProd = colMap.productor !== undefined ? String(row[colMap.productor] || '').trim() : '';
+      const prodNorm = this.normalizeText(rawProd);
+      if (prodNorm === 'TOTAL' || prodNorm === 'TOTALES' || prodNorm === 'SUBTOTAL') continue;
+
+      const rawFecha = colMap.fecha !== undefined ? row[colMap.fecha] : '';
+      const fecha = this.normalizeDateStr(rawFecha) || (typeof getLocalDateString === 'function' ? getLocalDateString(new Date()) : new Date().toISOString().slice(0, 10));
+      const rawNum = colMap.numero !== undefined ? String(row[colMap.numero] || '').trim() : '';
+      const numero = rawNum ? rawNum.replace(/^#/, '') : String(fallbackNum);
+      const rawTipo = colMap.tipo !== undefined ? this.normalizeText(row[colMap.tipo]) : '';
+      const tipo = rawTipo.includes('AJUSTE') || rawTipo.includes('SALDO') ? 'ajuste' : 'carga';
+
+      const gKey = `${tipo}||${numero}||${fecha}`;
+      if (!grouped.has(gKey)) {
+        grouped.set(gKey, {
+          tipo,
+          numero,
+          fecha,
+          remito: colMap.remito !== undefined ? String(row[colMap.remito] || '').trim() : '',
+          destino: colMap.destino !== undefined ? String(row[colMap.destino] || '').trim() : '',
+          observaciones: colMap.observaciones !== undefined ? String(row[colMap.observaciones] || '').trim() : 'Importado desde Excel',
+          items: []
+        });
+        if (!rawNum) fallbackNum += 1;
+      }
+
+      const prod = this.resolveProducer('', rawProd);
+      const qual = this.resolveQuality(colMap.calidad !== undefined ? row[colMap.calidad] : '1');
+      const cal = this.resolveCalibre(colMap.calibre !== undefined ? row[colMap.calibre] : 'SC');
+
+      const entry = grouped.get(gKey);
+      const existingItem = entry.items.find(it =>
+        it.productorKey === prod.key && it.calidadCode === qual.code && it.calibreCode === cal.code
+      );
+      if (existingItem) {
+        existingItem.cantidad += qty;
+      } else {
+        entry.items.push({
+          productorKey: prod.key,
+          productorId: prod.id,
+          productorLabel: prod.label,
+          calidadCode: qual.code,
+          calidadLabel: qual.label,
+          calibreCode: cal.code,
+          calibreLabel: cal.label,
+          cantidad: qty
+        });
+      }
+    }
+
+    return Array.from(grouped.values()).map(g => this.normalizeCargaRecord(g)).filter(Boolean);
+  },
+
+  async handleExcelFileSelected(file) {
+    if (!file) return;
+    if (typeof XLSX === 'undefined') {
+      showToast('La librería Excel (XLSX) aún no está lista.', 'error');
+      return;
+    }
+    try {
+      const buffer = await file.arrayBuffer();
+      const wb = XLSX.read(buffer, { type: 'array', cellDates: true });
+      let imported = [];
+
+      for (const sheetName of wb.SheetNames) {
+        const ws = wb.Sheets[sheetName];
+        const aoa = XLSX.utils.sheet_to_json(ws, { header: 1, defval: '' });
+        const parsed = this.parseExcelRowsToCargas(aoa);
+        if (parsed && parsed.length > 0) {
+          imported = parsed;
+          break;
+        }
+      }
+
+      if (!imported || imported.length === 0) {
+        showToast('No se encontraron columnas válidas (Fecha, Carga N°, Productor, Calidad, Calibre, Cajas).', 'warning');
+        return;
+      }
+
+      let addedCount = 0;
+      let updatedCount = 0;
+      for (const imp of imported) {
+        const matchIdx = (this.data.cargas || []).findIndex(c =>
+          c.tipo === imp.tipo &&
+          this.normalizeText(c.numero) === this.normalizeText(imp.numero) &&
+          c.fecha === imp.fecha
+        );
+        if (matchIdx !== -1) {
+          imp.id = this.data.cargas[matchIdx].id;
+          imp.createdAt = this.data.cargas[matchIdx].createdAt || imp.createdAt;
+          this.data.cargas[matchIdx] = imp;
+          updatedCount += 1;
+        } else {
+          this.data.cargas.push(imp);
+          addedCount += 1;
+        }
+      }
+
+      await this.saveToSupabase();
+      this.renderAll();
+      this.switchSubTab('loads');
+      showToast(`Excel importado: ${addedCount} carga(s) nueva(s), ${updatedCount} actualizada(s).`, 'success');
+    } catch (e) {
+      console.error('Error importando Excel de cargas:', e);
+      showToast('No se pudo leer el archivo Excel de cargas.', 'error');
+    }
+  },
+
+  exportExcel() {
+    if (typeof XLSX === 'undefined') {
+      showToast('La librería Excel (XLSX) no está disponible.', 'error');
+      return;
+    }
+    const snap = this.computeInventory();
+    const stockAoA = [
+      ['MAGARETTO - STOCK EN GALPÓN'],
+      [`Corte desde: ${this.formatDateAR(this.data.startDate)} | Generado: ${new Date().toLocaleString('es-AR')}`],
+      [`Empacado: ${snap.totalPacked} | Ajustes: ${snap.totalAdjusted} | Cargado: ${snap.totalLoaded} | En Galpón: ${snap.totalInGalpon}`],
+      [],
+      ['Productor', 'Calidad', 'Calibre', 'Empacado', 'Ajustes', 'Cargado', 'En Galpón'],
+      ...snap.rows.map(r => [r.productorLabel, r.calidadLabel, r.calibreLabel, r.empacado, r.ajustado, r.cargado, r.enGalpon])
+    ];
+
+    const loadsRows = [];
+    for (const c of (this.data.cargas || [])) {
+      for (const it of (c.items || [])) {
+        loadsRows.push([
+          c.numero,
+          c.fecha,
+          c.tipo === 'ajuste' ? 'Ajuste / Saldo' : 'Carga Camión',
+          c.remito || '',
+          c.destino || '',
+          it.productorLabel,
+          it.calidadLabel,
+          it.calibreLabel,
+          it.cantidad,
+          c.observaciones || ''
+        ]);
+      }
+    }
+    const loadsAoA = [
+      ['Carga N°', 'Fecha', 'Tipo', 'Remito', 'Destino / Cliente', 'Productor', 'Calidad', 'Calibre', 'Cajas', 'Observaciones'],
+      ...loadsRows
+    ];
+
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(stockAoA), 'Stock en Galpón');
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(loadsAoA), 'Cargas de Camión');
+    const dateTag = typeof getLocalDateString === 'function' ? getLocalDateString(new Date()) : new Date().toISOString().slice(0, 10);
+    XLSX.writeFile(wb, `MAGARETTO_Stock_Galpon_${dateTag}.xlsx`);
+    showToast('Stock y cargas exportados a Excel.', 'success');
+  },
+
+  bindEvents() {
+    if (this._bound) return;
+    this._bound = true;
+
+    const startInput = document.getElementById('stockStartDateInput');
+    if (startInput) {
+      startInput.addEventListener('change', async () => {
+        this.data.startDate = this.normalizeDateStr(startInput.value) || this.DEFAULT_START_DATE;
+        await this.saveToSupabase();
+        this.renderAll();
+      });
+    }
+
+    document.getElementById('stockTabInventory')?.addEventListener('click', () => this.switchSubTab('inventory'));
+    document.getElementById('stockTabLoads')?.addEventListener('click', () => this.switchSubTab('loads'));
+    document.getElementById('btnNewStockCarga')?.addEventListener('click', () => this.openCargaModal(null));
+    document.getElementById('btnStockExportExcel')?.addEventListener('click', () => this.exportExcel());
+
+    const importBtn = document.getElementById('btnStockImportExcel');
+    const fileInput = document.getElementById('stockExcelFileInput');
+    if (importBtn && fileInput) {
+      importBtn.addEventListener('click', () => {
+        fileInput.value = '';
+        fileInput.click();
+      });
+      fileInput.addEventListener('change', (e) => {
+        const f = e.target.files && e.target.files[0];
+        if (f) this.handleExcelFileSelected(f);
+      });
+    }
+
+    ['stockSearchInput', 'stockFilterProducer', 'stockFilterQuality', 'stockFilterCalibre', 'stockHideZeroToggle']
+      .forEach(id => {
+        const el = document.getElementById(id);
+        if (!el) return;
+        const ev = el.tagName === 'INPUT' && el.type === 'text' ? 'input' : 'change';
+        el.addEventListener(ev, () => this.renderInventoryTable());
+      });
+
+    ['stockLoadsSearchInput', 'stockLoadsFilterProducer']
+      .forEach(id => {
+        const el = document.getElementById(id);
+        if (!el) return;
+        const ev = el.tagName === 'INPUT' ? 'input' : 'change';
+        el.addEventListener(ev, () => this.renderLoadsTable());
+      });
+
+    document.getElementById('btnAddStockCargaItem')?.addEventListener('click', () => this.addDraftItem());
+    document.getElementById('btnSaveStockCarga')?.addEventListener('click', () => this.saveCargaFromModal());
+    document.getElementById('stockCargaType')?.addEventListener('change', () => this.renderDraftItems());
+
+    const itemsBody = document.getElementById('stockCargaItemsBody');
+    if (itemsBody) {
+      itemsBody.addEventListener('change', (e) => {
+        const target = e.target;
+        const idx = parseInt(target?.dataset?.idx, 10);
+        if (isNaN(idx) || !this.draftItems[idx]) return;
+
+        if (target.classList.contains('stock-draft-prod')) {
+          const opt = target.options[target.selectedIndex];
+          const prod = this.resolveProducer(target.value, opt ? opt.textContent : '');
+          this.draftItems[idx].productorKey = prod.key;
+          this.draftItems[idx].productorId = prod.id;
+          this.draftItems[idx].productorLabel = prod.label;
+          this.updateDraftTotal();
+        } else if (target.classList.contains('stock-draft-qual')) {
+          const qual = this.resolveQuality(target.value);
+          this.draftItems[idx].calidadCode = qual.code;
+          this.draftItems[idx].calidadLabel = qual.label;
+          this.updateDraftTotal();
+        } else if (target.classList.contains('stock-draft-cal')) {
+          const cal = this.resolveCalibre(target.value);
+          this.draftItems[idx].calibreCode = cal.code;
+          this.draftItems[idx].calibreLabel = cal.label;
+          this.updateDraftTotal();
+        }
+      });
+
+      itemsBody.addEventListener('input', (e) => {
+        const target = e.target;
+        if (!target || !target.classList.contains('stock-draft-qty')) return;
+        const idx = parseInt(target.dataset.idx, 10);
+        if (isNaN(idx) || !this.draftItems[idx]) return;
+        this.draftItems[idx].cantidad = target.value;
+        this.updateDraftTotal();
+      });
+
+      itemsBody.addEventListener('click', (e) => {
+        const btn = e.target.closest('.stock-draft-remove');
+        if (!btn) return;
+        const idx = parseInt(btn.dataset.idx, 10);
+        if (!isNaN(idx)) this.removeDraftItem(idx);
+      });
+    }
+
+    document.getElementById('modalStockCarga')?.addEventListener('click', (e) => {
+      if (e.target && e.target.id === 'modalStockCarga') this.closeCargaModal();
+    });
+    document.getElementById('modalStockCargaDetail')?.addEventListener('click', (e) => {
+      if (e.target && e.target.id === 'modalStockCargaDetail') this.closeDetailModal();
+    });
+  }
+};
+
+window.StockGalponManager = StockGalponManager;
+
+// ==============================================================================
 // 10. INICIALIZACIÓN DE EVENTOS Y FORMULARIOS
 // ==============================================================================
 function initializeApp() {
@@ -19405,6 +20961,11 @@ function initializeApp() {
   // 0H. Inicializar Módulo Productores e Historial de Empaquetados
   if (typeof ProducerModule !== 'undefined') {
     ProducerModule.init();
+  }
+
+  // 0I. Inicializar Módulo Stock en Galpón y Cargas de Camión
+  if (typeof StockGalponManager !== 'undefined') {
+    StockGalponManager.init();
   }
 
   // 1. Inicializar Pestañas con switchTab
