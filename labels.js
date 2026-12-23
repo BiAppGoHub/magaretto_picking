@@ -223,6 +223,9 @@
     deletedTemplateIds: [],
     correlativosByEmp: {},
     _isReservingCorrelativos: false,
+    multiQualitySelection: {},
+    multiCalibreSelection: {},
+    _singleQtyBackup: 10,
     _empDropdownOpen: false,
     _empHighlightIdx: -1,
     _empCurrentMatches: [],
@@ -636,6 +639,9 @@
         ).join('') + '<option value="00">00 — Sin Calibre</option><option value="__ALL__">Todos los calibres activos</option>';
         if (prev && [...selCal.options].some(o => o.value === prev)) selCal.value = prev;
       }
+
+      // 2b. Listas de selección múltiple (cuando se elige "Todas las calidades activas" / "Todos los calibres activos")
+      this.renderMultiSelectors();
 
       // 3. Empacadores (Buscador unificado y flexible por código, nombre o apellido)
       const selEmp = document.getElementById('lblVarEmpacador');
@@ -1231,6 +1237,188 @@
       return schema.order.map(seg => map[seg] || '').join('');
     },
 
+    clampMultiQty(val) {
+      const parsed = parseInt(val, 10);
+      if (isNaN(parsed) || parsed < 1) return 1;
+      return Math.min(500, parsed);
+    },
+
+    syncMultiSelectionState(stateMap, activeItems, getCode) {
+      const activeCodes = new Set();
+      activeItems.forEach(item => {
+        const code = String(getCode(item));
+        activeCodes.add(code);
+        if (!stateMap[code]) {
+          stateMap[code] = { checked: true, qty: 1 };
+        } else {
+          stateMap[code] = {
+            checked: Boolean(stateMap[code].checked),
+            qty: this.clampMultiQty(stateMap[code].qty)
+          };
+        }
+      });
+      Object.keys(stateMap).forEach(code => {
+        if (!activeCodes.has(code)) delete stateMap[code];
+      });
+    },
+
+    renderMultiSelectorList({ wrapId, selectElId, activeItems, stateMap, getCode, getLabel }) {
+      const wrap = document.getElementById(wrapId);
+      const selectEl = document.getElementById(selectElId);
+      if (!wrap || !selectEl) return;
+
+      if (selectEl.value !== '__ALL__' || !Array.isArray(activeItems) || activeItems.length === 0) {
+        wrap.style.display = 'none';
+        wrap.innerHTML = '';
+        return;
+      }
+
+      this.syncMultiSelectionState(stateMap, activeItems, getCode);
+
+      const selectedCount = activeItems.filter(it => stateMap[String(getCode(it))]?.checked).length;
+      wrap.style.display = 'flex';
+      wrap.innerHTML = `
+        <div class="lbl-multi-list-header">
+          <span class="lbl-multi-count">${selectedCount} de ${activeItems.length} seleccionados</span>
+          <div class="lbl-multi-list-actions">
+            <button type="button" class="lbl-multi-action-btn" data-multi-action="all">Todos</button>
+            <button type="button" class="lbl-multi-action-btn" data-multi-action="none">Ninguno</button>
+          </div>
+        </div>
+        <div class="lbl-multi-items">
+          ${activeItems.map(item => {
+            const code = String(getCode(item));
+            const entry = stateMap[code] || { checked: true, qty: 1 };
+            const checkedAttr = entry.checked ? 'checked' : '';
+            const disabledAttr = entry.checked ? '' : 'disabled';
+            const uncheckedClass = entry.checked ? '' : ' unchecked';
+            return `
+              <div class="lbl-multi-item${uncheckedClass}" data-multi-code="${escapeHtmlSafe(code)}">
+                <label class="lbl-multi-check-label">
+                  <input type="checkbox" class="ui-checkbox lbl-multi-checkbox" data-multi-code="${escapeHtmlSafe(code)}" ${checkedAttr}>
+                  <span class="lbl-multi-check-text">${escapeHtmlSafe(code)} — ${escapeHtmlSafe(getLabel(item))}</span>
+                </label>
+                <div class="lbl-multi-qty-wrap">
+                  <span class="lbl-multi-qty-label">Cant.</span>
+                  <input type="number" class="form-control lbl-multi-qty-input" data-multi-code="${escapeHtmlSafe(code)}" value="${entry.qty}" min="1" max="500" ${disabledAttr} aria-label="Cantidad para ${escapeHtmlSafe(getLabel(item))}">
+                </div>
+              </div>
+            `;
+          }).join('')}
+        </div>
+      `;
+
+      const updateHeaderCount = () => {
+        const countEl = wrap.querySelector('.lbl-multi-count');
+        if (!countEl) return;
+        const count = activeItems.filter(it => stateMap[String(getCode(it))]?.checked).length;
+        countEl.textContent = `${count} de ${activeItems.length} seleccionados`;
+      };
+
+      wrap.querySelectorAll('[data-multi-action]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const checkAll = btn.getAttribute('data-multi-action') === 'all';
+          activeItems.forEach(item => {
+            const code = String(getCode(item));
+            if (stateMap[code]) stateMap[code].checked = checkAll;
+          });
+          this.renderMultiSelectorList({ wrapId, selectElId, activeItems, stateMap, getCode, getLabel });
+          this.generateBatch();
+        });
+      });
+
+      wrap.querySelectorAll('.lbl-multi-checkbox').forEach(chk => {
+        chk.addEventListener('change', () => {
+          const code = chk.getAttribute('data-multi-code');
+          if (!code || !stateMap[code]) return;
+          stateMap[code].checked = chk.checked;
+          const row = chk.closest('.lbl-multi-item');
+          const qtyInput = row ? row.querySelector('.lbl-multi-qty-input') : null;
+          if (row) row.classList.toggle('unchecked', !chk.checked);
+          if (qtyInput) qtyInput.disabled = !chk.checked;
+          updateHeaderCount();
+          this.generateBatch();
+        });
+      });
+
+      wrap.querySelectorAll('.lbl-multi-qty-input').forEach(inp => {
+        inp.addEventListener('input', () => {
+          const code = inp.getAttribute('data-multi-code');
+          if (!code || !stateMap[code]) return;
+          const parsed = parseInt(inp.value, 10);
+          if (!isNaN(parsed) && parsed >= 1) {
+            stateMap[code].qty = Math.min(500, parsed);
+            this.generateBatch();
+          }
+        });
+        inp.addEventListener('change', () => {
+          const code = inp.getAttribute('data-multi-code');
+          if (!code || !stateMap[code]) return;
+          const clamped = this.clampMultiQty(inp.value);
+          stateMap[code].qty = clamped;
+          inp.value = clamped;
+          this.generateBatch();
+        });
+      });
+    },
+
+    renderMultiSelectors() {
+      const catalog = global.PickingCatalogConfig;
+      if (!catalog) return;
+
+      this.renderMultiSelectorList({
+        wrapId: 'lblVarCalidadMultiWrap',
+        selectElId: 'lblVarCalidad',
+        activeItems: catalog.getActiveQualities(),
+        stateMap: this.multiQualitySelection,
+        getCode: q => q.code,
+        getLabel: q => q.name
+      });
+
+      this.renderMultiSelectorList({
+        wrapId: 'lblVarCalibreMultiWrap',
+        selectElId: 'lblVarCalibre',
+        activeItems: catalog.getActiveCalibres(),
+        stateMap: this.multiCalibreSelection,
+        getCode: c => c.code,
+        getLabel: c => c.label
+      });
+    },
+
+    syncQuantityInputUI(isMultiQual, isMultiCal, totalItems) {
+      const inpQty = document.getElementById('lblVarCantidad');
+      const hintEl = document.getElementById('lblVarCantidadHint');
+      const isMulti = isMultiQual || isMultiCal;
+
+      if (inpQty) {
+        if (isMulti) {
+          if (!inpQty.disabled) {
+            this._singleQtyBackup = this.clampMultiQty(inpQty.value);
+          }
+          inpQty.disabled = true;
+          inpQty.value = totalItems;
+        } else {
+          if (inpQty.disabled) {
+            inpQty.disabled = false;
+            inpQty.value = this._singleQtyBackup || 10;
+          }
+        }
+      }
+
+      if (hintEl) {
+        if (isMultiQual && isMultiCal) {
+          hintEl.style.display = 'block';
+          hintEl.textContent = `Total calculado: ${totalItems} (cantidad por calidad × cantidad por calibre).`;
+        } else if (isMulti) {
+          hintEl.style.display = 'block';
+          hintEl.textContent = 'Total calculado según las cantidades seleccionadas arriba.';
+        } else {
+          hintEl.style.display = 'none';
+          hintEl.textContent = '';
+        }
+      }
+    },
+
     // Generar el lote de etiquetas en base a las variantes seleccionadas
     // El correlativo inicial es automático por empacador y siempre autoincrementa.
     generateBatch(overrideStartCorr = null) {
@@ -1243,21 +1431,41 @@
       const corrStart = (typeof overrideStartCorr === 'number' && !isNaN(overrideStartCorr) && overrideStartCorr >= 1)
         ? Math.floor(overrideStartCorr)
         : this.getNextCorrelativoForEmployee(empCode);
-      const qty = Math.max(1, Math.min(500, parseInt(document.getElementById('lblVarCantidad')?.value || '1', 10) || 1));
+
+      const isMultiQual = qualVal === '__ALL__' && Boolean(catalog);
+      const isMultiCal = calVal === '__ALL__' && Boolean(catalog);
+
+      const inpQtyEl = document.getElementById('lblVarCantidad');
+      const rawSingleQty = (inpQtyEl && !inpQtyEl.disabled) ? inpQtyEl.value : this._singleQtyBackup;
+      const singleQty = this.clampMultiQty(rawSingleQty || 1);
 
       // Resolver listas de variantes
-      const qualities = (qualVal === '__ALL__' && catalog)
-        ? catalog.getActiveQualities()
-        : [catalog ? (catalog.getQualityByCode(qualVal, false) || { code: qualVal, name: `Calidad ${qualVal}`, shortName: qualVal, defaultBox: 'Caja 10 kgs.' }) : { code: qualVal, name: `Calidad ${qualVal}`, shortName: qualVal, defaultBox: 'Caja 10 kgs.' }];
+      let qualities = [];
+      if (isMultiQual) {
+        const activeQuals = catalog.getActiveQualities();
+        this.syncMultiSelectionState(this.multiQualitySelection, activeQuals, q => q.code);
+        qualities = activeQuals
+          .filter(q => this.multiQualitySelection[String(q.code)]?.checked)
+          .map(q => ({ ...q, _batchQty: this.clampMultiQty(this.multiQualitySelection[String(q.code)].qty) }));
+      } else {
+        const qObj = catalog
+          ? (catalog.getQualityByCode(qualVal, false) || { code: qualVal, name: `Calidad ${qualVal}`, shortName: qualVal, defaultBox: 'Caja 10 kgs.' })
+          : { code: qualVal, name: `Calidad ${qualVal}`, shortName: qualVal, defaultBox: 'Caja 10 kgs.' };
+        qualities = [{ ...qObj, _batchQty: null }];
+      }
 
       let calibres = [];
-      if (calVal === '__ALL__' && catalog) {
-        calibres = catalog.getActiveCalibres();
+      if (isMultiCal) {
+        const activeCals = catalog.getActiveCalibres();
+        this.syncMultiSelectionState(this.multiCalibreSelection, activeCals, c => c.code);
+        calibres = activeCals
+          .filter(c => this.multiCalibreSelection[String(c.code)]?.checked)
+          .map(c => ({ ...c, _batchQty: this.clampMultiQty(this.multiCalibreSelection[String(c.code)].qty) }));
       } else if (calVal === '00') {
-        calibres = [{ code: '00', label: 'Sin Calibre', numeric: '0' }];
+        calibres = [{ code: '00', label: 'Sin Calibre', numeric: '0', _batchQty: null }];
       } else {
         const cObj = catalog ? catalog.getCalibreByCode(calVal) : null;
-        calibres = [cObj || { code: calVal, label: `Calibre ${parseInt(calVal, 10) || calVal}`, numeric: calVal }];
+        calibres = [{ ...(cObj || { code: calVal, label: `Calibre ${parseInt(calVal, 10) || calVal}`, numeric: calVal }), _batchQty: null }];
       }
 
       const empObj = employees.find(e => String(e.codigo_empleado).padStart(4, '0') === empCode.padStart(4, '0') || e.codigo_empleado === empCode);
@@ -1281,7 +1489,16 @@
           : { boxName: q.defaultBox || 'Caja 10 kgs.' };
 
         calibres.forEach(cal => {
-          for (let n = 0; n < qty; n++) {
+          let pairQty = singleQty;
+          if (isMultiQual && isMultiCal) {
+            pairQty = q._batchQty * cal._batchQty;
+          } else if (isMultiQual) {
+            pairQty = q._batchQty;
+          } else if (isMultiCal) {
+            pairQty = cal._batchQty;
+          }
+
+          for (let n = 0; n < pairQty; n++) {
             const corrNum = currentCorr++;
             const L = (catalog && catalog.schema && catalog.schema.lengths) ? catalog.schema.lengths : { correlativo: 4 };
             const corrStr = String(corrNum).padStart(L.correlativo || 4, '0');
@@ -1313,6 +1530,7 @@
 
       this.batch = items;
       if (this.previewIndex >= items.length) this.previewIndex = 0;
+      this.syncQuantityInputUI(isMultiQual, isMultiCal, items.length);
       this.syncCorrelativoInputUI(items);
       this.renderBatchSummary();
       this.renderPreview();
@@ -1339,10 +1557,21 @@
             <span class="lbl-seg-chip"><strong>Corr:</strong> #${escapeHtmlSafe(item.correlativo)}</span>
           `;
         }
+      } else {
+        if (codeEl) codeEl.textContent = '—';
+        if (breakdownEl) {
+          breakdownEl.innerHTML = '<span class="lbl-seg-chip">Seleccioná al menos una calidad y un calibre para generar etiquetas.</span>';
+        }
       }
       if (navEl) {
         navEl.textContent = this.batch.length > 0 ? `${this.previewIndex + 1} / ${this.batch.length}` : '0 / 0';
       }
+
+      const hasItems = this.batch.length > 0;
+      ['lblBtnPrintDriver', 'lblBtnPrintSerial', 'lblBtnPrintTSPL'].forEach(btnId => {
+        const btn = document.getElementById(btnId);
+        if (btn) btn.disabled = !hasItems;
+      });
     },
 
     // Construir HTML de una etiqueta individual según this.design
@@ -2703,6 +2932,12 @@
         if (!el) return;
         const evt = (el.tagName === 'INPUT' && el.type !== 'checkbox' && el.type !== 'hidden') ? 'input' : 'change';
         el.addEventListener(evt, () => {
+          if (id === 'lblVarCalidad' || id === 'lblVarCalibre') {
+            this.renderMultiSelectors();
+          }
+          if (id === 'lblVarCantidad' && !el.disabled) {
+            this._singleQtyBackup = this.clampMultiQty(el.value);
+          }
           if (id === 'lblVarEmpacador') {
             this.toggleManualEmpacadorInput();
             this.syncEmpacadorSearchDisplay();
