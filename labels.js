@@ -1566,6 +1566,12 @@
       if (navEl) {
         navEl.textContent = this.batch.length > 0 ? `${this.previewIndex + 1} / ${this.batch.length}` : '0 / 0';
       }
+
+      const hasItems = this.batch.length > 0;
+      ['lblBtnPrintDriver', 'lblBtnPrintSerial', 'lblBtnPrintTSPL'].forEach(btnId => {
+        const btn = document.getElementById(btnId);
+        if (btn) btn.disabled = !hasItems;
+      });
     },
 
     // Construir HTML de una etiqueta individual según this.design
